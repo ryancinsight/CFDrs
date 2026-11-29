@@ -1639,7 +1639,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 [[package]]
 name = "horae-civil-time"
 version = "0.1.0"
-source = "git+https://github.com/ryancinsight/horae?rev=fd117ce2b2b92d11a4e8bc92322e7fb40aa61aae#fd117ce2b2b92d11a4e8bc92322e7fb40aa61aae"
+source = "git+https://github.com/ryancinsight/horae#4679ae3a46ecdedf415666b9b4a39f23f5b9afbf"
 dependencies = [
  "serde",
 ]
