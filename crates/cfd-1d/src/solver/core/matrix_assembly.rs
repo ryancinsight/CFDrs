@@ -56,6 +56,7 @@
 //! - Non-finite values (NaN/Inf) indicate numerical instability and are rejected immediately.
 
 use crate::domain::network::Network;
+use aequitas::systems::si::quantities::Pressure;
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::FluidTrait;
@@ -199,35 +200,17 @@ impl<T: CfdScalar + Copy + Send + Sync + NumericElement> MatrixAssembler<T> {
                 ));
             }
 
-            let i_is_dir = dirichlet_values[i].is_some();
-            let j_is_dir = dirichlet_values[j].is_some();
-
-            match (i_is_dir, j_is_dir) {
-                (false, false) => {
-                    // Standard symmetric Laplacian contributions
-                    coo.push(i, i, conductance);
-                    coo.push(j, j, conductance);
-                    coo.push(i, j, -conductance);
-                    coo.push(j, i, -conductance);
-                }
-                (true, false) => {
-                    // i fixed: remove column i and add contribution to RHS of j
-                    coo.push(j, j, conductance);
-                    let p_i =
-                        dirichlet_values[i].expect("Dirichlet value must be set for fixed node i");
-                    rhs[j] += conductance * p_i;
-                }
-                (false, true) => {
-                    // j fixed: remove column j and add contribution to RHS of i
-                    coo.push(i, i, conductance);
-                    let p_j =
-                        dirichlet_values[j].expect("Dirichlet value must be set for fixed node j");
-                    rhs[i] += conductance * p_j;
-                }
-                (true, true) => {
-                    // Both fixed: no equation to assemble between fixed nodes
-                }
+            electra_network::Branch {
+                from: i,
+                to: j,
+                conductance: edge.conductance,
             }
+            .stamp(
+                [dirichlet_values[i], dirichlet_values[j]]
+                    .map(|pressure| pressure.map(Pressure::from_base)),
+                |row, col, value| coo.push(row, col, value.into_base()),
+                |row, value| rhs[row] += value.into_base(),
+            );
         }
 
         // Apply Neumann sources to RHS
