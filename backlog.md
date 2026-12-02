@@ -1,3 +1,5 @@
+[Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
+
 <a id="cfdrs-stable-qualification"></a>
 ## CFDRS-STABLE-QUALIFICATION — CFDrs stable-release qualification [patch] — todo
 - priority: verification; milestone: M-newton; basis: `7dc44c5bee2c`.
