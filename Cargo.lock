@@ -239,7 +239,8 @@ dependencies = [
 [[package]]
 name = "athena-core"
 version = "0.4.0"
-source = "git+https://github.com/ryancinsight/athena#2be05424476101edba5ea29e1a4ec22b2a21c929"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f4010fb6b71e1c733e80749846f352e68ee1c5d2b6460194bca735eb2418658"
 dependencies = [
  "eunomia",
 ]
@@ -247,7 +248,8 @@ dependencies = [
 [[package]]
 name = "athena-leto"
 version = "0.5.0"
-source = "git+https://github.com/ryancinsight/athena#2be05424476101edba5ea29e1a4ec22b2a21c929"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b077e25ec41078692ecdd3e2677c181b3d014ec1c4c39ce3b4d47d8f5efb10a2"
 dependencies = [
  "athena-core",
  "eunomia",
@@ -1501,8 +1503,9 @@ dependencies = [
 
 [[package]]
 name = "harmonia-coupling"
-version = "0.1.4"
-source = "git+https://github.com/ryancinsight/harmonia?rev=0e2f7f05c359d2fd1404a53a0718e97717b20dee#0e2f7f05c359d2fd1404a53a0718e97717b20dee"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc616284b997e0b6d275800d20249c15d579cae1989f33293e22ffb2775ec647"
 dependencies = [
  "aequitas",
  "athena-core",
