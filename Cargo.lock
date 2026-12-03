@@ -239,7 +239,8 @@ dependencies = [
 [[package]]
 name = "athena-core"
 version = "0.4.0"
-source = "git+https://github.com/ryancinsight/athena#2be05424476101edba5ea29e1a4ec22b2a21c929"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f4010fb6b71e1c733e80749846f352e68ee1c5d2b6460194bca735eb2418658"
 dependencies = [
  "eunomia",
 ]
@@ -247,7 +248,8 @@ dependencies = [
 [[package]]
 name = "athena-leto"
 version = "0.5.0"
-source = "git+https://github.com/ryancinsight/athena#2be05424476101edba5ea29e1a4ec22b2a21c929"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b077e25ec41078692ecdd3e2677c181b3d014ec1c4c39ce3b4d47d8f5efb10a2"
 dependencies = [
  "athena-core",
  "eunomia",
@@ -668,6 +670,7 @@ dependencies = [
  "leto",
  "numpy",
  "pyo3",
+ "pyo3-build-config",
  "serde",
  "serde_json",
 ]
@@ -1185,7 +1188,8 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 [[package]]
 name = "electra-network"
 version = "0.9.5"
-source = "git+https://github.com/ryancinsight/electra.git?rev=f65350eaee80b47eaca3cf08a4e654b95f41c4b0#f65350eaee80b47eaca3cf08a4e654b95f41c4b0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "369cfd4d2322c8589c3fdd85bcf1254d71515b1ba4f434f844d5dda7f455e3db"
 dependencies = [
  "aequitas",
 ]
@@ -1501,8 +1505,9 @@ dependencies = [
 
 [[package]]
 name = "harmonia-coupling"
-version = "0.1.4"
-source = "git+https://github.com/ryancinsight/harmonia?rev=0e2f7f05c359d2fd1404a53a0718e97717b20dee#0e2f7f05c359d2fd1404a53a0718e97717b20dee"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc616284b997e0b6d275800d20249c15d579cae1989f33293e22ffb2775ec647"
 dependencies = [
  "aequitas",
  "athena-core",
@@ -1648,7 +1653,8 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 [[package]]
 name = "horae-civil-time"
 version = "0.1.0"
-source = "git+https://github.com/ryancinsight/horae#4679ae3a46ecdedf415666b9b4a39f23f5b9afbf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4860e0274b39fce9896476b79101da6bb29619052d7902b2a0671864a1b987de"
 dependencies = [
  "serde",
 ]
@@ -2519,9 +2525,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
