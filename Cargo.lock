@@ -1187,7 +1187,8 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 [[package]]
 name = "electra-network"
 version = "0.9.5"
-source = "git+https://github.com/ryancinsight/electra.git?rev=f65350eaee80b47eaca3cf08a4e654b95f41c4b0#f65350eaee80b47eaca3cf08a4e654b95f41c4b0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "369cfd4d2322c8589c3fdd85bcf1254d71515b1ba4f434f844d5dda7f455e3db"
 dependencies = [
  "aequitas",
 ]
@@ -1651,7 +1652,8 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 [[package]]
 name = "horae-civil-time"
 version = "0.1.0"
-source = "git+https://github.com/ryancinsight/horae#4679ae3a46ecdedf415666b9b4a39f23f5b9afbf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4860e0274b39fce9896476b79101da6bb29619052d7902b2a0671864a1b987de"
 dependencies = [
  "serde",
 ]
@@ -2522,9 +2524,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
