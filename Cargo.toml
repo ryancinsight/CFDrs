@@ -76,7 +76,7 @@ criterion = "0.5"
 # Internal crates
 cfd-core = { version = "0.3.0", path = "crates/cfd-core", default-features = false }
 cfd-math = { version = "0.3.0", path = "crates/cfd-math" }
-cfd-io = { path = "crates/cfd-io" }
+cfd-io = { version = "0.3.0", path = "crates/cfd-io" }
 # Use the published sources shared by the RITK and Athena adapters.
 cfd-mesh = { version = "0.8.0", package = "gaia-mesh" }
 apollo-fft = { version = "0.31.0" }
@@ -117,12 +117,11 @@ harmonia = { package = "harmonia-coupling", version = "0.1.4", git = "https://gi
 # DNS reference profiles in cfd-2d/physics/turbulence/constants_validation.
 coeus-optim = { version = "0.14.0" }
 cfd-schematics = { version = "0.3.0", path = "crates/cfd-schematics" }
-cfd-schematic-mesh = { path = "crates/cfd-schematic-mesh" }
-cfd-1d = { path = "crates/cfd-1d" }
-cfd-2d = { path = "crates/cfd-2d" }
-cfd-3d = { path = "crates/cfd-3d" }
-cfd-optim = { path = "crates/cfd-optim" }
-cfd-validation = { path = "crates/cfd-validation" }
+cfd-schematic-mesh = { version = "0.3.0", path = "crates/cfd-schematic-mesh" }
+cfd-1d = { version = "0.3.0", path = "crates/cfd-1d" }
+cfd-2d = { version = "0.3.0", path = "crates/cfd-2d" }
+cfd-3d = { version = "0.3.0", path = "crates/cfd-3d" }
+cfd-validation = { version = "0.3.0", path = "crates/cfd-validation" }
 
 [workspace.lints.rust]
 # Floor: warn. Per-crate `#![deny(missing_docs)]` is the strict escalation

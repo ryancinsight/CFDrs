@@ -43,7 +43,9 @@ default = []
 cfd-core = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 criterion.workspace = true
-cfd-validation.workspace = true
+# Keep this path-only: cfd-validation depends on cfd-3d, so a registry
+# requirement here would make the first-publication graph cyclic.
+cfd-validation = { path = "../cfd-validation" }
 cfd-schematics.workspace = true
 
 [[bench]]
