@@ -81,14 +81,8 @@ pub fn resistance_rectangular(
     let h = height_m;
     let area = w * h;
     let hydraulic_diameter = 2.0 * w * h / (w + h);
-    let epsilon = w.min(h) / w.max(h);
-    let pi = PI;
-    let poiseuille_number = if epsilon == 0.0 {
-        96.0
-    } else {
-        96.0 / ((1.0 + epsilon).powi(2)
-            * (1.0 - (192.0 * epsilon / pi.powi(5)) * (pi / (2.0 * epsilon)).tanh()))
-    };
+    let poiseuille_number =
+        super::rectangular::rectangular_duct_poiseuille_number(w.min(h) / w.max(h));
 
     poiseuille_number * viscosity_pa_s * length_m / (2.0 * area * hydraulic_diameter.powi(2))
 }

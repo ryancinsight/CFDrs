@@ -28,6 +28,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- [patch] Rectangular-duct resistances now use the exact Shah & London
+  series for the Poiseuille number. `RectangularChannelModel`,
+  `resistance_rectangular` and the parallel-branch flow split each kept
+  only its first term, which reads 0.67% low for a square duct; the
+  channel solver used a 5-term polynomial fit. All four now call
+  `rectangular_duct_poiseuille_number`.
+
 ### Breaking
 
 - [major] Construct resistance-model `FlowConditions` with Aequitas
