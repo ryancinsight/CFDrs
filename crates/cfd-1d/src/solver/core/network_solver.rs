@@ -11,7 +11,7 @@ use super::vector_bridge::{array_l2_norm, copy_array};
 use super::{
     ConvergenceChecker, LinearSolverMethod, LinearSystemSolver, MatrixAssembler, NetworkProblem,
     PrimarySolveDiagnostics, PrimarySolveError, SolveFailureReason, SolverConfig,
-    newton_fallback::{FallbackBudget, jfnk_fallback},
+    newton_fallback::{FallbackBudget, install_flow_rates, jfnk_fallback},
     workspace,
 };
 
@@ -283,7 +283,8 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
 
         let mut selected_method: Option<LinearSolverMethod> = None;
         let mut adaptive_solver: Option<LinearSystemSolver<T>> = None;
-        let fallback_budget = FallbackBudget::for_max_iterations(self.config.max_iterations);
+        let fallback_budget =
+            FallbackBudget::for_max_iterations(self.config.max_iterations, network.edge_count());
         let mut solution_change_history = Vec::with_capacity(fallback_budget.stall_window);
         let mut fallback_attempted = false;
 
@@ -470,7 +471,7 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
                         ),
                     ));
                 };
-                let fallback_solution = jfnk_fallback(
+                let recovered = jfnk_fallback(
                     &self.assembler,
                     &network,
                     workspace.dirichlet_values.clone(),
@@ -488,7 +489,12 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
                     };
                     PrimarySolveError::new(reason, diagnostics.clone(), source)
                 })?;
-                if !Self::vector_is_finite(&fallback_solution) {
+                if !Self::vector_is_finite(&recovered.pressures)
+                    || !recovered
+                        .flow_rates
+                        .iter()
+                        .all(|flow_rate| <T as NumericElement>::is_finite(*flow_rate))
+                {
                     return Err(PrimarySolveError::new(
                         SolveFailureReason::NonFiniteResidual,
                         diagnostics,
@@ -497,7 +503,17 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
                         }),
                     ));
                 }
-                self.update_network_solution(&mut network, &fallback_solution)
+                // The recovered flows are the lagged flows of the next assembly:
+                // install them before the pressures so the pressure update
+                // linearizes at the root instead of at the pre-jump flows.
+                install_flow_rates(&mut network, &recovered.flow_rates).map_err(|source| {
+                    PrimarySolveError::new(
+                        SolveFailureReason::MatrixAssemblyInvalid,
+                        diagnostics.clone(),
+                        source,
+                    )
+                })?;
+                self.update_network_solution(&mut network, &recovered.pressures)
                     .map_err(|source| {
                         PrimarySolveError::new(
                             SolveFailureReason::MatrixAssemblyInvalid,
@@ -505,7 +521,7 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
                             source,
                         )
                     })?;
-                workspace.last_solution = fallback_solution;
+                workspace.last_solution = recovered.pressures;
                 last_flow_rates.clear();
                 last_flow_rates.extend(
                     network
