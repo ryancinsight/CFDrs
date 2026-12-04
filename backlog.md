@@ -300,6 +300,22 @@ is a lock/overlay environment residual, not evidence of a missing Apollo
 `PlanScratch` export; the hosted exact-head package gate is the reproducible
 closure check.
 
+<a id="ATLAS-CFDRS-JFNK-GATE-113"></a>
+## ATLAS-CFDRS-JFNK-GATE-113 — Stop JFNK recovery on the primary gate [fix]
+- Status: todo; priority: tightening; urgency: P1; integrator: unclaimed; needs: none; basis: `e38886c06bf7bb1feadc2bb2a6d95f83395b9b1c`;
+  last-update: 2026-12-04.
+- milestone: M-newton.
+**Outcome:** a converged JFNK jump leaves the primary loop at its own gate, not
+a Picard crawl. **Evidence:** on the chain of `jfnk_recovery.rs` with `k = 1000`
+the jump stops at `max(atol, rtol ‖F0‖)`, a flow mismatch in pressure units,
+and the primary gate (relative pressure change) is still unmet: the loop
+runs 1400 more Picard iterations, or fails with `MaxIterationsExceeded` when
+the budget is shorter (`primary_check_after_a_converged_jump_continues_by_picard`).
+**Hypothesis:** the stop tolerance carries no scale of the pressure norm
+the primary gate uses; verify by scaling it. **Acceptance oracle:**
+that chain ends `Ok` within 1000 iterations. **scope:** `newton_fallback.rs`.
+**Next step:** scale `atol` by the pressure norm the primary gate uses.
+
 <a id="ATLAS-CFDRS-STALL-DETECTOR-111"></a>
 ## ATLAS-CFDRS-STALL-DETECTOR-111 — Make `is_stalling` match its contract [fix]
 - Status: todo; priority: correctness; urgency: P0; integrator: unclaimed; needs: none; basis: `e4001eeec4f4123b5e62d65e359939e32024d50b`;

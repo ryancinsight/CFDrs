@@ -39,6 +39,15 @@
 //! `n = 300`. Newton's recursion is quadratic, `e' = C e²`; the observed
 //! residual norms 4.02, 4.05e-2, 4.11e-6 give `C ≈ 2.5e-3`, so two steps stop
 //! above `atol` and a third reaches `C (4.11e-6)² ≈ 4e-14`.
+//!
+//! # Observed: a converged jump can leave the primary loop short of its gate
+//!
+//! JFNK stops at `max(atol, rtol ‖F(y0)‖)`, a bound on the flow mismatch in
+//! pressure units, while the primary gate bounds the relative pressure change.
+//! On the stiff chain `k = 1000` the jump leaves a Picard step that is still
+//! slowly alternating (multiplier near `-0.999`): the loop continues with the
+//! fallback latched off and ends `Ok` at iteration 1617, or with the typed
+//! `MaxIterationsExceeded` when the budget is shorter.
 
 use aequitas::systems::si::quantities::{
     HydraulicResistance, Pressure, QuadraticHydraulicResistance,
@@ -55,6 +64,10 @@ const TOLERANCE: f64 = 1.0e-8;
 const STALLED_ITERATIONS: usize = 200;
 
 fn stalling_chain() -> Network<f64, ConstantPropertyFluid<f64>> {
+    scaled_chain(100.0, 1.0)
+}
+
+fn scaled_chain(inlet_pressure: f64, quad: f64) -> Network<f64, ConstantPropertyFluid<f64>> {
     let mut builder = NetworkBuilder::<f64>::new();
     let inlet = builder.add_inlet("inlet".to_string());
     let junction = builder.add_junction("junction".to_string());
@@ -72,7 +85,7 @@ fn stalling_chain() -> Network<f64, ConstantPropertyFluid<f64>> {
     let graph = builder.build().expect("series graph is valid");
     let fluid = ConstantPropertyFluid::<f64>::water_20c().expect("water properties are valid");
     let mut network = Network::new(graph, fluid);
-    for (edge, resistance, quadratic) in [(first, 0.2, 1.0), (second, 0.1, 0.0)] {
+    for (edge, resistance, quadratic) in [(first, 0.2, quad), (second, 0.1, 0.0)] {
         let weight = network
             .graph
             .edge_weight_mut(edge)
@@ -80,7 +93,7 @@ fn stalling_chain() -> Network<f64, ConstantPropertyFluid<f64>> {
         weight.resistance = HydraulicResistance::from_base(resistance);
         weight.quad_coeff = QuadraticHydraulicResistance::from_base(quadratic);
     }
-    network.set_pressure(inlet, Pressure::from_base(100.0));
+    network.set_pressure(inlet, Pressure::from_base(inlet_pressure));
     network.set_pressure(outlet, Pressure::from_base(0.0));
     network
 }
@@ -110,10 +123,13 @@ const ORACLE_ITERATIONS: usize = 300;
 /// Outer budget with two Newton steps: warm-up 200 plus 2 x 2 Krylov.
 const TWO_NEWTON_STEPS: usize = 204;
 
-/// Fixed point `Q*` of `Q = 100 / (0.3 + Q)`, the positive root of
-/// `Q^2 + 0.3 Q - 100 = 0`.
-fn fixed_point_flow() -> f64 {
-    (-0.3 + (0.3_f64 * 0.3 + 400.0).sqrt()) / 2.0
+/// Stiff chain: `k = 1000` makes the lagged map's multiplier about `-0.999`.
+const STIFF_QUADRATIC_COEFFICIENT: f64 = 1000.0;
+
+/// Fixed point `Q*` of `Q = 100 / (0.3 + k Q)`, the positive root of
+/// `k Q^2 + 0.3 Q - 100 = 0`.
+fn fixed_point_flow(quad: f64) -> f64 {
+    (-0.3 + (0.3_f64 * 0.3 + 400.0 * quad).sqrt()) / (2.0 * quad)
 }
 
 /// A converged JFNK trajectory installs the flows with the pressures, so the
@@ -134,7 +150,7 @@ fn recovered_flows_and_pressures_are_the_nonlinear_fixed_point() {
         .solve_network_with_diagnostics(&NetworkProblem::new(stalling_chain()))
         .expect("a converged JFNK trajectory ends the stalled solve");
 
-    let flow = fixed_point_flow();
+    let flow = fixed_point_flow(1.0);
     let junction_pressure = flow / 10.0;
     let contraction = flow / (0.3 + flow);
     let pressure_bound = TOLERANCE * 100.0_f64.hypot(junction_pressure) / (1.0 - contraction);
@@ -165,4 +181,63 @@ fn two_newton_steps_do_not_reach_the_tolerance() {
         source_error(&error),
         Error::Convergence(ConvergenceErrorKind::MaxIterationsExceeded { max: 2 })
     ));
+}
+
+/// Solver for the stiff chain with `max_iterations` outer iterations.
+fn stiff_solver(max_iterations: usize) -> NetworkSolver<f64, ConstantPropertyFluid<f64>> {
+    NetworkSolver::<f64, ConstantPropertyFluid<f64>>::with_config(SolverConfig {
+        tolerance: TOLERANCE,
+        max_iterations,
+        require_flow_convergence: true,
+    })
+}
+
+/// Stiff chain: the quadratic loss coefficient is `STIFF_QUADRATIC_COEFFICIENT`.
+fn stiff_problem() -> NetworkProblem<f64, ConstantPropertyFluid<f64>> {
+    NetworkProblem::new(scaled_chain(100.0, STIFF_QUADRATIC_COEFFICIENT))
+}
+
+/// The fallback runs once. After a converged jump the stiff chain keeps
+/// alternating slowly, so the stall window refills; re-entering recovery
+/// there would end the solve within about a window of the jump, and the
+/// latched loop instead runs to the budget and fails with the typed error.
+#[test]
+fn latched_fallback_is_not_reentered_on_a_second_stall() {
+    let budget = 1_000;
+    let error = stiff_solver(budget)
+        .solve_network_with_diagnostics(&stiff_problem())
+        .expect_err("the latched Picard crawl needs more iterations");
+
+    assert_eq!(error.reason, SolveFailureReason::MaxIterationsExceeded);
+    assert!(error.diagnostics.fallback_used);
+    assert_eq!(error.diagnostics.picard_iterations, budget);
+    assert!(matches!(
+        source_error(&error),
+        Error::Convergence(ConvergenceErrorKind::MaxIterationsExceeded { max: 1_000 })
+    ));
+}
+
+/// A converged jump does not by itself satisfy the primary gate: the loop
+/// continues by Picard with the fallback latched off. Given enough budget it
+/// ends `Ok` on the nonlinear fixed point; the 1000-iteration budget above is
+/// short of it.
+///
+/// The final gate admits a pressure change of `tolerance * ||p||` and a
+/// Picard step contracts by `|rho| = k Q* / (0.3 + k Q*)`, so the junction
+/// pressure `0.1 Q*` lies within `tolerance * ||p|| / (1 - |rho|)` of it.
+#[test]
+fn primary_check_after_a_converged_jump_continues_by_picard() {
+    let (network, _) = stiff_solver(3_000)
+        .solve_network_with_diagnostics(&stiff_problem())
+        .expect("the Picard crawl converges within 3000 iterations");
+
+    let flow = fixed_point_flow(STIFF_QUADRATIC_COEFFICIENT);
+    let junction_pressure = 0.1 * flow;
+    let stiffness = STIFF_QUADRATIC_COEFFICIENT * flow;
+    let contraction = stiffness / (0.3 + stiffness);
+    let pressure_bound = TOLERANCE * 100.0_f64.hypot(junction_pressure) / (1.0 - contraction);
+    let pressures = network.pressures();
+    assert_eq!(pressures[0].into_base(), 100.0);
+    assert!((pressures[1].into_base() - junction_pressure).abs() < pressure_bound);
+    assert_eq!(pressures[2].into_base(), 0.0);
 }
