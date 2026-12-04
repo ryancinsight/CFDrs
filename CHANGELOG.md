@@ -222,6 +222,11 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- [minor] `cfd_core::geometry::in_rotated_segment` is the one point-in-branch
+  test for bifurcation and n-furcation geometries. The 2-D bifurcation and
+  n-furcation solvers and the validation bifurcation and trifurcation
+  geometries share it instead of carrying four copies.
+
 - Use crates.io Aequitas 0.5.0 and Eunomia 0.12.1 throughout the
   CFDrs workspace, with compatible Atlas providers locked together.
 - Share the published Leto 0.52, RITK VTK 0.5, and Consus 0.5

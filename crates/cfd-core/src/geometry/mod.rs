@@ -5,6 +5,7 @@
 //! tools for mesh manipulation and quality assessment.
 
 pub mod mesh;
+pub mod segment;
 pub mod shapes;
 pub mod staggered;
 
@@ -13,5 +14,6 @@ pub use mesh::{
     MeshQuality, MeshRefinement, MeshStatistics, QualityReport, QualityStatistics,
     RefinementCriteria,
 };
+pub use segment::in_rotated_segment;
 pub use shapes::{AnyDomain, Domain, Domain1D, Domain2D, Domain3D, Geometry};
 pub use staggered::StaggeredGrid2D;

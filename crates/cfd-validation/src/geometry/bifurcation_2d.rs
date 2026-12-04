@@ -5,6 +5,7 @@
 
 use super::{BoundaryCondition, BoundaryFace, Geometry2D, Point2D};
 use crate::scalar;
+use cfd_core::geometry::in_rotated_segment;
 use eunomia::{FloatElement, RealField};
 
 /// Bifurcation geometry consisting of one parent and two daughter branches
@@ -54,19 +55,7 @@ impl<T: RealField + Copy + FloatElement> Bifurcation2D<T> {
 
     /// Check if a point is inside a specific branch segment
     fn in_segment(point: &Point2D<T>, start: &Point2D<T>, angle: T, length: T, width: T) -> bool {
-        // Translate point to local coordinates
-        let dx = point.x - start.x;
-        let dy = point.y - start.y;
-
-        // Rotate to align with segment
-        let cos_a = scalar::cos(angle);
-        let sin_a = scalar::sin(angle);
-        let local_x = dx * cos_a + dy * sin_a;
-        let local_y = -dx * sin_a + dy * cos_a;
-
-        let half_width = width / (scalar::one::<T>() + scalar::one::<T>());
-
-        local_x >= scalar::zero() && local_x <= length && scalar::abs(local_y) <= half_width
+        in_rotated_segment(point.x, point.y, start.x, start.y, angle, length, width)
     }
 }
 
