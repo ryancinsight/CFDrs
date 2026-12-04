@@ -66,6 +66,7 @@ pub mod forcing;
 pub mod fourier;
 pub mod poisson;
 pub mod solver;
+mod velocity_arrays;
 
 pub use basis::{BasisFunction, SpectralBasis};
 pub use chebyshev::ChebyshevPolynomial;

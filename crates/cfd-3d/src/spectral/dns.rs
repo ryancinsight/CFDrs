@@ -14,12 +14,12 @@
 //! This is the standard Orszag 2/3 rule used here to keep the nonlinear term
 //! free of wraparound contamination.
 
+use super::velocity_arrays::{join_components, split_components};
 use crate::atlas_array::{fft_3d_array, ifft_3d_array, set, value};
 use apollo_fft::{Complex64, Shape3D};
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid_dynamics::VelocityField;
 use leto::Array3;
-use leto::geometry::Vector3;
 
 /// Configuration for a periodic pseudospectral DNS stepper.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,7 +164,7 @@ impl PeriodicPseudospectralDns3D {
             )));
         }
 
-        let (u, v, w) = self.velocity_components_to_arrays(velocity);
+        let (u, v, w) = split_components(velocity);
         let mut u_hat = fft_3d_array(&u)?;
         let mut v_hat = fft_3d_array(&v)?;
         let mut w_hat = fft_3d_array(&w)?;
@@ -232,7 +232,12 @@ impl PeriodicPseudospectralDns3D {
             }
         }
 
-        Ok(self.arrays_to_velocity(adv_x, adv_y, adv_z))
+        Ok(join_components(
+            self.config.dimensions,
+            &adv_x,
+            &adv_y,
+            &adv_z,
+        ))
     }
 
     fn nonlinear_advection_hat(
@@ -240,7 +245,7 @@ impl PeriodicPseudospectralDns3D {
         spectra: &[Array3<Complex64>; 3],
     ) -> Result<[Array3<Complex64>; 3]> {
         let adv = self.nonlinear_advection_from_spectrum(spectra)?;
-        let (adv_x, adv_y, adv_z) = self.velocity_components_to_arrays(&adv);
+        let (adv_x, adv_y, adv_z) = split_components(&adv);
         let mut adv_hat_x = fft_3d_array(&adv_x)?;
         let mut adv_hat_y = fft_3d_array(&adv_y)?;
         let mut adv_hat_z = fft_3d_array(&adv_z)?;
@@ -324,7 +329,12 @@ impl PeriodicPseudospectralDns3D {
         let next_u = ifft_3d_array(&next_u_hat)?;
         let next_v = ifft_3d_array(&next_v_hat)?;
         let next_w = ifft_3d_array(&next_w_hat)?;
-        Ok(self.arrays_to_velocity(next_u, next_v, next_w))
+        Ok(join_components(
+            self.config.dimensions,
+            &next_u,
+            &next_v,
+            &next_w,
+        ))
     }
 
     fn spectral_derivative(
@@ -393,59 +403,6 @@ impl PeriodicPseudospectralDns3D {
             index as isize
         } else {
             index as isize - size as isize
-        }
-    }
-
-    fn velocity_components_to_arrays(
-        &self,
-        velocity: &VelocityField<f64>,
-    ) -> (Array3<f64>, Array3<f64>, Array3<f64>) {
-        let (nx, ny, nz) = self.config.dimensions;
-        let mut u = Array3::<f64>::zeros([nx, ny, nz]);
-        let mut v = Array3::<f64>::zeros([nx, ny, nz]);
-        let mut w = Array3::<f64>::zeros([nx, ny, nz]);
-
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let idx = k * nx * ny + j * nx + i;
-                    let sample = velocity.components[idx];
-                    let index = [i, j, k];
-                    set(&mut u, index, sample.x);
-                    set(&mut v, index, sample.y);
-                    set(&mut w, index, sample.z);
-                }
-            }
-        }
-
-        (u, v, w)
-    }
-
-    fn arrays_to_velocity(
-        &self,
-        u: Array3<f64>,
-        v: Array3<f64>,
-        w: Array3<f64>,
-    ) -> VelocityField<f64> {
-        let (nx, ny, nz) = self.config.dimensions;
-        let mut components = Vec::with_capacity(nx * ny * nz);
-
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let index = [i, j, k];
-                    components.push(Vector3::new(
-                        value(&u, index),
-                        value(&v, index),
-                        value(&w, index),
-                    ));
-                }
-            }
-        }
-
-        VelocityField {
-            components,
-            dimensions: self.config.dimensions,
         }
     }
 }
