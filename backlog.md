@@ -300,26 +300,6 @@ is a lock/overlay environment residual, not evidence of a missing Apollo
 `PlanScratch` export; the hosted exact-head package gate is the reproducible
 closure check.
 
-<a id="ATLAS-CFDRS-JFNK-RECOVERY-110"></a>
-## ATLAS-CFDRS-JFNK-RECOVERY-110 — Converge the primary loop after JFNK recovery [fix]
-- Status: todo; priority: correctness; urgency: P0; integrator: unclaimed; needs: none; basis: `e4001eeec4f4123b5e62d65e359939e32024d50b`;
-  last-update: 2026-11-14.
-- milestone: M-newton.
-**Outcome:** a Picard stall that engages the JFNK recovery ends in a converged
-solve or a typed failure, never a run to `max_iterations`. **Evidence:** the
-chain in `crates/cfd-1d/tests/main/jfnk_recovery.rs` stalls at iteration 199,
-JFNK converges, and the solve still ends at `max_iterations`. **Derived:** the JFNK state is the pressure only, so the
-lagged flow `Q_{m+1} = dP / (R + k Q_m)` (multiplier -0.9704) is untouched
-and the alternation resumes. **Acceptance oracle:** that chain solves with
-`Ok` at tolerance `1e-8`, `max_iterations` 300, tolerance and budget
-unchanged; `fallback_used` may be either. **scope:**
-`crates/cfd-1d/src/solver/core/network_solver.rs`, `newton_fallback.rs`.
-**Status:** recovery now carries the lagged flows and ends the chain on the
-nonlinear fixed point at 350 iterations (three Newton steps). **Open:** at 300
-two Newton steps stop at `‖F‖` 4.1e-6 above `atol` (Newton is quadratic with
-residuals 4.02, 4.1e-2, 4.1e-6); the budget split in
-`FallbackBudget::for_max_iterations` assumes 50 Krylov steps per Newton step.
-
 <a id="ATLAS-CFDRS-STALL-DETECTOR-111"></a>
 ## ATLAS-CFDRS-STALL-DETECTOR-111 — Make `is_stalling` match its contract [fix]
 - Status: todo; priority: correctness; urgency: P0; integrator: unclaimed; needs: none; basis: `e4001eeec4f4123b5e62d65e359939e32024d50b`;

@@ -24,25 +24,21 @@
 //! # Derived: what recovery must leave behind
 //!
 //! Recovery finds a root of `F(y) = s ∘ (Q⁺(y) - Q(y))`, the Picard step of the
-//! lagged flows `Q = y / s`, so the root is a fixed point of the loop's own
-//! map: `Q* = 100 / (0.3 + Q*)`. Installing the root flows with their
-//! pressures lets the next iteration reproduce them, change below the
-//! tolerance, and the solve ends at iteration 201. A root of the earlier
-//! pressure-only residual froze the lagged flows and left them at their
-//! pre-jump alternation (`ATLAS-CFDRS-JFNK-RECOVERY-110`).
+//! lagged flows `Q = y / s`: a fixed point `Q* = 100 / (0.3 + Q*)` of the
+//! loop's own map. Installing the root flows with their pressures lets the next
+//! iteration reproduce them, so the solve ends at iteration 201. A root of the
+//! earlier pressure-only residual left the lagged flows at their pre-jump
+//! alternation (`ATLAS-CFDRS-JFNK-RECOVERY-110`).
 //!
 //! # Derived and observed: Newton steps
 //!
-//! `FallbackBudget::for_max_iterations(n)` gives `warmup = min(200, n - 1)`,
-//! `remaining = n - warmup`, `krylov = min(50, remaining)` and
-//! `newton = max(1, remaining / krylov)`: two Newton steps for `n = 300` and
-//! three for `n = 350`. Newton's error recursion is quadratic, `e' = C e²`.
-//! The observed residual norms at `n = 1000` are 4.02, 4.05e-2 and 4.11e-6
-//! (`C ≈ 2.5e-3`), so the third step reaches `C (4.11e-6)² ≈ 4e-14`, below
-//! `atol`; two steps stop at 4.11e-6, above it. The residual is the pressure
-//! scaled flow mismatch `s ∘ (Q⁺ - Q)`, whose initial norm is set by the flow
-//! alternation amplitude that the mixed iterates hide from the pressure change
-//! norm.
+//! The recovery state is the two edge flows, so a Newton step is charged
+//! `min(50, 2) = 2` Krylov iterations (GMRES is exact within the state
+//! dimension) and `FallbackBudget::for_max_iterations(n, 2)` gives
+//! `newton = min(30, (n - warmup) / 2)`: two steps for `n = 204`, thirty for
+//! `n = 300`. Newton's recursion is quadratic, `e' = C e²`; the observed
+//! residual norms 4.02, 4.05e-2, 4.11e-6 give `C ≈ 2.5e-3`, so two steps stop
+//! above `atol` and a third reaches `C (4.11e-6)² ≈ 4e-14`.
 
 use aequitas::systems::si::quantities::{
     HydraulicResistance, Pressure, QuadraticHydraulicResistance,
@@ -108,11 +104,11 @@ fn source_error(error: &PrimarySolveError) -> &Error {
         .expect("primary solve error carries a cfd-core error source")
 }
 
-/// Outer budget with three Newton steps: warm-up 200 plus 3 x 50 Krylov.
-const THREE_NEWTON_STEPS: usize = 350;
+/// Outer budget of the item oracle: warm-up 200, then 100 iterations.
+const ORACLE_ITERATIONS: usize = 300;
 
-/// Outer budget with two Newton steps: warm-up 200 plus 2 x 50 Krylov.
-const TWO_NEWTON_STEPS: usize = 300;
+/// Outer budget with two Newton steps: warm-up 200 plus 2 x 2 Krylov.
+const TWO_NEWTON_STEPS: usize = 204;
 
 /// Fixed point `Q*` of `Q = 100 / (0.3 + Q)`, the positive root of
 /// `Q^2 + 0.3 Q - 100 = 0`.
@@ -121,17 +117,17 @@ fn fixed_point_flow() -> f64 {
 }
 
 /// A converged JFNK trajectory installs the flows with the pressures, so the
-/// loop ends at the next iteration on the nonlinear fixed point.
+/// loop ends on the nonlinear fixed point (item oracle: `Ok` at tolerance
+/// `1e-8`, 300 iterations).
 ///
-/// The final gate admits a pressure change of `tolerance * ||p||`, and a
-/// Picard step contracts by `|rho| = Q* / (0.3 + Q*)`, so the distance to the
-/// fixed point is below `tolerance * ||p|| / (1 - |rho|)`; a flow follows its
-/// pressure through the `R = 0.1` edge, dividing by `0.1`.
+/// The final gate admits a pressure change of `tolerance * ||p||` and a Picard
+/// step contracts by `|rho| = Q* / (0.3 + Q*)`, so the distance to the fixed
+/// point is below `tolerance * ||p|| / (1 - |rho|)`; a flow is that over `0.1`.
 #[test]
 fn recovered_flows_and_pressures_are_the_nonlinear_fixed_point() {
     let solver = NetworkSolver::<f64, ConstantPropertyFluid<f64>>::with_config(SolverConfig {
         tolerance: TOLERANCE,
-        max_iterations: THREE_NEWTON_STEPS,
+        max_iterations: ORACLE_ITERATIONS,
         require_flow_convergence: true,
     });
     let (network, diagnostics) = solver
@@ -168,21 +164,5 @@ fn two_newton_steps_do_not_reach_the_tolerance() {
     assert!(matches!(
         source_error(&error),
         Error::Convergence(ConvergenceErrorKind::MaxIterationsExceeded { max: 2 })
-    ));
-}
-
-/// An exhausted one-step Newton budget fails the solve at the stall iteration
-/// with that budget in the typed source (observed: one step does not reach
-/// the `1e-13` tolerance).
-#[test]
-fn exhausted_jfnk_budget_fails_the_solve_at_the_stall_iteration() {
-    let error = failed_solve(250, 1.0e-13);
-
-    assert_eq!(error.reason, SolveFailureReason::MaxIterationsExceeded);
-    assert!(error.diagnostics.fallback_used);
-    assert_eq!(error.diagnostics.picard_iterations, STALLED_ITERATIONS);
-    assert!(matches!(
-        source_error(&error),
-        Error::Convergence(ConvergenceErrorKind::MaxIterationsExceeded { max: 1 })
     ));
 }

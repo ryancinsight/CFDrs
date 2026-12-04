@@ -283,7 +283,8 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
 
         let mut selected_method: Option<LinearSolverMethod> = None;
         let mut adaptive_solver: Option<LinearSystemSolver<T>> = None;
-        let fallback_budget = FallbackBudget::for_max_iterations(self.config.max_iterations);
+        let fallback_budget =
+            FallbackBudget::for_max_iterations(self.config.max_iterations, network.edge_count());
         let mut solution_change_history = Vec::with_capacity(fallback_budget.stall_window);
         let mut fallback_attempted = false;
 

@@ -21,17 +21,34 @@ fn short_history_is_not_stalling() {
 }
 
 /// The derived recovery work stays within the caller's finite iteration
-/// budget, including the bounded Krylov work per Newton step.
+/// budget; a Newton step is charged `min(50, state dimension)` Krylov steps.
 #[test]
 fn derived_budget_is_bounded() {
     for max_iterations in [1, 64, 200, 1_000, 10_000] {
-        let budget = FallbackBudget::for_max_iterations(max_iterations);
-        assert!(budget.warmup_iterations < max_iterations || max_iterations == 0);
-        assert!(
-            budget.warmup_iterations + budget.max_newton_iterations * budget.max_krylov_iterations
-                <= max_iterations.max(1)
-        );
+        for (state_dimension, krylov) in [(0, 1), (1, 1), (2, 2), (50, 50), (400, 50)] {
+            let budget = FallbackBudget::for_max_iterations(max_iterations, state_dimension);
+            assert!(budget.warmup_iterations < max_iterations || max_iterations == 0);
+            assert!(
+                budget.warmup_iterations
+                    + budget.max_newton_iterations * budget.max_krylov_iterations
+                    <= max_iterations.max(1)
+            );
+            let remaining = max_iterations - budget.warmup_iterations;
+            assert_eq!(budget.max_krylov_iterations, krylov.min(remaining.max(1)));
+        }
     }
+}
+
+/// With a two-component state the 100 iterations left of a 300-iteration
+/// budget buy 100 / 2 Newton steps, capped by the configured 30.
+#[test]
+fn small_state_buys_the_newton_steps_its_dimension_warrants() {
+    let budget = FallbackBudget::for_max_iterations(300, 2);
+    assert_eq!(budget.warmup_iterations, 200);
+    assert_eq!(budget.max_krylov_iterations, 2);
+    assert_eq!(budget.max_newton_iterations, 30);
+    let tight = FallbackBudget::for_max_iterations(204, 2);
+    assert_eq!(tight.max_newton_iterations, 2);
 }
 
 /// Bounded fixed-amplitude cycle is the canonical stalled trajectory.
@@ -142,6 +159,7 @@ fn budget(max_newton_iterations: usize) -> FallbackBudget {
         stall_ratio: 10.0,
         max_newton_iterations,
         max_krylov_iterations: 10,
+        max_linear_iterations: 10,
     }
 }
 

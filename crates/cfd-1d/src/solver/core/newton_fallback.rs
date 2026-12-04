@@ -90,10 +90,16 @@ pub(super) struct FallbackBudget {
     /// convergence from a Picard-warmed basin needs `~10`; 30 is generous
     /// headroom.
     pub(super) max_newton_iterations: usize,
-    /// Maximum inner Krylov (GMRES) iterations per Newton step. Bounded to
-    /// keep `newton × krylov` inside the Picard budget.
+    /// Maximum inner Krylov (GMRES) iterations per Newton step: the
+    /// configured ceiling bounded by the Newton state dimension and the outer
+    /// budget (see [`FallbackBudget::for_max_iterations`]).
     pub(super) max_krylov_iterations: usize,
+    /// Maximum iterations of the linear solve inside each Picard step.
+    pub(super) max_linear_iterations: usize,
 }
+
+/// Configured ceiling on the Krylov iterations one Newton step may spend.
+const CONFIGURED_KRYLOV_ITERATIONS: usize = 50;
 
 impl Default for FallbackBudget {
     fn default() -> Self {
@@ -104,7 +110,8 @@ impl Default for FallbackBudget {
             stall_window: 64,
             stall_ratio: 10.0,
             max_newton_iterations: 30,
-            max_krylov_iterations: 50,
+            max_krylov_iterations: CONFIGURED_KRYLOV_ITERATIONS,
+            max_linear_iterations: CONFIGURED_KRYLOV_ITERATIONS,
         }
     }
 }
@@ -115,13 +122,28 @@ impl FallbackBudget {
     /// The warm-up and the bounded Newton/Krylov work are counted as one
     /// recovery trajectory. This prevents the fallback from silently turning
     /// a finite solver budget into an unbounded second attempt.
-    pub(super) fn for_max_iterations(max_iterations: usize) -> Self {
+    ///
+    /// # Krylov charge per Newton step
+    ///
+    /// A Newton step solves `J δ = -F` for a state of dimension
+    /// `state_dimension = d`. In exact arithmetic GMRES returns the exact
+    /// solution for a nonsingular `J` within `d` iterations (Saad & Schultz
+    /// 1986, SIAM J. Sci. Stat. Comput. 7(3):856–869, stated in §2.1 of
+    /// arXiv:2009.00371). The matrix-free solve restarts at `min(restart, d)`,
+    /// so a cycle is full GMRES and a step never needs more than `d`
+    /// iterations: charging `min(CONFIGURED_KRYLOV_ITERATIONS, d)` is the work
+    /// the step can use. Finite-difference products and a singular `J` leave
+    /// the guarantee approximate.
+    pub(super) fn for_max_iterations(max_iterations: usize, state_dimension: usize) -> Self {
         let defaults = Self::default();
         let warmup_iterations = defaults
             .warmup_iterations
             .min(max_iterations.saturating_sub(1));
         let remaining = max_iterations.saturating_sub(warmup_iterations).max(1);
-        let max_krylov_iterations = defaults.max_krylov_iterations.min(remaining);
+        let max_krylov_iterations = defaults
+            .max_krylov_iterations
+            .min(state_dimension.max(1))
+            .min(remaining);
         let max_newton_iterations = (remaining / max_krylov_iterations)
             .max(1)
             .min(defaults.max_newton_iterations);
@@ -129,6 +151,7 @@ impl FallbackBudget {
             warmup_iterations,
             max_newton_iterations,
             max_krylov_iterations,
+            max_linear_iterations: defaults.max_linear_iterations.min(remaining),
             ..defaults
         }
     }
@@ -166,10 +189,9 @@ impl FallbackBudget {
 
 /// Pressures and edge flows that JFNK recovery installs together.
 ///
-/// The Picard map is not a function of the pressures alone: the next
-/// assembly linearizes each edge with its lagged flow `|Q|`. Recovery that
-/// returned only pressures would leave the pre-jump flows in place, so the
-/// next assembly would see a different map than the one whose root was found.
+/// The next assembly linearizes each edge with its lagged flow `|Q|`, so
+/// pressures alone would leave the pre-jump flows in a different map than the
+/// one whose root was found.
 #[derive(Clone, Debug)]
 pub(super) struct RecoveredState<T> {
     /// Nodal pressures at the recovered root.
@@ -224,20 +246,16 @@ where
 
 /// Run JFNK on `F(y) = s ∘ (Q⁺(y) − Q(y))` starting from the stalled state.
 ///
-/// The Picard loop carries its state in the lagged edge flows `Q`: one
-/// iteration assembles with them, solves for the next pressures `p⁺`, and
-/// refreshes the flows `Q⁺` from `p⁺` with the same lag. The pressures are an
-/// output of that step, so the recovery state is the flows alone, scaled to
-/// `y = s ∘ Q` by the snapshot's secant resistances `s` so that it carries
-/// pressure units and one `atol` and one finite-difference step apply to every
-/// component. A root of `F` is a fixed point of the loop's own map, so the
-/// iteration that resumes from the installed state does not leave it.
+/// One Picard iteration assembles with the lagged edge flows `Q`, solves for
+/// the pressures `p⁺`, and refreshes the flows `Q⁺` from `p⁺`. The pressures
+/// are an output, so the recovery state is the flows alone, scaled to
+/// `y = s ∘ Q` by the snapshot's secant resistances `s` so that one `atol` and
+/// one finite-difference step apply to every component. A root of `F` is a
+/// fixed point of the loop's own map.
 ///
-/// The closure clones `network_snapshot` per evaluation so the snapshot is
-/// preserved across calls: JFNK samples `F(y + ε v)` and `F(y)` independently
-/// in each Jacobian-vector product. Per-call allocation is acceptable: JFNK
-/// only runs after the Picard trajectory has stalled, so this is the
-/// cold-path recovery.
+/// The closure clones `network_snapshot` per evaluation: JFNK samples
+/// `F(y + ε v)` and `F(y)` independently in each Jacobian-vector product, and
+/// the allocation stays on the cold recovery path.
 ///
 /// # Errors
 ///
@@ -286,10 +304,8 @@ where
     let inner_solver = LinearSystemSolver::new()
         .with_method(linear_method)
         .with_tolerance(tolerance)
-        .with_max_iterations(fallback.max_krylov_iterations);
+        .with_max_iterations(fallback.max_linear_iterations);
 
-    // One Picard iteration from the scaled flows `y`: the next pressures and
-    // the flows refreshed from them.
     let mut picard_step = |y: &Array1<T>| -> Result<(Array1<T>, Vec<T>)> {
         let flow_rates: Vec<T> = (0..m).map(|edge| y[[edge]] / secant[edge]).collect();
         let mut net = network_snapshot.clone();
@@ -312,9 +328,8 @@ where
         warm_state[[edge]] = secant[edge] * weight.flow_rate.into_base();
     }
 
-    // atol := tolerance. Newton's `‖F‖ < atol` bounds the Picard map's own
-    // step in pressure units, the quantity the primary gate bounds
-    // relatively, so no relaxation of the gate is implied.
+    // atol := tolerance: `‖F‖ < atol` bounds the Picard map's own step in
+    // pressure units, so no relaxation of the primary gate is implied.
     let jfnk_config = JfnkConfig {
         max_newton_iterations: fallback.max_newton_iterations,
         atol: tolerance,
