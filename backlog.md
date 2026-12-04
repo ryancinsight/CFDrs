@@ -314,8 +314,11 @@ and the alternation resumes. **Acceptance oracle:** that chain solves with
 `Ok` at tolerance `1e-8`, `max_iterations` 300, tolerance and budget
 unchanged; `fallback_used` may be either. **scope:**
 `crates/cfd-1d/src/solver/core/network_solver.rs`, `newton_fallback.rs`.
-**Next step:** carry the lagged flows in the recovery state or replace the
-lagged-`|Q|` linearization, then re-pin the three `jfnk_recovery.rs` tests.
+**Status:** recovery now carries the lagged flows and ends the chain on the
+nonlinear fixed point at 350 iterations (three Newton steps). **Open:** at 300
+two Newton steps stop at `‖F‖` 4.1e-6 above `atol` (Newton is quadratic with
+residuals 4.02, 4.1e-2, 4.1e-6); the budget split in
+`FallbackBudget::for_max_iterations` assumes 50 Krylov steps per Newton step.
 
 <a id="ATLAS-CFDRS-STALL-DETECTOR-111"></a>
 ## ATLAS-CFDRS-STALL-DETECTOR-111 — Make `is_stalling` match its contract [fix]

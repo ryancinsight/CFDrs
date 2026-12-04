@@ -164,7 +164,7 @@ fn linear_network_fallback_recovers_pressure_solution() {
         .solve_with_initial_guess(&matrix, &workspace.rhs, &mut warm_solution)
         .expect("linear warm start is valid");
 
-    let solution = jfnk_fallback(
+    let recovered = jfnk_fallback(
         &assembler,
         &network,
         workspace.dirichlet_values,
@@ -176,8 +176,12 @@ fn linear_network_fallback_recovers_pressure_solution() {
     )
     .expect("JFNK recovers the linear network root");
 
-    assert!((solution[inlet.index()] - 10.0).abs() < SOLVER_TOLERANCE);
-    assert!(solution[outlet.index()].abs() < SOLVER_TOLERANCE);
+    assert!((recovered.pressures[inlet.index()] - 10.0).abs() < SOLVER_TOLERANCE);
+    assert!(recovered.pressures[outlet.index()].abs() < SOLVER_TOLERANCE);
+    // The pipe is linear, so the flow is `10 / 2`; `‖F‖ < atol` bounds the
+    // scaled flow error by `atol`, dividing by the secant resistance 2.
+    assert_eq!(recovered.flow_rates.len(), 1);
+    assert!((recovered.flow_rates[0] - 5.0).abs() < SOLVER_TOLERANCE / 2.0);
 }
 
 /// A warm start whose length differs from the node count is rejected as a
@@ -268,11 +272,10 @@ fn exhausted_newton_budget_is_typed_non_convergence() {
     );
 }
 
-/// A NaN pressure passes the edge-coefficient update, but the conductance
-/// `1 / (R + k |Q|)` of the resulting NaN flow is not positive, so assembly
-/// rejects it and its typed error reaches the caller unchanged.
+/// The warm start only seeds each linear solve, so a NaN pressure would be
+/// overwritten silently; it is rejected before any residual evaluation.
 #[test]
-fn non_finite_warm_start_surfaces_the_assembly_error() {
+fn non_finite_warm_start_is_invalid_configuration() {
     let (network, inlet, _) = pipe_network(2.0);
     let workspace = classified_workspace(&network);
     let mut warm_solution = Array1::from_elem([network.node_count()], 0.0);
@@ -288,13 +291,13 @@ fn non_finite_warm_start_surfaces_the_assembly_error() {
         &budget(10),
         &warm_solution,
     )
-    .expect_err("a NaN pressure has no positive linearized conductance");
+    .expect_err("a NaN pressure is not a warm start");
 
     assert!(
         matches!(
             &err,
             Error::InvalidConfiguration(message)
-                if message.contains("Non-positive conductance encountered in network assembly")
+                if message == "JFNK warm-start pressure at node 0 is not finite"
         ),
         "unexpected error: {err:?}"
     );
