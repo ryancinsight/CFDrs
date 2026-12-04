@@ -302,17 +302,17 @@ closure check.
 
 <a id="ATLAS-CFDRS-JFNK-GATE-113"></a>
 ## ATLAS-CFDRS-JFNK-GATE-113 — Stop JFNK recovery on the primary gate [fix]
-- Status: todo; priority: correctness; urgency: P1; integrator: unclaimed; needs: none; basis: `87103b7e41e927e339003e4e9e5e85a9196025a4`;
+- Status: todo; priority: correctness; urgency: P1; integrator: unclaimed; needs: none; basis: `da2977f7fe65f69c22e9abf1bd1839b5003bd7ec`;
   last-update: 2026-12-04.
 - milestone: M-newton.
 **Outcome:** a converged JFNK jump leaves the primary loop at its own gate, not a Picard crawl. **Evidence:** on the `jfnk_recovery.rs` chain with `k = 1000`
 the jump stops at `max(atol, rtol ‖F0‖)` (pressure units) with the gate unmet: Picard crawls to `Ok` at 1617 given 3000 (observed, `jfnk_recovery.rs:49`) or ends
 `MaxIterationsExceeded` at 1000 (`latched_fallback_is_not_reentered_on_a_second_stall`). **Hypothesis:** the stop is looser than the gate in one of its three conjuncts
 (change, residual, flows); which one binds is not measured. **Acceptance oracle:** that chain with `tolerance` 1e-8, `max_iterations` 1000, `require_flow_convergence`
-unchanged ends `Ok` with `fallback_used` at `picard_iterations == j + 1`, `j` the jump iteration the delivering test pins (200 in an earlier review probe), and the
+unchanged ends `Ok` with `fallback_used` at `picard_iterations == j + 1`, `j` the jump iteration, derived (the first iteration passing `network_solver.rs:459-461` with warm-up `min(200, budget - 1)`, `newton_fallback.rs:109`, `:139-141`), not copied from a run (200 in an earlier probe), and the
 returned state meets all four, each at a bound the delivering PR derives: change (`last_solution_change_norm`, `convergence.rs:185-191`), residual (`last_residual_norm`,
-`convergence.rs:193-203`), flows (per edge against `fixed_point_flow`, `network_solver.rs:421-438`), junction (`jfnk_recovery.rs:225-238`). The PR runs and reports, before the fix, a
-return at the jump, the latch removed and a post-jump return on one conjunct alone; a survivor must be shown to meet all four bounds. **scope:** `crates/cfd-1d/src/solver/core/newton_fallback.rs`,
+`convergence.rs:193-203`), flows (per edge against `fixed_point_flow`, `jfnk_recovery.rs:131`, derived tight enough to reject the state of the one-conjunct post-jump return, whose flow error is unmeasured, or that return is killed under the survivor rule; the gate's own conjunct is `network_solver.rs:421-438`), junction (`jfnk_recovery.rs:225-238`). The PR runs and reports, before the fix, a
+return at the jump, the latch removed and a post-jump return on one conjunct alone; a survivor must be shown to meet the gate's own three measures, at the gate's thresholds, at the iteration it returns; otherwise the test must kill it. **scope:** `crates/cfd-1d/src/solver/core/newton_fallback.rs`,
 `crates/cfd-1d/src/solver/core/network_solver.rs`, `crates/cfd-1d/tests/main/jfnk_recovery.rs`. **Next step:** probe the three measures and `‖F0‖` one step after the jump, then fix the stop; the fix inverts the latch test (`Err` at 1000) and stales the
 continuation test's name and doc (it discards diagnostics, `:230`).
 
@@ -363,7 +363,7 @@ deleting sentences fails. **scope:** `crates/cfd-1d/src/solver/core/newton_fallb
 
 <a id="ATLAS-CFDRS-JFNK-TEST-DOC-115"></a>
 ## ATLAS-CFDRS-JFNK-TEST-DOC-115 — Derive the JFNK test bounds from named network constants [docs]
-- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: ATLAS-CFDRS-JFNK-GATE-113; basis: `87103b7e41e927e339003e4e9e5e85a9196025a4`;
+- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: ATLAS-CFDRS-JFNK-GATE-113; basis: `da2977f7fe65f69c22e9abf1bd1839b5003bd7ec`;
   last-update: 2026-12-04.
 - milestone: M-newton.
 **Outcome:** the `jfnk_recovery.rs` derivations and bounds follow the network they test. **Evidence:** the bound derivations
@@ -373,7 +373,7 @@ here", which `:143` contradicts; `:31` cites a board item ID as a process tag; `
 call passes 100 (`:67`, `:197`), and 100, 0.1 and 0.3 (= 0.2 + 0.1) repeat across builder, bounds and assertions (`:88`, `:132`, `:154-157`,
 `:162`, `:235-240`). **Acceptance oracle:** `git grep -nE 'JFNK-RECOVERY-[0-9]|converges in no budget' -- crates/cfd-1d` is empty;
 each network value is one named constant used by builder, bounds and assertions; each bound derivation states a bound that holds
-for the accepted step one iteration after the jump (Anderson or 0.2-damped Picard, no larger than the Picard step, `anderson_acceleration.rs:76`, `:93`). A bound changes only with its derivation. Deleting comments fails.
+for the accepted step one iteration after the jump (Anderson or 0.2-damped Picard, no larger than the Picard step, `anderson_acceleration.rs:76`, `:93`; except when `:91-96` does not return, as for a zero Picard step, where `:98-99` returns the accelerated candidate with no size bound). A bound changes only with its derivation. Deleting comments fails.
 **scope:** `crates/cfd-1d/tests/main/jfnk_recovery.rs`. **Next step:** after the gate item, name the constants.
 
 <a id="ATLAS-CFDRS-M-NEWTON-CITATION-116"></a>
