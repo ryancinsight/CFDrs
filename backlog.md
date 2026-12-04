@@ -302,19 +302,19 @@ closure check.
 
 <a id="ATLAS-CFDRS-JFNK-GATE-113"></a>
 ## ATLAS-CFDRS-JFNK-GATE-113 — Stop JFNK recovery on the primary gate [fix]
-- Status: todo; priority: tightening; urgency: P1; integrator: unclaimed; needs: none; basis: `e38886c06bf7bb1feadc2bb2a6d95f83395b9b1c`;
+- Status: todo; priority: correctness; urgency: P1; integrator: unclaimed; needs: none; basis: `0ae67c91081d0fb0af1f66d43a2ad177196dfc4d`;
   last-update: 2026-12-04.
 - milestone: M-newton.
-**Outcome:** a converged JFNK jump leaves the primary loop at its own gate, not
-a Picard crawl. **Evidence:** on the chain of `jfnk_recovery.rs` with `k = 1000`
-the jump stops at `max(atol, rtol ‖F0‖)`, a flow mismatch in pressure units,
-and the primary gate (relative pressure change) is still unmet: the loop
-runs 1400 more Picard iterations, or fails with `MaxIterationsExceeded` when
-the budget is shorter (`primary_check_after_a_converged_jump_continues_by_picard`).
-**Hypothesis:** the stop tolerance carries no scale of the pressure norm
-the primary gate uses; verify by scaling it. **Acceptance oracle:**
-that chain ends `Ok` within 1000 iterations. **scope:** `newton_fallback.rs`.
-**Next step:** scale `atol` by the pressure norm the primary gate uses.
+**Outcome:** a converged JFNK jump leaves the primary loop at its own gate, not a Picard crawl. **Evidence:** on
+the `jfnk_recovery.rs` chain with `k = 1000` the jump stops at `max(atol, rtol ‖F0‖)` (pressure units), the primary
+gate is unmet, and Picard crawls on to `Ok` at 1617 given 3000 (`primary_check_after_a_converged_jump_continues_by_picard`)
+or ends `MaxIterationsExceeded` at 1000 (`latched_fallback_is_not_reentered_on_a_second_stall`): a solvable chain fails
+inside its budget, as item 110 did. **Hypothesis:** the stop tolerance has no scale of the gate's pressure norm; verify
+by scaling it. **Acceptance oracle:** that chain at `tolerance` 1e-8 and `max_iterations` 1000, both unchanged, ends `Ok`
+with `fallback_used`, `picard_iterations` below 265 (with the latch removed it ends `Ok` at 265) and the junction within
+the derived bound; a raised budget, a looser tolerance or a removed latch alone pass "`Ok` within 1000". **scope:**
+`newton_fallback.rs`, `tests/main/jfnk_recovery.rs`. **Next step:** scale `atol`; the fix inverts both stiff tests (the
+first asserts the `Err` at 1000): re-pin them on diagnostics, the latch on a chain whose continuation outlasts a window.
 
 <a id="ATLAS-CFDRS-STALL-DETECTOR-111"></a>
 ## ATLAS-CFDRS-STALL-DETECTOR-111 — Make `is_stalling` match its contract [fix]
@@ -345,6 +345,51 @@ test asserts `Stagnated` at the locked 738d9554 (`gmres_contract.rs:314`); CG wi
 iterations. It asserts the raw report is `Termination::Stagnated`, then that `interpret` gives
 `Ok(BrokenDown)` carrying it; `Stalled` or `Err` fails. **scope:** `crates/cfd-math` `krylov.rs`,
 `core_solver_tests.rs`. **Next step:** add the arm and test. Rejected: `Stalled` (no retry); veto point.
+
+<a id="ATLAS-CFDRS-JFNK-NEWTON-DOC-114"></a>
+## ATLAS-CFDRS-JFNK-NEWTON-DOC-114 — State the JFNK budget and stop rule as the code computes them [docs]
+- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: none; basis: `0ae67c91081d0fb0af1f66d43a2ad177196dfc4d`;
+  last-update: 2026-12-04.
+- milestone: M-newton.
+**Outcome:** the `newton_fallback.rs` derivations state what the code computes. **Evidence:** (1) `:132-134` says the
+solve "restarts at `min(restart, d)`, so a cycle is full GMRES"; the restart is `min(50, max(d, 1), remaining)`
+(`:143-147`, `:338`), full GMRES only for `d <= min(50, remaining)`. (2) `:40-42` and `:262-265` give the stop as
+`‖F‖ < tolerance`; `jfnk.rs:230` stops at `max(atol, rtol ‖F0‖)`, `rtol = tolerance` (`:336`). (3) `:120-124` says the
+trajectory fits the outer budget; in Krylov units only: a step also evaluates `F` for the model residual (`jfnk.rs:277`)
+and the new iterate (`:283`) beyond its `d` Arnoldi products (`:369`). (4) `CONFIGURED_KRYLOV_ITERATIONS` (`:102`) also
+seeds `max_linear_iterations` (`:114`). **Acceptance oracle:** the doc at (1) names the `remaining` bound, at (2) the
+`max(atol, rtol` stop, at (3) the extra evaluations, and no Krylov-named constant seeds `max_linear_iterations`; deleting
+the sentences, or naming `atol` alone at (2), fails. **scope:** `newton_fallback.rs`. **Next step:** rewrite the passages.
+
+<a id="ATLAS-CFDRS-JFNK-TEST-DOC-115"></a>
+## ATLAS-CFDRS-JFNK-TEST-DOC-115 — Derive the JFNK test bounds from named network constants [docs]
+- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: ATLAS-CFDRS-JFNK-GATE-113; basis: `0ae67c91081d0fb0af1f66d43a2ad177196dfc4d`;
+  last-update: 2026-12-04.
+- milestone: M-newton.
+**Outcome:** the `jfnk_recovery.rs` derivations and bounds follow the network they test. **Evidence:** the bound
+derivations (`:139-141`, `:225-227`) use the undamped multiplier, but from iteration 100 the accepted step is Anderson or
+the 0.2-damped Picard step (`anderson_acceleration.rs:83-95`), so the guaranteed distance can be 5x the asserted bound
+(asserted stricter, the run ends on the root); `failed_solve` (`:101`) says the chain "converges in no budget used here",
+which the file's own oracle test contradicts; `:31` cites a board ID as a process tag; `scaled_chain` takes `inlet_pressure`
+but every call passes 100 (`:67`, `:197`), and `100.0`, `0.3`, `0.1` repeat in the bounds (`:154-157`, `tests.rs:202`).
+**Acceptance oracle:** `git grep -nE 'JFNK-RECOVERY-110|converges in no budget' -- crates/cfd-1d` is empty; the network
+constants are named once and feed the builder and each bound; each bound derivation names the 0.2 damping; assertion
+expressions and `cargo nextest list` names are unchanged. Deleting comments, or looser bounds, fails. **scope:**
+`tests/main/jfnk_recovery.rs`, `newton_fallback/tests.rs`. **Next step:** after the gate item, name the constants.
+
+<a id="ATLAS-CFDRS-M-NEWTON-CITATION-116"></a>
+## ATLAS-CFDRS-M-NEWTON-CITATION-116 — Repoint the M-newton record at the live oracle [docs]
+- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: none; basis: `0ae67c91081d0fb0af1f66d43a2ad177196dfc4d`;
+  last-update: 2026-12-04.
+- milestone: M-newton.
+**Outcome:** the M-newton record names work and a check that exist. **Evidence:** ADR 0002 (`:24-26`) lists the
+delivered item 110 as the M-newton content, and its exit "the JFNK acceptance oracle passes at head" (ladder,
+`backlog.md` M-newton block) names no test since the item text that defined it was deleted with the item.
+**Acceptance oracle:** `git grep -n 'JFNK-RECOVERY-110' -- docs backlog.md` is empty; the M-newton exit names
+`recovered_flows_and_pressures_are_the_nonlinear_fixed_point`, which `cargo nextest list -p cfd-1d` lists; each ID in
+the ADR bullet has exactly one anchor in `backlog.md`; the ADR carries a dated revision note. Deleting the ID, or naming
+an absent test, fails. **scope:** `docs/adr/0002-release-scope-1-0.md`, `backlog.md` ladder block. **Next step:** edit
+both in one judged PR (ADR and ladder exit changes need a judge verdict).
 
 ## Active lint-floor increment
 
