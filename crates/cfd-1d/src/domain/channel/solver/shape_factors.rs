@@ -21,20 +21,12 @@
 //! | Square (AR = 1)          | 56.908              |
 //! | Infinite plates (AR → ∞) | 96                  |
 //!
-//! ## Shah-London 5-term polynomial (rectangular / trapezoidal)
+//! ## Rectangular and trapezoidal ducts
 //!
-//! For a rectangle with aspect ratio `α = a/b ≥ 1` (a = longer, b = shorter):
-//!
-//! ```text
-//! Po(α) = 96 · (1 − 1.3553/α + 1.9467/α² − 1.7012/α³ + 0.9564/α⁴ − 0.2537/α⁵)
-//! ```
-//!
-//! This polynomial is accurate to within 0.05% for all `α ≥ 1`.
-//!
-//! **Proof sketch**: The coefficients arise from a Fourier-series solution of the
-//! biharmonic equation for fully-developed flow in a rectangular duct, truncated
-//! at 5 terms. The polynomial was fitted by Shah & London (1978) by minimising
-//! the L∞ error against the exact infinite-series solution across `α ∈ [1, ∞)`.
+//! Rectangles use the exact series solution through
+//! [`rectangular_duct_poiseuille_number`], shared with the resistance
+//! models. Trapezoids use the rectangle of equal mean width (Muzychka &
+//! Yovanovich 2002).
 //!
 //! # References
 //! - Shah, R. K. & London, A. L. (1978). *Laminar Flow Forced Convection in Ducts*.
@@ -49,41 +41,7 @@ use crate::domain::channel::cross_section::CrossSection;
 use cfd_core::CfdScalar;
 use cfd_core::conversion::SafeFromF64;
 
-/// Shah-London 5-term polynomial coefficients for `Po(α)`.
-///
-/// Source: Shah & London (1978), Table 48.
-const SHAH_LONDON_C: [f64; 5] = [1.3553, 1.9467, 1.7012, 0.9564, 0.2537];
-
-/// Evaluate the Shah-London Poiseuille number `Po(α)` for a rectangular
-/// (or equivalent-rectangular) cross-section.
-///
-/// # Theorem
-///
-/// For `α = a/b ≥ 1`:
-/// ```text
-/// Po(α) = 96 · (1 − 1.3553/α + 1.9467/α² − 1.7012/α³ + 0.9564/α⁴ − 0.2537/α⁵)
-/// ```
-///
-/// # Arguments
-/// - `alpha` — aspect ratio `a/b ≥ 1` (longer side / shorter side)
-///
-/// # Returns
-/// Poiseuille number `Po ∈ [56.908, 96]`.
-pub fn shah_london_po<T: CfdScalar + Copy + SafeFromF64>(alpha: T) -> T {
-    let inv_a = T::ONE / alpha;
-    let mut power = inv_a;
-    let mut correction = T::ZERO;
-    let mut sign = -T::ONE;
-
-    for &coeff in &SHAH_LONDON_C {
-        let c = T::from_f64_or_one(coeff);
-        correction += sign * c * power;
-        power *= inv_a;
-        sign = -sign;
-    }
-
-    T::from_f64_or_one(96.0) * (T::ONE + correction)
-}
+use crate::physics::resistance::models::rectangular_duct_poiseuille_number;
 
 /// Compute the Poiseuille number `Po = f·Re` for a given cross-section shape.
 ///
@@ -97,7 +55,7 @@ pub fn poiseuille_number<T: CfdScalar + Copy + SafeFromF64>(cross_section: &Cros
             T::from_f64_or_one(64.0)
         }
         CrossSection::Rectangular { width, height } => {
-            // Shah-London polynomial for rectangular ducts
+            // Exact series solution for rectangular ducts
             let width = width.into_base();
             let height = height.into_base();
             let (a, b) = if width >= height {
@@ -108,7 +66,7 @@ pub fn poiseuille_number<T: CfdScalar + Copy + SafeFromF64>(cross_section: &Cros
             if b <= T::ZERO {
                 return T::from_f64_or_one(64.0);
             }
-            shah_london_po(a / b)
+            rectangular_duct_poiseuille_number(b / a)
         }
         CrossSection::Elliptical {
             major_axis,
@@ -143,7 +101,7 @@ pub fn poiseuille_number<T: CfdScalar + Copy + SafeFromF64>(cross_section: &Cros
             } else {
                 (height, avg_width)
             };
-            shah_london_po(a / b)
+            rectangular_duct_poiseuille_number(b / a)
         }
         CrossSection::Custom { .. } => {
             // For custom cross-sections, assume circular (Po = 64).
@@ -157,37 +115,42 @@ mod tests {
     use super::*;
     use aequitas::systems::si::quantities::Length;
 
-    /// Square channel (α = 1): Po should be ≈ 56.908 per Shah-London Table 48.
+    fn rectangle(width: f64, height: f64) -> CrossSection<f64> {
+        CrossSection::Rectangular {
+            width: Length::from_base(width),
+            height: Length::from_base(height),
+        }
+    }
+
+    /// Square channel (α = 1): Po = 56.908 per Shah-London Table 48.
     #[test]
-    fn test_shah_london_square() {
-        let po: f64 = shah_london_po(1.0);
+    fn test_square_po() {
+        let po: f64 = poiseuille_number(&rectangle(0.001, 0.001));
         assert!(
-            (po - 56.908).abs() < 0.1,
-            "Square channel Po should be ~56.908, got {po}"
+            (po - 56.908).abs() < 1e-3,
+            "Square channel Po should be 56.908, got {po}"
         );
     }
 
     /// As α → ∞, Po → 96 (parallel plate limit).
     #[test]
-    fn test_shah_london_wide_aspect_ratio() {
-        let po: f64 = shah_london_po(100.0);
-        // Shah-London 5-term polynomial approaches 96 asymptotically.
-        // At α = 100, the truncation residual gives Po ≈ 94.72.
+    fn test_wide_aspect_ratio_po() {
+        let po: f64 = poiseuille_number(&rectangle(1.0, 1e-4));
         assert!(
-            (po - 96.0).abs() < 2.0,
+            (po - 96.0).abs() < 0.1,
             "Wide aspect ratio Po should approach 96, got {po}"
         );
     }
 
-    /// Po is monotonically increasing with aspect ratio.
+    /// Po increases monotonically with aspect ratio.
     #[test]
-    fn test_shah_london_monotonic() {
-        let mut prev: f64 = shah_london_po(1.0);
+    fn test_po_monotonic_in_aspect_ratio() {
+        let mut prev: f64 = poiseuille_number(&rectangle(0.001, 0.001));
         for alpha in [1.5, 2.0, 3.0, 5.0, 10.0, 50.0] {
-            let po: f64 = shah_london_po(alpha);
+            let po: f64 = poiseuille_number(&rectangle(0.001 * alpha, 0.001));
             assert!(
                 po > prev,
-                "Po should increase with α: Po({alpha}) = {po} <= Po(prev) = {prev}"
+                "Po should increase with α: Po({alpha}) = {po} <= {prev}"
             );
             prev = po;
         }
@@ -206,18 +169,17 @@ mod tests {
         );
     }
 
-    /// Rectangular cross-section delegates to Shah-London.
+    /// Rectangular cross-section delegates to the shared exact series,
+    /// independent of orientation.
     #[test]
     fn test_rectangular_po() {
-        let cs = CrossSection::Rectangular {
-            width: Length::from_base(0.002),
-            height: Length::from_base(0.001),
-        };
-        let po: f64 = poiseuille_number(&cs);
-        let expected: f64 = shah_london_po(2.0);
+        let po: f64 = poiseuille_number(&rectangle(0.002, 0.001));
+        let expected: f64 = rectangular_duct_poiseuille_number(0.5);
         assert!(
             (po - expected).abs() < 1e-12,
-            "Rectangular Po should match shah_london_po(2.0): got {po}, expected {expected}"
+            "got {po}, expected {expected}"
         );
+        let rotated: f64 = poiseuille_number(&rectangle(0.001, 0.002));
+        assert!((rotated - expected).abs() < 1e-12);
     }
 }

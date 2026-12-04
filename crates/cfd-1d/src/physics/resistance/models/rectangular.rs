@@ -1,37 +1,30 @@
 //! Rectangular channel resistance model with exact solution.
 //!
-//! ## Shah-London Correlations for Rectangular Ducts
+//! ## Exact Poiseuille Number for Rectangular Ducts (Shah & London 1978)
 //!
-//! **Theorem**: For laminar flow in rectangular ducts, the Poiseuille number
-//! Po = f * Re varies with aspect ratio α = b/h (where b ≥ h):
+//! **Theorem**: For fully developed laminar flow in a rectangular duct the
+//! Darcy Poiseuille number `Po = f_D·Re` depends only on the aspect ratio
+//! `ε = min(w, h) / max(w, h) ≤ 1`:
 //!
-//! ### Poiseuille Number Correlations (Bahrami et al., 2006)
+//! ```text
+//! Po(ε) = 96 / [ (1 + ε)² · (1 − (192 ε / π⁵) Σ_{n odd} tanh(nπ / 2ε) / n⁵) ]
+//! ```
 //!
-//! **Exact Rational Fit**:
-//! Po = 24 / [ (1 + ε)² · (1 - (192 ε / π⁵) · tanh(π / 2ε)) ]
-//!
-//! where:
-//! - Po is the Poiseuille number (dimensionless, f_Darcy * Re)
-//! - f_Darcy is the Darcy friction factor
-//! - Re is the Reynolds number based on hydraulic diameter
-//! - ε is the aspect ratio (min(w,h) / max(w,h), ε ≤ 1)
-//!
-//! where:
-//! - Po is the Poiseuille number (dimensionless)
-//! - f is the Fanning friction factor
-//! - Re is the Reynolds number based on hydraulic diameter
-//! - ε is the aspect ratio (min(w,h) / max(w,h), ε ≤ 1)
+//! with `Re` based on the hydraulic diameter. It runs from 56.908 for a
+//! square duct to 96 for parallel plates; see
+//! [`rectangular_duct_poiseuille_number`].
 //!
 //! ### Hydraulic Resistance
 //!
-//! R = (Po μ L) / (Re ρ A Dh)
+//! ```text
+//! R = Po μ L / (2 A D_h²)
+//! ```
 //!
 //! where:
 //! - μ is dynamic viscosity [Pa·s]
 //! - L is channel length \[m]
-//! - ρ is fluid density [kg/m³]
 //! - A is cross-sectional area \[m²]
-//! - Dh is hydraulic diameter \[m]
+//! - D_h is hydraulic diameter \[m]
 //!
 //! ### Validity Conditions
 //!
@@ -140,7 +133,7 @@ impl<T: CfdScalar> ResistanceModel<T> for RectangularChannelModel<T> {
             )?
             .into_base();
 
-        // Calculate aspect ratio epsilon (always <= 1 for consistency in Bahrami)
+        // Aspect ratio epsilon = short / long side, always <= 1
         let width_min = if self.width <= self.height {
             self.width
         } else {
@@ -153,8 +146,7 @@ impl<T: CfdScalar> ResistanceModel<T> for RectangularChannelModel<T> {
         };
         let epsilon = width_min / width_max;
 
-        // Calculate Poiseuille number using Bahrami (2006) exact rational fit
-        // Po = f_darcy * Re
+        // Exact series Poiseuille number, Po = f_darcy * Re
         let poiseuille_number = self.calculate_poiseuille_number(epsilon);
 
         // For laminar flow, the hydraulic resistance is constant:
@@ -227,35 +219,50 @@ impl<T: CfdScalar> RectangularChannelModel<T> {
         <T as FloatElement>::from_f64(HYDRAULIC_DIAMETER_FACTOR) * area / perimeter
     }
 
-    /// Calculate Poiseuille number for rectangular channels using Bahrami (2006) exact fit
+    /// Poiseuille number for this duct's aspect ratio `ε = min/max ≤ 1`.
     ///
-    /// # Implementation Details
-    /// Based on Bahrami et al. (2006) exact rational fit for rectangular ducts:
-    /// - Po = f_D * Re where f_D is the Darcy friction factor
-    /// - Valid for all aspect ratios
-    /// - Representing the exact analytical series solution truncated for speed
-    ///
-    /// # Applicable Range
-    /// - Reynolds number: Re < 2300 (laminar flow)
-    /// - Aspect ratio (ε = min(w,h)/max(w,h)): 0.0 < ε ≤ 1.0
+    /// See [`rectangular_duct_poiseuille_number`].
     fn calculate_poiseuille_number(&self, epsilon: T) -> T {
-        // Bahrami et al. 2006 exact rational fit:
-        // Po_Darcy = 96 / [ (1 + ε)^2 * (1 - (192*ε/π^5) * tanh(π / 2ε)) ]
-        if epsilon == T::ZERO {
-            // Infinite parallel plates limit: fRe = 96
-            <T as FloatElement>::from_f64(96.0)
-        } else {
-            let pi = <T as FloatElement>::from_f64(std::f64::consts::PI);
-            let c_192 = <T as FloatElement>::from_f64(192.0);
-            let pi_pow_5 = <T as FloatElement>::powi(pi, 5);
-
-            let term1 = (T::ONE + epsilon) * (T::ONE + epsilon);
-            let tanh_arg = pi / (<T as FloatElement>::from_f64(2.0) * epsilon);
-            let term2 = T::ONE - (c_192 * epsilon / pi_pow_5) * <T as FloatElement>::tanh(tanh_arg);
-
-            <T as FloatElement>::from_f64(96.0) / (term1 * term2)
-        }
+        rectangular_duct_poiseuille_number(epsilon)
     }
+}
+
+/// `Σ_{n odd} 1/n⁵ = (31/32) ζ(5)`.
+const SUM_ODD_INVERSE_FIFTH_POWERS: f64 = 1.004_523_762_795_139_6;
+
+/// Darcy Poiseuille number `Po = f_D·Re` of fully developed laminar flow in a
+/// rectangular duct with aspect ratio `ε = short side / long side ∈ (0, 1]`.
+///
+/// Evaluates the exact series solution (Shah & London 1978):
+///
+/// ```text
+/// Po(ε) = 96 / [ (1 + ε)² · φ(ε) ],
+/// φ(ε)  = 1 − (192 ε / π⁵) Σ_{n odd} tanh(nπ / 2ε) / n⁵
+/// ```
+///
+/// The sum is written as `(31/32) ζ(5) − Σ (1 − tanh(nπ/2ε)) / n⁵`. Because
+/// `1 − tanh x = 2 / (e^{2x} + 1)` and `nπ/2ε ≥ 11` for `n ≥ 7`, the first
+/// four odd terms of the correction give the series to machine precision.
+/// Square duct: 56.908; parallel plates (`ε → 0`): 96.
+///
+/// Truncating to the `n = 1` term alone, as the earlier per-site copies did,
+/// reads 56.53 for a square duct, 0.67% low.
+pub fn rectangular_duct_poiseuille_number<T: CfdScalar>(epsilon: T) -> T {
+    let from = <T as FloatElement>::from_f64;
+    if epsilon <= T::ZERO {
+        return from(96.0);
+    }
+    let pi = from(std::f64::consts::PI);
+    let mut tail = T::ZERO;
+    for n in [1.0, 3.0, 5.0, 7.0] {
+        let x = from(n) * pi / (from(2.0) * epsilon);
+        let one_minus_tanh = from(2.0) / (<T as FloatElement>::exp(x + x) + T::ONE);
+        tail += one_minus_tanh / from(n * n * n * n * n);
+    }
+    let sum = from(SUM_ODD_INVERSE_FIFTH_POWERS) - tail;
+    let phi = T::ONE - from(192.0) * epsilon / <T as FloatElement>::powi(pi, 5) * sum;
+    let one_plus = T::ONE + epsilon;
+    from(96.0) / (one_plus * one_plus * phi)
 }
 
 #[cfg(test)]
@@ -284,7 +291,23 @@ mod tests {
         // Square duct (epsilon=1.0) should return Po ≈ 56.92
         let model = RectangularChannelModel::new(0.001_f64, 0.001_f64, 0.01_f64);
         let po = model.calculate_poiseuille_number(1.0);
-        assert_relative_eq!(po, 56.91, max_relative = 1e-2);
+        assert_relative_eq!(po, 56.908_31, max_relative = 1e-6);
+    }
+
+    /// Shah & London (1978) Table 48 lists Fanning `f·Re` = 14.2271,
+    /// 15.5481 and 18.2328 at ε = 1, 1/2 and 1/4; the Darcy Poiseuille
+    /// number is four times that.
+    #[test]
+    fn poiseuille_number_matches_shah_london_table() {
+        for (epsilon, fanning) in [(1.0, 14.2271), (0.5, 15.5481), (0.25, 18.2328)] {
+            let po = rectangular_duct_poiseuille_number(epsilon);
+            assert_relative_eq!(po, 4.0 * fanning, max_relative = 1e-5);
+        }
+        assert_relative_eq!(
+            rectangular_duct_poiseuille_number(1e-9_f64),
+            96.0,
+            max_relative = 1e-6
+        );
     }
 
     #[test]
@@ -405,10 +428,10 @@ mod proptests {
             let model = RectangularChannelModel::new(1.0, 1.0, 1.0);
             let po = model.calculate_poiseuille_number(eps);
 
-            // Theorem bounds: Square duct (~56.5) < Po <= Parallel Plates (96)
+            // Theorem bounds: Square duct (56.908) <= Po <= Parallel Plates (96)
             prop_assert!(
-                (56.50..=96.0001).contains(&po),
-                "Poiseuille number {po} out of bounds [56.5, 96.0]"
+                (56.908..=96.0001).contains(&po),
+                "Poiseuille number {po} out of bounds [56.908, 96.0]"
             );
 
             // Asymptotic convergence for low aspect ratio
