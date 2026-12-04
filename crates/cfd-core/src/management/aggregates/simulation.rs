@@ -8,14 +8,13 @@ use crate::geometry::Domain;
 use crate::physics::boundary::BoundaryCondition;
 use crate::physics::fluid::ConstantPropertyFluid;
 // FluidDynamicsService trait removed - using domain services directly
-use eunomia::FloatElement;
 use eunomia::RealField;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Simulation aggregate root that encapsulates all simulation-related entities
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SimulationAggregate<T: RealField + Copy + FloatElement, D: Domain<T>> {
+pub struct SimulationAggregate<T: RealField + Copy, D: Domain<T>> {
     /// Unique simulation identifier
     pub id: String,
     /// Simulation metadata
@@ -32,7 +31,7 @@ pub struct SimulationAggregate<T: RealField + Copy + FloatElement, D: Domain<T>>
     pub state: SimulationState,
 }
 
-impl<T: RealField + Copy + FloatElement, D: Domain<T>> SimulationAggregate<T, D> {
+impl<T: RealField + Copy, D: Domain<T>> SimulationAggregate<T, D> {
     /// Create a new simulation aggregate
     pub fn new(id: String, domain: D, fluid: ConstantPropertyFluid<T>) -> Self {
         Self {

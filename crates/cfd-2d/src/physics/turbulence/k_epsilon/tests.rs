@@ -406,7 +406,7 @@ fn test_production_dissipation_bounds() {
 fn test_stochastic_robustness_extreme_conditions() {
     use rand::prelude::*;
 
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let model = KEpsilonModel::<f64>::new(10, 10);
 
     for _ in 0..100 {

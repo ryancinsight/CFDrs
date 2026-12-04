@@ -129,7 +129,7 @@ impl<T: RealField + Copy> BoundaryGeometry<T> {
     }
 }
 
-impl<T: RealField + Copy + FloatElement> BoundaryGeometry<T> {
+impl<T: RealField + Copy> BoundaryGeometry<T> {
     /// Calculate the measure (length/area/volume) of the geometry.
     pub fn measure(&self) -> T {
         match self {

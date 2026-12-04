@@ -99,11 +99,11 @@ impl<T: RealField + FloatElement + Copy> TimeIntegrator<T> for RungeKutta4 {
         add_scaled_in_place(&mut state_buffer, &k1, dt * half)?;
         let k2 = f(t + dt * half, &state_buffer);
 
-        state_buffer.clone_from(state);
+        copy_state_into(&mut state_buffer, state)?;
         add_scaled_in_place(&mut state_buffer, &k2, dt * half)?;
         let k3 = f(t + dt * half, &state_buffer);
 
-        state_buffer.clone_from(state);
+        copy_state_into(&mut state_buffer, state)?;
         add_scaled_in_place(&mut state_buffer, &k3, dt)?;
         let k4 = f(t + dt, &state_buffer);
 
@@ -174,8 +174,9 @@ impl<T: RealField + Copy> TimeIntegrator<T> for BackwardEuler<T> {
         // Implement implicit Backward Euler using fixed-point iteration
         // Solve: y_{n+1} = y_n + dt * f(t_{n+1}, y_{n+1})
 
-        let mut next_candidate = state.clone();
         let previous_state = state.clone();
+        let mut next_candidate = previous_state.clone();
+        let mut next_state = previous_state.clone();
         let t_next = t + dt;
 
         // Check for valid iteration count
@@ -185,10 +186,13 @@ impl<T: RealField + Copy> TimeIntegrator<T> for BackwardEuler<T> {
             ));
         }
 
-        // Fixed-point iteration: y_{n+1}^{k+1} = y_n + dt * f(t_{n+1}, y_{n+1}^k)
+        // Fixed-point iteration: y_{n+1}^{k+1} = y_n + dt * f(t_{n+1}, y_{n+1}^k).
+        // `next_state` and `next_candidate` are preallocated scratch buffers that
+        // are reused every iteration, so the loop performs no allocation.
         for iteration in 0..self.max_iterations {
             let f_val = f(t_next, &next_candidate);
-            let next_state = add_scaled(&previous_state, &f_val, dt)?;
+            copy_state_into(&mut next_state, &previous_state)?;
+            add_scaled_in_place(&mut next_state, &f_val, dt)?;
 
             // Check convergence
             let error = difference_norm(&next_state, &next_candidate)?;
@@ -197,7 +201,7 @@ impl<T: RealField + Copy> TimeIntegrator<T> for BackwardEuler<T> {
                 return Ok(());
             }
 
-            next_candidate = next_state;
+            std::mem::swap(&mut next_candidate, &mut next_state);
 
             // Prevent infinite loops
             if iteration == self.max_iterations - 1 {
@@ -270,14 +274,16 @@ impl<T: RealField + FloatElement + Copy> TimeIntegrator<T> for CrankNicolson<T> 
         // Implement Crank-Nicolson using fixed-point iteration
         // Solve: y_{n+1} = y_n + dt/2 * (f(t_n, y_n) + f(t_{n+1}, y_{n+1}))
 
-        let mut next_candidate = state.clone();
         let previous_state = state.clone();
+        let mut next_candidate = previous_state.clone();
+        let mut next_state = previous_state.clone();
         let t_next = t + dt;
         let half = <T as FloatElement>::from_f64(0.5);
         let half_dt = dt * half;
 
         // Compute f(t_n, y_n) once
         let f_previous = f(t, &previous_state);
+        let mut f_average = f_previous.clone();
 
         // Check for valid iteration count
         if self.max_iterations == 0 {
@@ -286,11 +292,15 @@ impl<T: RealField + FloatElement + Copy> TimeIntegrator<T> for CrankNicolson<T> 
             ));
         }
 
-        // Fixed-point iteration: y_{n+1}^{k+1} = y_n + dt/2 * (f(t_n, y_n) + f(t_{n+1}, y_{n+1}^k))
+        // Fixed-point iteration: y_{n+1}^{k+1} = y_n + dt/2 * (f(t_n, y_n) + f(t_{n+1}, y_{n+1}^k)).
+        // `f_average`, `next_state`, and `next_candidate` are preallocated scratch
+        // buffers reused every iteration, so the loop performs no allocation.
         for iteration in 0..self.max_iterations {
             let f_current = f(t_next, &next_candidate);
-            let f_average = add(&f_previous, &f_current)?;
-            let next_state = add_scaled(&previous_state, &f_average, half_dt)?;
+            copy_state_into(&mut f_average, &f_previous)?;
+            add_in_place(&mut f_average, &f_current)?;
+            copy_state_into(&mut next_state, &previous_state)?;
+            add_scaled_in_place(&mut next_state, &f_average, half_dt)?;
 
             // Check convergence
             let error = difference_norm(&next_state, &next_candidate)?;
@@ -299,7 +309,7 @@ impl<T: RealField + FloatElement + Copy> TimeIntegrator<T> for CrankNicolson<T> 
                 return Ok(());
             }
 
-            next_candidate = next_state;
+            std::mem::swap(&mut next_candidate, &mut next_state);
 
             // Prevent infinite loops
             if iteration == self.max_iterations - 1 {
@@ -362,38 +372,31 @@ where
     Ok(())
 }
 
-fn add_scaled<T>(state: &Array1<T>, derivative: &Array1<T>, scale: T) -> Result<Array1<T>>
+fn copy_state_into<T>(destination: &mut Array1<T>, source: &Array1<T>) -> Result<()>
 where
-    T: NumericElement,
+    T: Clone,
 {
-    ensure_same_len(state, derivative, "time integration scaled sum")?;
-    let values = contiguous_slice(state)
-        .iter()
-        .zip(contiguous_slice(derivative))
-        .map(|(&value, &increment)| value + increment * scale)
-        .collect();
-    Array1::from_vec([state.size()], values).map_err(|error| {
-        crate::error::Error::InvalidConfiguration(format!(
-            "time integration scaled sum shape: {error}"
-        ))
-    })
+    // Element-wise copy into a same-size buffer. Unlike the default
+    // `Clone::clone_from` (which replaces the value and reallocates for this
+    // array type), this reuses the destination allocation.
+    ensure_same_len(destination, source, "time integration state copy")?;
+    contiguous_slice_mut(destination).clone_from_slice(contiguous_slice(source));
+    Ok(())
 }
 
-fn add<T>(left: &Array1<T>, right: &Array1<T>) -> Result<Array1<T>>
+fn add_in_place<T>(state: &mut Array1<T>, increment: &Array1<T>) -> Result<()>
 where
     T: NumericElement,
 {
-    ensure_same_len(left, right, "time integration state sum")?;
-    let values = contiguous_slice(left)
-        .iter()
-        .zip(contiguous_slice(right))
-        .map(|(&lhs, &rhs)| lhs + rhs)
-        .collect();
-    Array1::from_vec([left.size()], values).map_err(|error| {
-        crate::error::Error::InvalidConfiguration(format!(
-            "time integration state sum shape: {error}"
-        ))
-    })
+    ensure_same_len(state, increment, "time integration state sum")?;
+
+    for (slot, &value) in contiguous_slice_mut(state)
+        .iter_mut()
+        .zip(contiguous_slice(increment))
+    {
+        *slot += value;
+    }
+    Ok(())
 }
 
 fn difference_norm<T>(left: &Array1<T>, right: &Array1<T>) -> Result<T>

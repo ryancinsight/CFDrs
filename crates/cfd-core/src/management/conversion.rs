@@ -5,7 +5,7 @@
 use eunomia::{FloatElement, RealField};
 
 /// Safe conversion from `f64` to generic Atlas floating-point types.
-pub trait SafeFromF64: RealField + FloatElement {
+pub trait SafeFromF64: RealField {
     /// Convert from `f64`.
     #[inline]
     fn from_f64_or(value: f64, _fallback: Self) -> Self {
@@ -34,14 +34,14 @@ pub trait SafeFromF64: RealField + FloatElement {
     }
 }
 
-impl<T> SafeFromF64 for T where T: RealField + FloatElement {}
+impl<T> SafeFromF64 for T where T: RealField {}
 
 /// Safe conversion from `i32` to generic Atlas floating-point types.
-pub trait SafeFromI32: RealField + FloatElement {
+pub trait SafeFromI32: RealField {
     /// Convert from `i32`.
     #[inline]
     fn from_i32_or_zero(value: i32) -> Self {
-        <Self as FloatElement>::from_f64(f64::from(value))
+        Self::from_integer(i64::from(value))
     }
 
     /// Convert from `i32`, returning `Result` for API consistency.
@@ -50,18 +50,18 @@ pub trait SafeFromI32: RealField + FloatElement {
     /// This implementation is infallible for `FloatElement` implementors.
     #[inline]
     fn try_from_i32(value: i32) -> crate::error::Result<Self> {
-        Ok(<Self as FloatElement>::from_f64(f64::from(value)))
+        Ok(Self::from_integer(i64::from(value)))
     }
 }
 
-impl<T> SafeFromI32 for T where T: RealField + FloatElement {}
+impl<T> SafeFromI32 for T where T: RealField {}
 
 /// Safe conversion from `usize` to generic Atlas floating-point types.
-pub trait SafeFromUsize: RealField + FloatElement {
+pub trait SafeFromUsize: RealField {
     /// Convert from `usize`.
     #[inline]
     fn from_usize_or_one(value: usize) -> Self {
-        <Self as FloatElement>::from_f64(value as f64)
+        Self::from_count(value)
     }
 
     /// Convert from `usize`, returning `Result` for API consistency.
@@ -70,11 +70,11 @@ pub trait SafeFromUsize: RealField + FloatElement {
     /// This implementation is infallible for `FloatElement` implementors.
     #[inline]
     fn try_from_usize(value: usize) -> crate::error::Result<Self> {
-        Ok(<Self as FloatElement>::from_f64(value as f64))
+        Ok(Self::from_count(value))
     }
 }
 
-impl<T> SafeFromUsize for T where T: RealField + FloatElement {}
+impl<T> SafeFromUsize for T where T: RealField {}
 
 #[cfg(test)]
 mod tests {

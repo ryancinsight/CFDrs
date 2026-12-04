@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use crate::application::objectives::{BlueprintObjectiveEvaluation, evaluate_goal};
@@ -25,6 +26,47 @@ pub struct BlueprintEvolutionResult {
     pub top_candidates: Vec<BlueprintRankedCandidate>,
     pub all_candidates: Vec<BlueprintRankedCandidate>,
     pub best_per_generation: Vec<f64>,
+}
+
+/// Batched candidates in one contiguous allocation: `flat[ranges[i].clone()]`
+/// is batch `i`. The round-robin consumers read batches through the ranges,
+/// so per-parent batches cost one heap allocation instead of one per batch.
+#[derive(Default)]
+struct CandidateBatches {
+    flat: Vec<BlueprintCandidate>,
+    ranges: Vec<Range<usize>>,
+}
+
+impl CandidateBatches {
+    fn from_results(
+        batches: impl IntoIterator<Item = Result<Vec<BlueprintCandidate>, OptimError>>,
+    ) -> Result<Self, OptimError> {
+        let mut built = Self::default();
+        for batch in batches {
+            built.push_batch(batch)?;
+        }
+        Ok(built)
+    }
+
+    fn push_batch(
+        &mut self,
+        batch: Result<Vec<BlueprintCandidate>, OptimError>,
+    ) -> Result<(), OptimError> {
+        let start = self.flat.len();
+        self.flat.extend(batch?);
+        self.ranges.push(start..self.flat.len());
+        Ok(())
+    }
+
+    fn len(&self) -> usize {
+        self.ranges.len()
+    }
+
+    fn batch(&self, index: usize) -> &[BlueprintCandidate] {
+        // Invariant: `from_results`/`push_batch` build every range from the
+        // same `flat` they extend, so each range is a valid subslice.
+        &self.flat[self.ranges[index].clone()]
+    }
 }
 
 pub struct BlueprintGeneticOptimizer {
@@ -398,16 +440,16 @@ impl BlueprintGeneticOptimizer {
                 .collect();
             let mut seen = population_keys(&next_population);
 
-            let mutation_batches: Vec<Vec<BlueprintCandidate>> = (0..elite_ranked.len())
-                .map(|i| generate_ga_mutations(&next_population[i]))
-                .collect::<Result<_, _>>()?;
-            let mut crossover_batches = Vec::new();
+            let mutation_batches = CandidateBatches::from_results(
+                (0..elite_ranked.len()).map(|i| generate_ga_mutations(&next_population[i])),
+            )?;
+            let mut crossover_batches = CandidateBatches::default();
             for left_index in 0..elite_ranked.len() {
                 for right_index in (left_index + 1)..elite_ranked.len() {
-                    crossover_batches.push(generate_ga_crossover_children(
+                    crossover_batches.push_batch(generate_ga_crossover_children(
                         &next_population[left_index],
                         &next_population[right_index],
-                    )?);
+                    ))?;
                 }
             }
             let mut mutation_offsets = vec![0_usize; mutation_batches.len()];
@@ -555,14 +597,13 @@ impl BlueprintGeneticOptimizer {
 
         // Generate seed mutations in round-robin order so one prolific seed
         // cannot monopolize the initial population.
-        let mutation_batches: Vec<Vec<BlueprintCandidate>> = population
-            .iter()
-            .map(generate_ga_mutations)
-            .collect::<Result<_, _>>()?;
+        let mutation_batches =
+            CandidateBatches::from_results(population.iter().map(generate_ga_mutations))?;
         let mut mutation_offsets = vec![0_usize; mutation_batches.len()];
         while population.len() < self.population {
             let mut advanced = false;
-            for (batch_index, batch) in mutation_batches.iter().enumerate() {
+            for batch_index in 0..mutation_batches.len() {
+                let batch = mutation_batches.batch(batch_index);
                 while mutation_offsets[batch_index] < batch.len() {
                     let mutation = batch[mutation_offsets[batch_index]].clone();
                     mutation_offsets[batch_index] += 1;
@@ -941,21 +982,22 @@ fn build_refine_population(
         }
     }
 
-    let local_batches: Vec<Vec<BlueprintCandidate>> = parents
-        .iter()
-        .map(|parent| focused_operating_point_perturbations(&parent.candidate, population_limit))
-        .collect::<Result<_, _>>()?;
-    let topology_batches: Vec<Vec<BlueprintCandidate>> = parents
-        .iter()
-        .map(|parent| generate_ga_mutations(&parent.candidate))
-        .collect::<Result<_, _>>()?;
-    let mut crossover_batches = Vec::new();
+    let local_batches =
+        CandidateBatches::from_results(parents.iter().map(|parent| {
+            focused_operating_point_perturbations(&parent.candidate, population_limit)
+        }))?;
+    let topology_batches = CandidateBatches::from_results(
+        parents
+            .iter()
+            .map(|parent| generate_ga_mutations(&parent.candidate)),
+    )?;
+    let mut crossover_batches = CandidateBatches::default();
     for left_index in 0..parents.len() {
         for right_index in (left_index + 1)..parents.len() {
-            crossover_batches.push(generate_ga_crossover_children(
+            crossover_batches.push_batch(generate_ga_crossover_children(
                 &parents[left_index].candidate,
                 &parents[right_index].candidate,
-            )?);
+            ))?;
         }
     }
     let mut local_offsets = vec![0_usize; local_batches.len()];
@@ -1042,12 +1084,13 @@ fn focused_operating_point_perturbations(
 fn append_round_robin_batch(
     population: &mut Vec<BlueprintCandidate>,
     seen: &mut HashSet<CandidateFingerprint>,
-    batches: &[Vec<BlueprintCandidate>],
+    batches: &CandidateBatches,
     offsets: &mut [usize],
     limit: usize,
 ) -> Result<bool, OptimError> {
     let mut advanced = false;
-    for (batch_index, batch) in batches.iter().enumerate() {
+    for batch_index in 0..batches.len() {
+        let batch = batches.batch(batch_index);
         while offsets[batch_index] < batch.len() {
             let candidate = batch[offsets[batch_index]].clone();
             offsets[batch_index] += 1;
