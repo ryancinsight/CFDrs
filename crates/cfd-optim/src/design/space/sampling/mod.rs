@@ -292,6 +292,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stream_v2_first_acoustic_tier_matches_independent_reference() {
+        // Integer Mix13, affine strata at n=8, and direct physical mapping.
+        // Root seed 42, tier ordinal 0 -> seed 12058926934050108962.
+        // This path consumes no bounded rejection retries.
+        let expected = [
+            [
+                2.741_240_398_623_586_4e-6,
+                125_518.874_330_799_62,
+                0.006_633_992_059_517_304,
+                0.394_029_820_216_420_63,
+                0.532_247_412_413_369_4,
+                0.728_244_233_322_657_1,
+            ],
+            [
+                1.984_151_362_634_944e-6,
+                105_185.355_816_481_75,
+                0.005_052_304_148_549_623,
+                0.380_569_747_735_845_34,
+                0.557_219_609_731_156_6,
+                0.759_448_772_167_754_1,
+            ],
+        ];
+        let params = generate_milestone12_lhs_params_seeded(42, 8).expect("valid design");
+        assert_eq!(SplitMix64::VERSION.get(), 2);
+        for (candidate, row) in params.iter().zip(expected) {
+            assert!(!candidate.is_venturi());
+            let actual = [
+                candidate.q,
+                candidate.gauge,
+                candidate.w_ch,
+                candidate.pretri_center_frac,
+                candidate.terminal_tri_center_frac,
+                candidate.bi_treat_frac,
+            ];
+            for (value, target) in actual.into_iter().zip(row) {
+                assert!(
+                    (value - target).abs() <= 16.0 * f64::EPSILON * target.abs(),
+                    "{value} versus {target}"
+                );
+            }
+        }
+        assert!(params.len() >= expected.len());
+    }
+
+    #[test]
     fn lhs_generator_produces_both_modes() {
         let params = generate_milestone12_lhs_params();
         assert!(!params.is_empty(), "LHS should produce candidates");
