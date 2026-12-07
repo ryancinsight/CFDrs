@@ -554,6 +554,7 @@ dependencies = [
  "cfd-math",
  "cfd-schematics",
  "criterion",
+ "electra-network",
  "eunomia 0.12.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "iris-viz 0.1.4 (git+https://github.com/ryancinsight/iris)",
  "leto",
@@ -635,11 +636,11 @@ dependencies = [
  "aequitas",
  "anyhow",
  "bytemuck",
- "chrono",
  "criterion",
  "eunomia 0.12.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "futures",
  "hephaestus-wgpu",
+ "horae-civil-time",
  "indexmap",
  "leto",
  "leto-ops",
@@ -714,9 +715,9 @@ dependencies = [
  "cfd-math",
  "cfd-schematics",
  "cfd-validation",
- "chrono",
  "eunomia 0.12.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "gaia-mesh 0.6.10",
+ "horae-civil-time",
  "hyperion",
  "moirai-runtime 0.12.0",
  "petgraph",
@@ -745,6 +746,7 @@ dependencies = [
  "leto",
  "numpy",
  "pyo3",
+ "pyo3-build-config",
  "serde",
  "serde_json",
 ]
@@ -793,10 +795,10 @@ dependencies = [
  "cfd-math",
  "cfd-schematic-mesh",
  "cfd-schematics",
- "chrono",
  "criterion",
  "eunomia 0.12.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "gaia-mesh 0.6.10",
+ "horae-civil-time",
  "leto",
  "leto-ops",
  "moirai-runtime 0.12.0",
@@ -830,20 +832,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "chrono"
-version = "0.4.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link",
 ]
 
 [[package]]
@@ -1236,12 +1224,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "core-foundation-sys"
-version = "0.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
-
-[[package]]
 name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1406,6 +1388,15 @@ name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
+name = "electra-network"
+version = "0.9.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4961f80af18e719493a0985babf68607d5d3fcc34183d39402291274a131c9d"
+dependencies = [
+ "aequitas",
+]
 
 [[package]]
 name = "equivalent"
@@ -1941,6 +1932,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
+name = "horae-civil-time"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4860e0274b39fce9896476b79101da6bb29619052d7902b2a0671864a1b987de"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "horae-time"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1958,30 +1958,6 @@ dependencies = [
  "aequitas",
  "eunomia 0.12.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "proteus-mat 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
-]
-
-[[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -3986,7 +3962,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -4878,34 +4854,6 @@ dependencies = [
 ]
 
 [[patch.unused]]
-name = "apollo-dctdst-core"
-version = "0.17.2"
-
-[[patch.unused]]
-name = "horae-civil-time"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "metis-ui-lang"
-version = "0.5.0"
-
-[[patch.unused]]
-name = "metis-web"
-version = "0.5.0"
-
-[[patch.unused]]
-name = "moirai-crypto"
-version = "0.12.1"
-
-[[patch.unused]]
-name = "moirai-http"
-version = "0.12.0"
-
-[[patch.unused]]
-name = "moirai-webview"
-version = "0.12.0"
-
-[[patch.unused]]
 name = "coeus-autograd"
 version = "0.16.0"
 
@@ -4922,9 +4870,37 @@ name = "coeus-tensor"
 version = "0.16.0"
 
 [[patch.unused]]
+name = "horae-civil-time"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "consus-raster"
 version = "0.5.1"
 
 [[patch.unused]]
 name = "consus-zarr"
 version = "0.6.0"
+
+[[patch.unused]]
+name = "moirai-crypto"
+version = "0.12.1"
+
+[[patch.unused]]
+name = "moirai-http"
+version = "0.12.0"
+
+[[patch.unused]]
+name = "moirai-webview"
+version = "0.12.0"
+
+[[patch.unused]]
+name = "apollo-dctdst-core"
+version = "0.17.2"
+
+[[patch.unused]]
+name = "metis-ui-lang"
+version = "0.5.0"
+
+[[patch.unused]]
+name = "metis-web"
+version = "0.5.0"

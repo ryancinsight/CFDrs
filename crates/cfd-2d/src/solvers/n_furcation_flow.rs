@@ -7,6 +7,7 @@ use super::ns_fvm::{BloodModel, NavierStokesSolver2D, SIMPLEConfig, StaggeredGri
 use crate::scalar;
 use cfd_core::CfdScalar;
 use cfd_core::error::Result as CfdResult;
+use cfd_core::geometry::in_rotated_segment;
 use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 
@@ -76,7 +77,7 @@ impl<T: CfdScalar + Copy + FloatElement> NFurcationGeometry<T> {
         }
 
         for branch in &self.branches {
-            if self.in_segment(
+            if in_rotated_segment(
                 x,
                 y,
                 self.parent_length,
@@ -89,26 +90,6 @@ impl<T: CfdScalar + Copy + FloatElement> NFurcationGeometry<T> {
             }
         }
         false
-    }
-
-    fn in_segment(
-        &self,
-        x: T,
-        y: T,
-        start_x: T,
-        start_y: T,
-        angle: T,
-        length: T,
-        width: T,
-    ) -> bool {
-        let dx = x - start_x;
-        let dy = y - start_y;
-        let cos_a = <T as FloatElement>::cos(angle);
-        let sin_a = <T as FloatElement>::sin(angle);
-        let lx = dx * cos_a + dy * sin_a;
-        let ly = -dx * sin_a + dy * cos_a;
-        let half_w = width / <T as FloatElement>::from_f64(2.0);
-        lx >= scalar::zero::<T>() && lx <= length && ly >= -half_w && ly <= half_w
     }
 
     /// Compute an axis-aligned bounding box `[min_x, max_x, min_y, max_y]`.

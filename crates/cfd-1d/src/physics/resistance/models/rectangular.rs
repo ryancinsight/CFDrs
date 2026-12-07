@@ -1,37 +1,30 @@
 //! Rectangular channel resistance model with exact solution.
 //!
-//! ## Shah-London Correlations for Rectangular Ducts
+//! ## Exact Poiseuille Number for Rectangular Ducts (Shah & London 1978)
 //!
-//! **Theorem**: For laminar flow in rectangular ducts, the Poiseuille number
-//! Po = f * Re varies with aspect ratio α = b/h (where b ≥ h):
+//! **Theorem**: For fully developed laminar flow in a rectangular duct the
+//! Darcy Poiseuille number `Po = f_D·Re` depends only on the aspect ratio
+//! `ε = min(w, h) / max(w, h) ≤ 1`:
 //!
-//! ### Poiseuille Number Correlations (Bahrami et al., 2006)
+//! ```text
+//! Po(ε) = 96 / [ (1 + ε)² · (1 − (192 ε / π⁵) Σ_{n odd} tanh(nπ / 2ε) / n⁵) ]
+//! ```
 //!
-//! **Exact Rational Fit**:
-//! Po = 24 / [ (1 + ε)² · (1 - (192 ε / π⁵) · tanh(π / 2ε)) ]
-//!
-//! where:
-//! - Po is the Poiseuille number (dimensionless, f_Darcy * Re)
-//! - f_Darcy is the Darcy friction factor
-//! - Re is the Reynolds number based on hydraulic diameter
-//! - ε is the aspect ratio (min(w,h) / max(w,h), ε ≤ 1)
-//!
-//! where:
-//! - Po is the Poiseuille number (dimensionless)
-//! - f is the Fanning friction factor
-//! - Re is the Reynolds number based on hydraulic diameter
-//! - ε is the aspect ratio (min(w,h) / max(w,h), ε ≤ 1)
+//! with `Re` based on the hydraulic diameter. It runs from 56.908 for a
+//! square duct to 96 for parallel plates; see
+//! [`rectangular_duct_poiseuille_number`].
 //!
 //! ### Hydraulic Resistance
 //!
-//! R = (Po μ L) / (Re ρ A Dh)
+//! ```text
+//! R = Po μ L / (2 A D_h²)
+//! ```
 //!
 //! where:
 //! - μ is dynamic viscosity [Pa·s]
 //! - L is channel length \[m]
-//! - ρ is fluid density [kg/m³]
 //! - A is cross-sectional area \[m²]
-//! - Dh is hydraulic diameter \[m]
+//! - D_h is hydraulic diameter \[m]
 //!
 //! ### Validity Conditions
 //!
@@ -48,6 +41,9 @@
 //!   Journal of Fluids Engineering, 128(5), 1036-1044.
 
 use super::traits::{FlowConditions, ResistanceModel};
+use aequitas::systems::si::quantities::{
+    HydraulicResistance, QuadraticHydraulicResistance, VolumetricFlowRate,
+};
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::FluidTrait;
@@ -85,24 +81,27 @@ impl<T: CfdScalar> ResistanceModel<T> for RectangularChannelModel<T> {
         &self,
         fluid: &F,
         conditions: &FlowConditions<T>,
-    ) -> Result<T> {
+    ) -> Result<HydraulicResistance<T>> {
         let (r, k) = self.calculate_coefficients(fluid, conditions)?;
-        let q = conditions.flow_rate.unwrap_or(T::ZERO);
+        let q = conditions
+            .flow_rate
+            .map(aequitas::Quantity::into_base)
+            .unwrap_or(T::ZERO);
         let q_abs = if q >= T::ZERO { q } else { -q };
-        Ok(r + k * q_abs)
+        Ok(r + k * VolumetricFlowRate::from_base(q_abs))
     }
 
     fn calculate_coefficients<F: FluidTrait<T>>(
         &self,
         fluid: &F,
         conditions: &FlowConditions<T>,
-    ) -> Result<(T, T)> {
+    ) -> Result<(HydraulicResistance<T>, QuadraticHydraulicResistance<T>)> {
         let area = self.width * self.height;
         let dh = self.hydraulic_diameter();
 
-        let velocity = if let Some(v) = conditions.velocity {
+        let velocity = if let Some(v) = conditions.velocity.map(aequitas::Quantity::into_base) {
             v
-        } else if let Some(q) = conditions.flow_rate {
+        } else if let Some(q) = conditions.flow_rate.map(aequitas::Quantity::into_base) {
             q / area
         } else {
             T::ZERO
@@ -115,21 +114,26 @@ impl<T: CfdScalar> ResistanceModel<T> for RectangularChannelModel<T> {
 
         // Always query the shear-dependent viscosity. Newtonian fluids gracefully
         // ignore the shear_rate argument via the default trait implementation.
-        let shear_rate = if let Some(shear_rate) = conditions.shear_rate {
-            if shear_rate < T::ZERO {
-                return Err(Error::PhysicsViolation(
-                    "Rectangular channel wall shear rate must be nonnegative".to_string(),
-                ));
-            }
-            shear_rate
-        } else {
-            <T as FloatElement>::from_f64(8.0) * v_abs / dh
-        };
+        let shear_rate =
+            if let Some(shear_rate) = conditions.shear_rate.map(aequitas::Quantity::into_base) {
+                if shear_rate < T::ZERO {
+                    return Err(Error::PhysicsViolation(
+                        "Rectangular channel wall shear rate must be nonnegative".to_string(),
+                    ));
+                }
+                shear_rate
+            } else {
+                <T as FloatElement>::from_f64(8.0) * v_abs / dh
+            };
         let viscosity = fluid
-            .viscosity_at_shear(shear_rate, conditions.temperature, conditions.pressure)?
+            .viscosity_at_shear(
+                shear_rate,
+                conditions.temperature.into_base(),
+                conditions.pressure.into_base(),
+            )?
             .into_base();
 
-        // Calculate aspect ratio epsilon (always <= 1 for consistency in Bahrami)
+        // Aspect ratio epsilon = short / long side, always <= 1
         let width_min = if self.width <= self.height {
             self.width
         } else {
@@ -142,8 +146,7 @@ impl<T: CfdScalar> ResistanceModel<T> for RectangularChannelModel<T> {
         };
         let epsilon = width_min / width_max;
 
-        // Calculate Poiseuille number using Bahrami (2006) exact rational fit
-        // Po = f_darcy * Re
+        // Exact series Poiseuille number, Po = f_darcy * Re
         let poiseuille_number = self.calculate_poiseuille_number(epsilon);
 
         // For laminar flow, the hydraulic resistance is constant:
@@ -151,7 +154,10 @@ impl<T: CfdScalar> ResistanceModel<T> for RectangularChannelModel<T> {
         let r =
             (poiseuille_number * viscosity * self.length) / ((T::ONE + T::ONE) * area * dh * dh);
 
-        Ok((r, T::ZERO))
+        Ok((
+            HydraulicResistance::from_base(r),
+            QuadraticHydraulicResistance::from_base(T::ZERO),
+        ))
     }
 
     fn model_name(&self) -> &'static str {
@@ -213,35 +219,50 @@ impl<T: CfdScalar> RectangularChannelModel<T> {
         <T as FloatElement>::from_f64(HYDRAULIC_DIAMETER_FACTOR) * area / perimeter
     }
 
-    /// Calculate Poiseuille number for rectangular channels using Bahrami (2006) exact fit
+    /// Poiseuille number for this duct's aspect ratio `ε = min/max ≤ 1`.
     ///
-    /// # Implementation Details
-    /// Based on Bahrami et al. (2006) exact rational fit for rectangular ducts:
-    /// - Po = f_D * Re where f_D is the Darcy friction factor
-    /// - Valid for all aspect ratios
-    /// - Representing the exact analytical series solution truncated for speed
-    ///
-    /// # Applicable Range
-    /// - Reynolds number: Re < 2300 (laminar flow)
-    /// - Aspect ratio (ε = min(w,h)/max(w,h)): 0.0 < ε ≤ 1.0
+    /// See [`rectangular_duct_poiseuille_number`].
     fn calculate_poiseuille_number(&self, epsilon: T) -> T {
-        // Bahrami et al. 2006 exact rational fit:
-        // Po_Darcy = 96 / [ (1 + ε)^2 * (1 - (192*ε/π^5) * tanh(π / 2ε)) ]
-        if epsilon == T::ZERO {
-            // Infinite parallel plates limit: fRe = 96
-            <T as FloatElement>::from_f64(96.0)
-        } else {
-            let pi = <T as FloatElement>::from_f64(std::f64::consts::PI);
-            let c_192 = <T as FloatElement>::from_f64(192.0);
-            let pi_pow_5 = <T as FloatElement>::powi(pi, 5);
-
-            let term1 = (T::ONE + epsilon) * (T::ONE + epsilon);
-            let tanh_arg = pi / (<T as FloatElement>::from_f64(2.0) * epsilon);
-            let term2 = T::ONE - (c_192 * epsilon / pi_pow_5) * <T as FloatElement>::tanh(tanh_arg);
-
-            <T as FloatElement>::from_f64(96.0) / (term1 * term2)
-        }
+        rectangular_duct_poiseuille_number(epsilon)
     }
+}
+
+/// `Σ_{n odd} 1/n⁵ = (31/32) ζ(5)`.
+const SUM_ODD_INVERSE_FIFTH_POWERS: f64 = 1.004_523_762_795_139_6;
+
+/// Darcy Poiseuille number `Po = f_D·Re` of fully developed laminar flow in a
+/// rectangular duct with aspect ratio `ε = short side / long side ∈ (0, 1]`.
+///
+/// Evaluates the exact series solution (Shah & London 1978):
+///
+/// ```text
+/// Po(ε) = 96 / [ (1 + ε)² · φ(ε) ],
+/// φ(ε)  = 1 − (192 ε / π⁵) Σ_{n odd} tanh(nπ / 2ε) / n⁵
+/// ```
+///
+/// The sum is written as `(31/32) ζ(5) − Σ (1 − tanh(nπ/2ε)) / n⁵`. Because
+/// `1 − tanh x = 2 / (e^{2x} + 1)` and `nπ/2ε ≥ 11` for `n ≥ 7`, the first
+/// four odd terms of the correction give the series to machine precision.
+/// Square duct: 56.908; parallel plates (`ε → 0`): 96.
+///
+/// Truncating to the `n = 1` term alone, as the earlier per-site copies did,
+/// reads 56.53 for a square duct, 0.67% low.
+pub fn rectangular_duct_poiseuille_number<T: CfdScalar>(epsilon: T) -> T {
+    let from = <T as FloatElement>::from_f64;
+    if epsilon <= T::ZERO {
+        return from(96.0);
+    }
+    let pi = from(std::f64::consts::PI);
+    let mut tail = T::ZERO;
+    for n in [1.0, 3.0, 5.0, 7.0] {
+        let x = from(n) * pi / (from(2.0) * epsilon);
+        let one_minus_tanh = from(2.0) / (<T as FloatElement>::exp(x + x) + T::ONE);
+        tail += one_minus_tanh / from(n * n * n * n * n);
+    }
+    let sum = from(SUM_ODD_INVERSE_FIFTH_POWERS) - tail;
+    let phi = T::ONE - from(192.0) * epsilon / <T as FloatElement>::powi(pi, 5) * sum;
+    let one_plus = T::ONE + epsilon;
+    from(96.0) / (one_plus * one_plus * phi)
 }
 
 #[cfg(test)]
@@ -250,6 +271,7 @@ mod tests {
     use aequitas::systems::si::quantities::{
         DynamicViscosity, MassDensity, SpecificHeatCapacity, ThermalConductivity, Velocity,
     };
+    use aequitas::systems::si::quantities::{ReciprocalTime, VolumetricFlowRate};
     use cfd_core::physics::fluid::{CassonBlood, ConstantPropertyFluid};
     use eunomia::assert_relative_eq;
 
@@ -269,7 +291,23 @@ mod tests {
         // Square duct (epsilon=1.0) should return Po ≈ 56.92
         let model = RectangularChannelModel::new(0.001_f64, 0.001_f64, 0.01_f64);
         let po = model.calculate_poiseuille_number(1.0);
-        assert_relative_eq!(po, 56.91, max_relative = 1e-2);
+        assert_relative_eq!(po, 56.908_31, max_relative = 1e-6);
+    }
+
+    /// Shah & London (1978) Table 48 lists Fanning `f·Re` = 14.2271,
+    /// 15.5481 and 18.2328 at ε = 1, 1/2 and 1/4; the Darcy Poiseuille
+    /// number is four times that.
+    #[test]
+    fn poiseuille_number_matches_shah_london_table() {
+        for (epsilon, fanning) in [(1.0, 14.2271), (0.5, 15.5481), (0.25, 18.2328)] {
+            let po = rectangular_duct_poiseuille_number(epsilon);
+            assert_relative_eq!(po, 4.0 * fanning, max_relative = 1e-5);
+        }
+        assert_relative_eq!(
+            rectangular_duct_poiseuille_number(1e-9_f64),
+            96.0,
+            max_relative = 1e-6
+        );
     }
 
     #[test]
@@ -277,13 +315,15 @@ mod tests {
         // width/height = height/width should give same resistance
         let model_wh = RectangularChannelModel::new(0.001_f64, 0.0005_f64, 0.01_f64);
         let model_hw = RectangularChannelModel::new(0.0005_f64, 0.001_f64, 0.01_f64);
-        let conditions = FlowConditions::new(0.0);
+        let conditions = FlowConditions::new(Velocity::from_base(0.0));
         let (r_wh, _) = model_wh
             .calculate_coefficients(&water(), &conditions)
             .expect("expected value");
+        let r_wh = r_wh.into_base();
         let (r_hw, _) = model_hw
             .calculate_coefficients(&water(), &conditions)
             .expect("expected value");
+        let r_hw = r_hw.into_base();
         assert_relative_eq!(r_wh, r_hw, max_relative = 1e-10);
     }
 
@@ -300,7 +340,7 @@ mod tests {
 
     #[test]
     fn negative_dimensions_rejected() {
-        let conditions = FlowConditions::new(0.0);
+        let conditions = FlowConditions::new(Velocity::from_base(0.0));
 
         let neg_w = RectangularChannelModel::new(-0.001_f64, 0.001_f64, 0.01_f64);
         assert!(neg_w.validate_invariants(&water(), &conditions).is_err());
@@ -317,17 +357,19 @@ mod tests {
         let model = RectangularChannelModel::new(0.001_f64, 0.0005_f64, 0.02_f64);
         let blood = CassonBlood::<f64>::normal_blood();
 
-        let mut low_shear = FlowConditions::from_flow_rate(2.0e-8);
-        low_shear.shear_rate = Some(10.0);
-        let mut high_shear = FlowConditions::from_flow_rate(2.0e-8);
-        high_shear.shear_rate = Some(1000.0);
+        let mut low_shear = FlowConditions::from_flow_rate(VolumetricFlowRate::from_base(2.0e-8));
+        low_shear.shear_rate = Some(ReciprocalTime::from_base(10.0));
+        let mut high_shear = FlowConditions::from_flow_rate(VolumetricFlowRate::from_base(2.0e-8));
+        high_shear.shear_rate = Some(ReciprocalTime::from_base(1000.0));
 
         let (low_r, low_k) = model
             .calculate_coefficients(&blood, &low_shear)
             .expect("positive explicit shear rate must compute rectangular resistance");
+        let (low_r, low_k) = (low_r.into_base(), low_k.into_base());
         let (high_r, high_k) = model
             .calculate_coefficients(&blood, &high_shear)
             .expect("positive explicit shear rate must compute rectangular resistance");
+        let (high_r, high_k) = (high_r.into_base(), high_k.into_base());
 
         assert_eq!(low_k, 0.0);
         assert_eq!(high_k, 0.0);
@@ -341,8 +383,8 @@ mod tests {
     fn negative_explicit_shear_rate_rejected() {
         let model = RectangularChannelModel::new(0.001_f64, 0.0005_f64, 0.02_f64);
         let blood = CassonBlood::<f64>::normal_blood();
-        let mut conditions = FlowConditions::from_flow_rate(2.0e-8);
-        conditions.shear_rate = Some(-1.0);
+        let mut conditions = FlowConditions::from_flow_rate(VolumetricFlowRate::from_base(2.0e-8));
+        conditions.shear_rate = Some(ReciprocalTime::from_base(-1.0));
 
         let err = model
             .calculate_coefficients(&blood, &conditions)
@@ -357,15 +399,17 @@ mod tests {
     fn non_newtonian_reverse_flow_uses_velocity_magnitude() {
         let model = RectangularChannelModel::new(0.001_f64, 0.0005_f64, 0.02_f64);
         let blood = CassonBlood::<f64>::normal_blood();
-        let forward = FlowConditions::new(0.04);
-        let reverse = FlowConditions::new(-0.04);
+        let forward = FlowConditions::new(Velocity::from_base(0.04));
+        let reverse = FlowConditions::new(Velocity::from_base(-0.04));
 
         let (forward_r, forward_k) = model
             .calculate_coefficients(&blood, &forward)
             .expect("forward non-Newtonian rectangular resistance must compute");
+        let (forward_r, forward_k) = (forward_r.into_base(), forward_k.into_base());
         let (reverse_r, reverse_k) = model
             .calculate_coefficients(&blood, &reverse)
             .expect("reverse non-Newtonian rectangular resistance must compute");
+        let (reverse_r, reverse_k) = (reverse_r.into_base(), reverse_k.into_base());
 
         assert_relative_eq!(forward_r, reverse_r, max_relative = 1e-12);
         assert_eq!(forward_k, 0.0);
@@ -384,10 +428,10 @@ mod proptests {
             let model = RectangularChannelModel::new(1.0, 1.0, 1.0);
             let po = model.calculate_poiseuille_number(eps);
 
-            // Theorem bounds: Square duct (~56.5) < Po <= Parallel Plates (96)
+            // Theorem bounds: Square duct (56.908) <= Po <= Parallel Plates (96)
             prop_assert!(
-                (56.50..=96.0001).contains(&po),
-                "Poiseuille number {po} out of bounds [56.5, 96.0]"
+                (56.908..=96.0001).contains(&po),
+                "Poiseuille number {po} out of bounds [56.908, 96.0]"
             );
 
             // Asymptotic convergence for low aspect ratio

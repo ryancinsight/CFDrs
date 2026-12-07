@@ -17,10 +17,11 @@ exclude = ["outputs/**"]
 default = []
 
 [dependencies]
+electra-network = "0.9.5"
 aequitas = { workspace = true, features = ["serde"] }
 cfd-core.workspace = true
-cfd-math = { path = "../cfd-math" }
-cfd-schematics = { path = "../cfd-schematics" }
+cfd-math.workspace = true
+cfd-schematics.workspace = true
 eunomia.workspace = true
 leto.workspace = true
 athena-core.workspace = true

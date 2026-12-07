@@ -48,6 +48,7 @@ use super::ns_fvm::{BloodModel, NavierStokesSolver2D, SIMPLEConfig, StaggeredGri
 use crate::scalar;
 use cfd_core::CfdScalar;
 use cfd_core::error::Result as CfdResult;
+use cfd_core::geometry::in_rotated_segment;
 use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 
@@ -106,7 +107,7 @@ impl<T: CfdScalar + Copy + FloatElement> BifurcationGeometry<T> {
         }
 
         // Daughter 1
-        if self.in_segment(
+        if in_rotated_segment(
             x,
             y,
             self.parent_length,
@@ -119,7 +120,7 @@ impl<T: CfdScalar + Copy + FloatElement> BifurcationGeometry<T> {
         }
 
         // Daughter 2
-        if self.in_segment(
+        if in_rotated_segment(
             x,
             y,
             self.parent_length,
@@ -132,31 +133,6 @@ impl<T: CfdScalar + Copy + FloatElement> BifurcationGeometry<T> {
         }
 
         false
-    }
-
-    fn in_segment(
-        &self,
-        x: T,
-        y: T,
-        start_x: T,
-        start_y: T,
-        angle: T,
-        length: T,
-        width: T,
-    ) -> bool {
-        let dx = x - start_x;
-        let dy = y - start_y;
-
-        let cos_a = <T as FloatElement>::cos(angle);
-        let sin_a = <T as FloatElement>::sin(angle);
-
-        // Local coordinates (aligned with branch)
-        let lx = dx * cos_a + dy * sin_a;
-        let ly = -dx * sin_a + dy * cos_a;
-
-        let half_w = width / <T as FloatElement>::from_f64(2.0);
-
-        lx >= scalar::zero::<T>() && lx <= length && ly >= -half_w && ly <= half_w
     }
 
     /// Get bounding box [min_x, max_x, min_y, max_y]
@@ -271,7 +247,7 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> BifurcationSolver2
                 let q_local = uj * dy;
                 let x = self.ns_solver.grid.x_center(nx - 1) + bbox[0];
                 let y = self.ns_solver.grid.y_center(j) + bbox[2];
-                if self.geometry.in_segment(
+                if in_rotated_segment(
                     x,
                     y,
                     self.geometry.parent_length,
@@ -281,7 +257,7 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> BifurcationSolver2
                     self.geometry.daughter1_width,
                 ) {
                     q_d1 += q_local;
-                } else if self.geometry.in_segment(
+                } else if in_rotated_segment(
                     x,
                     y,
                     self.geometry.parent_length,

@@ -49,7 +49,7 @@ jobs:
   # git-source count of zero right now, so this gate will stay red until the
   # lock is regenerated — which is the point.
   lockfile:
-    uses: ryancinsight/atlas/.github/workflows/lockfile-guard.yml@886d85b0e4bea20c8e5ec4b4239e6ba9cdbcf74d
+    uses: ryancinsight/atlas/.github/workflows/lockfile-guard.yml@3c967cc7559e3f565404d0986ac2a71e1e14cea2
 
   # Wall-time history: the single-job gate was compile-bound (test-profile
   # build 8m13s, execution 34s for 3330 tests, run 37583055028). A
@@ -75,6 +75,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+
+      - name: Check the Harmonia registry cohort
+        uses: ryancinsight/harmonia/.github/actions/check-registry-cohort@909a6593cb40ecbf1757d3f3f62059f4fa897dec
 
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable

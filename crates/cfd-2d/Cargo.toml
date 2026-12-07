@@ -21,7 +21,7 @@ cfd-mesh.workspace = true
 cfd-io.workspace = true
 cfd-1d.workspace = true
 harmonia.workspace = true
-cfd-schematics = { path = "../cfd-schematics" }
+cfd-schematics.workspace = true
 petgraph.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
@@ -39,7 +39,9 @@ gpu = ["cfd-core/gpu"]
 
 [dev-dependencies]
 cfd-core = { workspace = true, features = ["test-util"] }
-cfd-schematics = { path = "../cfd-schematics" }
+cfd-schematics.workspace = true
+# Keep this path-only: cfd-validation depends on cfd-2d, so a registry
+# requirement here would make the first-publication graph cyclic.
 cfd-validation = { path = "../cfd-validation" }
 iris.workspace = true
 serde_json.workspace = true

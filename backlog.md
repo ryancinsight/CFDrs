@@ -1,4 +1,43 @@
+# CFDrs backlog
+
+[Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
+
+<a id="cfdrs-stable-qualification"></a>
+## CFDRS-STABLE-QUALIFICATION — CFDrs stable-release qualification [patch] — todo
+- priority: verification; milestone: M-newton; basis: `7dc44c5bee2c`.
+- Outcome: Close solver recovery and the unpublished coupling edge on separate tracks. Follow the [release scope](docs/adr/0002-release-scope-1-0.md) and `M-newton`. Planning targets for `cfd-core` are 0.3.1 proposed for compatible solver repairs, then 0.4.0 proposed for additive solver or binding work, then 1.0.0. Verification alone can advance the current version.
+- Representative manifest `cfd-core 0.3.0`. Target 1.0.0. Index coverage at review: 0/11 publish-enabled workspace versions.
+- [ ] [patch] Run the bounded Newton–Krylov recovery and problem-scaled SIMPLEC cases on the current source. Record converged values, residual histories and the specified failure when recovery is exhausted.
+- [ ] [minor] Validate typed transfer in the real Harmonia consumer and mesh/time/pressure identities across the provider graph. Track the cfd-2d registry blocker until Harmonia has an admitted distribution. The Rust lint gate checks the real lock for a single registry cohort and rejects a planted second Athena Core version.
+- [ ] [major] Complete M-validation, M-python and M-hygiene. Verify an end-to-end analytical flow case and a clean Rust or wheel consumer for each declared distribution before freezing the fluids API.
+- [ ] [patch] **0.3.1 proposed for compatible solver repairs.** Run the bounded Newton recovery case and retain its residual history. Exercise exhausted recovery on the same public solver and check the specific failure returned to the caller. [Source and baseline](gap_audit.md#incremental-release-baseline).
+- [ ] [minor] **0.4.0 proposed for additive solver or binding work.** Qualify problem-scaled SIMPLEC convergence and the validation tier. Record the problem scale, reference answer and convergence criterion. Assign versions to the affected crates and exercise the Python boundary where admitted.
+- [ ] [major] **1.0.0-beta.1 → 1.0.0-rc.1 → 1.0.0.** Freeze the supported surface at beta. A clean fluids consumer reproduces the scientific validation case. Keep cfd-2d registry packaging conditional on the Harmonia distribution decision. Repeat the applicable exits on the exact RC before stable promotion. Attach exact-revision evidence for the local exits and this member’s [Atlas qualification criteria](https://github.com/ryancinsight/atlas/blob/17b0124a7548ad81e817284afc5cb115c1d1bc78/docs/parity/repositories.json).
+
 <!-- Compacted 2026-09-21 under the 1,000-line board budget: a board is a queue, not a ledger, so closed sections and closed item bodies are gone -- their record is the PR that closed them and its `Item:` trailer. Open items, anchors and live-marked residuals are kept. Recover any removed narrative with `git log -p -- <this file>`. -->
+
+## Published provider migration [major]
+
+- [major] Share the typed whole-blood density across cavitation,
+  Venturi optimization, and cross-fidelity validation.
+- The CFDrs source graph shares Aequitas 0.5, Leto 0.52, and their
+  matching mesh, FFT, optimizer, and VTK providers.
+- Acceptance requires one provider identity in a standalone lock and the
+  locked Metal and format tests against the published RITK cohort.
+- [major] Blood rheology consumes Aequitas reference constants. Verify the
+  cutoff at the adjacent representable vessel diameters and the Metal suite.
+
+<a id="cfdrs-civil-time"></a>
+## CFDRS-CIVIL-TIME — Use shared UTC timestamps [major] — todo
+- priority: verification; milestone: M-1.0; basis: `b76f00a72132`.
+
+- Migrate the three direct Chrono consumers in core metadata, benchmarks,
+  and report generation to Horae. Persisted metadata remains RFC 3339 JSON.
+- Three focused tests pass across the locked build of core, validation, and
+  optimization crates. The metadata fixture retains the leap day and
+  normalizes an existing offset without changing the instant.
+- Closure requires fresh-provider resolution and the public API compatibility gate.
+
 ## M-newton: bounded Newton-Krylov recovery lands — needs: none
 - exit: the JFNK acceptance oracle passes at head; no open P0 solver item.
 ## M-solver-perf: problem-scaled SIMPLEC targets hold — needs: none
@@ -87,7 +126,7 @@ anything there is unverified -- do not assume it matches.
 
 <a id="CFDRS-GA-014A"></a>
 ## CFDRS-GA-014A — Complete cfd-python boundary safety and typing [patch]
-- Status: todo; priority: P1; integrator: Codex; last-update: 2026-09-23.
+- Status: todo; priority: verification; urgency: P1; integrator: Codex; last-update: 2026-09-23.
 - milestone: M-python.
 
 
@@ -99,7 +138,7 @@ anything there is unverified -- do not assume it matches.
 
 <a id="ATLAS-PUBLISH-001-CFDRS-PYPI"></a>
 ## ATLAS-PUBLISH-001-CFDRS-PYPI — Add abi3 PyPI trusted-publishing caller [patch]
-- Status: todo; priority: P1; integrator: Atlas coordinator; last-update: 2026-09-23.
+- Status: todo; priority: feature; urgency: P1; integrator: Atlas coordinator; last-update: 2026-09-23.
 - milestone: M-python.
 
 
@@ -122,7 +161,7 @@ Remaining checklist steps (retired from checklist.md):
 - [ ] Run the focused provider checks and hosted release dry-run at the exact source head; do not change registry-side trusted-publisher settings.
 <a id="ATLAS-CFDRS-RUNTIME-109"></a>
 ## ATLAS-CFDRS-RUNTIME-109 — Honor problem-scaled SIMPLEC targets [perf]
-- Status: todo; priority: P1; integrator: Atlas session; last-update: 2026-09-23.
+- Status: todo; priority: correctness; urgency: P1; integrator: Atlas session; last-update: 2026-09-23.
 - milestone: M-solver-perf.
 
 
@@ -155,7 +194,7 @@ Remaining checklist steps (retired from checklist.md):
 - [ ] Push the final source head and pass the exact hosted Rust and Pages gates without changing the committed budget or workloads.
 <a id="ATLAS-CFDRS-SOLID-PRESSURE-CACHE-108"></a>
 ## ATLAS-CFDRS-SOLID-PRESSURE-CACHE-108 — Reuse SIMPLEC pressure-solid workspaces [perf]
-- Status: todo; priority: P1; integrator: Atlas session; last-update: 2026-09-23.
+- Status: todo; priority: tightening; urgency: P1; integrator: Atlas session; last-update: 2026-09-23.
 - milestone: M-solver-perf.
 
 
@@ -178,7 +217,7 @@ Remaining checklist steps (retired from checklist.md):
 - [ ] Publish the exact source head and pass the provider hosted Rust and Pages gates. Keep the 30-second test budget and workloads unchanged.
 <a id="ATLAS-CFDRS-PRESSURE-CACHE-102"></a>
 ## ATLAS-CFDRS-PRESSURE-CACHE-102 — Remove repeated pressure-matrix clones [perf]
-- Status: todo; priority: P1; integrator: Atlas session; last-update: 2026-09-23.
+- Status: todo; priority: tightening; urgency: P1; integrator: Atlas session; last-update: 2026-09-23.
 - milestone: M-solver-perf.
 
 
@@ -239,7 +278,7 @@ Remaining checklist steps (retired from checklist.md):
 - [ ] Verify the Cargo example gate against Apollo's merged default `ed6d6905afda394a9e12570543159ab1b262589e`, which contains provider fix `81583aab8b3eb48c96d138e3980e2c554d9d83fa`; the peer-dirty local overlay remains at `c87a1abe` and is not modified. The current local `cargo check --locked --examples` stops before compilation on the shared overlay/lock mismatch; hosted exact-head package verification remains the reproducible closure gate.
 <a id="ATLAS-CFDRS-APOLLO-PLAN-SCRATCH-104"></a>
 ## ATLAS-CFDRS-APOLLO-PLAN-SCRATCH-104 — Verify the example gate against Apollo's merged PlanScratch export [arch]
-- Status: blocked; priority: P1; integrator: Atlas session; last-update: 2026-09-23.
+- Status: blocked; priority: verification; urgency: P1; integrator: Atlas session; last-update: 2026-09-23.
 - milestone: M-blocked-external.
 
 
@@ -261,26 +300,25 @@ is a lock/overlay environment residual, not evidence of a missing Apollo
 `PlanScratch` export; the hosted exact-head package gate is the reproducible
 closure check.
 
-<a id="ATLAS-CFDRS-JFNK-RECOVERY-110"></a>
-## ATLAS-CFDRS-JFNK-RECOVERY-110 — Converge the primary loop after JFNK recovery [fix]
-- Status: todo; priority: P0; integrator: unclaimed; needs: none; basis: `e4001eeec4f4123b5e62d65e359939e32024d50b`;
-  last-update: 2026-11-14.
+<a id="ATLAS-CFDRS-JFNK-GATE-113"></a>
+## ATLAS-CFDRS-JFNK-GATE-113 — Stop JFNK recovery on the primary gate [fix]
+- Status: todo; priority: correctness; urgency: P1; integrator: unclaimed; needs: none; basis: `da2977f7fe65f69c22e9abf1bd1839b5003bd7ec`;
+  last-update: 2026-12-04.
 - milestone: M-newton.
-**Outcome:** a Picard stall that engages the JFNK recovery ends in a converged
-solve or a typed failure, never a run to `max_iterations`. **Evidence:** the
-chain in `crates/cfd-1d/tests/main/jfnk_recovery.rs` stalls at iteration 199,
-JFNK converges, and the solve still ends at `max_iterations`. **Derived:** the JFNK state is the pressure only, so the
-lagged flow `Q_{m+1} = dP / (R + k Q_m)` (multiplier -0.9704) is untouched
-and the alternation resumes. **Acceptance oracle:** that chain solves with
-`Ok` at tolerance `1e-8`, `max_iterations` 300, tolerance and budget
-unchanged; `fallback_used` may be either. **scope:**
-`crates/cfd-1d/src/solver/core/network_solver.rs`, `newton_fallback.rs`.
-**Next step:** carry the lagged flows in the recovery state or replace the
-lagged-`|Q|` linearization, then re-pin the three `jfnk_recovery.rs` tests.
+**Outcome:** a converged JFNK jump leaves the primary loop at its own gate, not a Picard crawl. **Evidence:** on the `jfnk_recovery.rs` chain with `k = 1000`
+the jump stops at `max(atol, rtol ‖F0‖)` (pressure units) with the gate unmet: Picard crawls to `Ok` at 1617 given 3000 (observed, `jfnk_recovery.rs:49`) or ends
+`MaxIterationsExceeded` at 1000 (`latched_fallback_is_not_reentered_on_a_second_stall`). **Hypothesis:** the stop is looser than the gate in one of its three conjuncts
+(change, residual, flows); which one binds is not measured. **Acceptance oracle:** that chain with `tolerance` 1e-8, `max_iterations` 1000, `require_flow_convergence`
+unchanged ends `Ok` with `fallback_used` at `picard_iterations == j + 1`, `j` the jump iteration, derived (the first iteration passing `network_solver.rs:459-461` with warm-up `min(200, budget - 1)`, `newton_fallback.rs:109`, `:139-141`), not copied from a run (200 in an earlier probe), and the
+returned state meets all four, each at a bound the delivering PR derives: change (`last_solution_change_norm`, `convergence.rs:185-191`), residual (`last_residual_norm`,
+`convergence.rs:193-203`), flows (per edge against `fixed_point_flow`, `jfnk_recovery.rs:131`, derived tight enough to reject the state of the one-conjunct post-jump return, whose flow error is unmeasured, or that return is killed under the survivor rule; the gate's own conjunct is `network_solver.rs:421-438`), junction (`jfnk_recovery.rs:225-238`). The PR runs and reports, before the fix, a
+return at the jump, the latch removed and a post-jump return on one conjunct alone; a survivor must be shown to meet the gate's own three measures, at the gate's thresholds, at the iteration it returns; otherwise the test must kill it. **scope:** `crates/cfd-1d/src/solver/core/newton_fallback.rs`,
+`crates/cfd-1d/src/solver/core/network_solver.rs`, `crates/cfd-1d/tests/main/jfnk_recovery.rs`. **Next step:** probe the three measures and `‖F0‖` one step after the jump, then fix the stop; the fix inverts the latch test (`Err` at 1000) and stales the
+continuation test's name and doc (it discards diagnostics, `:230`).
 
 <a id="ATLAS-CFDRS-STALL-DETECTOR-111"></a>
 ## ATLAS-CFDRS-STALL-DETECTOR-111 — Make `is_stalling` match its contract [fix]
-- Status: todo; priority: P0; integrator: unclaimed; needs: none; basis: `e4001eeec4f4123b5e62d65e359939e32024d50b`;
+- Status: todo; priority: correctness; urgency: P0; integrator: unclaimed; needs: none; basis: `e4001eeec4f4123b5e62d65e359939e32024d50b`;
   last-update: 2026-11-14.
 **Outcome:** `FallbackBudget::is_stalling` fires only on a window of
 `stall_window` non-trivial samples, as its doc says. **Evidence:** the code
@@ -294,7 +332,7 @@ and its `tests.rs`. **Next step:** count usable samples and require
 
 <a id="ATLAS-CFDRS-STAGNATED-OUTCOME-112"></a>
 ## ATLAS-CFDRS-STAGNATED-OUTCOME-112 — Map `Termination::Stagnated` to `BrokenDown` [fix]
-- Status: todo; priority: P0; integrator: unclaimed; needs: none; basis: `d888664e9e110089a7f54ce1faae8885efee55da`;
+- Status: todo; priority: correctness; urgency: P0; integrator: unclaimed; needs: none; basis: `d888664e9e110089a7f54ce1faae8885efee55da`;
   last-update: 2026-11-16.
 - milestone: M-newton.
 **Outcome:** `krylov::interpret` returns `Ok(SolveOutcome::BrokenDown)` for `Termination::Stagnated`,
@@ -307,6 +345,50 @@ test asserts `Stagnated` at the locked 738d9554 (`gmres_contract.rs:314`); CG wi
 iterations. It asserts the raw report is `Termination::Stagnated`, then that `interpret` gives
 `Ok(BrokenDown)` carrying it; `Stalled` or `Err` fails. **scope:** `crates/cfd-math` `krylov.rs`,
 `core_solver_tests.rs`. **Next step:** add the arm and test. Rejected: `Stalled` (no retry); veto point.
+
+<a id="ATLAS-CFDRS-JFNK-NEWTON-DOC-114"></a>
+## ATLAS-CFDRS-JFNK-NEWTON-DOC-114 — State the JFNK budget and stop rule as the code computes them [docs]
+- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: ATLAS-CFDRS-JFNK-GATE-113; basis: `87103b7e41e927e339003e4e9e5e85a9196025a4`;
+  last-update: 2026-12-04.
+- milestone: M-newton.
+**Outcome:** the `newton_fallback.rs` derivations state what the code computes. **Evidence:** (1) `:132-134` says the solve
+"restarts at `min(restart, d)`, so a cycle is full GMRES"; the restart is `min(50, max(d, 1), remaining)` (`:143-147`, `:338`).
+(2) `:40-42`, `:262-265` and `:331-332` state the stop as `‖F‖ < tolerance` or `atol` alone ("no relaxation of the primary gate
+is implied"); `jfnk.rs:230` stops at `max(atol, rtol ‖F0‖)`, `rtol = tolerance` (`:336`). (3) `:120-124` says the trajectory fits the
+outer budget; in Krylov units only (`jfnk.rs:277`, `:283`, `:369`). (4) one constant (`:102`) seeds both `max_krylov_iterations` and
+`max_linear_iterations` (`:113-114`). **Acceptance oracle:** no sentence of the file states the stop as `‖F‖ < tolerance` or `atol`
+alone (absence at all three sites) and the stop it states is the one the code computes after item 113; (1) names `remaining`; (3)
+names the extra evaluations; each limit has its own derived or sourced constant. Appending the formula, renaming the shared constant or
+deleting sentences fails. **scope:** `crates/cfd-1d/src/solver/core/newton_fallback.rs`. **Next step:** rewrite after the gate item.
+
+<a id="ATLAS-CFDRS-JFNK-TEST-DOC-115"></a>
+## ATLAS-CFDRS-JFNK-TEST-DOC-115 — Derive the JFNK test bounds from named network constants [docs]
+- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: ATLAS-CFDRS-JFNK-GATE-113; basis: `da2977f7fe65f69c22e9abf1bd1839b5003bd7ec`;
+  last-update: 2026-12-04.
+- milestone: M-newton.
+**Outcome:** the `jfnk_recovery.rs` derivations and bounds follow the network they test. **Evidence:** the bound derivations
+(`:139-141`, `:225-227`) use the undamped multiplier; from iteration 100 the accepted step is Anderson or the 0.2-damped Picard step
+(`anderson_acceleration.rs:83-95`), which they do not cover. `failed_solve` (`:101`) says the chain "converges in no budget used
+here", which `:143` contradicts; `:31` cites a board item ID as a process tag; `scaled_chain` takes `inlet_pressure` (`:96`) but every
+call passes 100 (`:67`, `:197`), and 100, 0.1 and 0.3 (= 0.2 + 0.1) repeat across builder, bounds and assertions (`:88`, `:132`, `:154-157`,
+`:162`, `:235-240`). **Acceptance oracle:** `git grep -nE 'JFNK-RECOVERY-[0-9]|converges in no budget' -- crates/cfd-1d` is empty;
+each network value is one named constant used by builder, bounds and assertions; each bound derivation states a bound that holds
+for the accepted step one iteration after the jump (Anderson or 0.2-damped Picard, no larger than the Picard step, `anderson_acceleration.rs:76`, `:93`; except when `:91-96` does not return, as for a zero Picard step, where `:98-99` returns the accelerated candidate with no size bound). A bound changes only with its derivation. Deleting comments fails.
+**scope:** `crates/cfd-1d/tests/main/jfnk_recovery.rs`. **Next step:** after the gate item, name the constants.
+
+<a id="ATLAS-CFDRS-M-NEWTON-CITATION-116"></a>
+## ATLAS-CFDRS-M-NEWTON-CITATION-116 — Repoint the M-newton record at the live oracle [docs]
+- Status: todo; priority: verification; urgency: P1; integrator: unclaimed; needs: none; basis: `87103b7e41e927e339003e4e9e5e85a9196025a4`;
+  last-update: 2026-12-04.
+- milestone: M-newton.
+**Outcome:** the M-newton record names work and a check that exist. **Evidence:** ADR 0002 (`:24-26`) lists the delivered item 110
+as the M-newton content, and its exit "the JFNK acceptance oracle passes at head" (ladder, `backlog.md` M-newton block) names no
+test since the item text that defined it was deleted with the item. **Acceptance oracle:**
+`git grep -n 'JFNK-RECOVERY-[0-9]' -- docs backlog.md` is empty; the M-newton exit names
+`recovered_flows_and_pressures_are_the_nonlinear_fixed_point`, which `cargo nextest list -p cfd-1d` lists; each ID in the ADR
+bullet has exactly one anchor in `backlog.md`; the ADR carries a dated revision note. Deleting the ID, or naming an absent test,
+fails. **scope:** `docs/adr/0002-release-scope-1-0.md`, `backlog.md`. **Next step:** edit both in one judged PR (ADR and ladder
+exit changes need a judge verdict).
 
 ## Active lint-floor increment
 

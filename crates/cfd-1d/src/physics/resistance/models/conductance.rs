@@ -36,27 +36,7 @@
 //! reduces to approximately linear width weighting (`G ∝ w`) rather than a
 //! generic `w³` law.
 
-use std::f64::consts::PI;
-
-fn rectangular_poiseuille_number(width_m: f64, height_m: f64) -> f64 {
-    let width = width_m.max(0.0);
-    let height = height_m.max(0.0);
-    if width <= 0.0 || height <= 0.0 {
-        return 0.0;
-    }
-    let epsilon = width.min(height) / width.max(height);
-    if epsilon <= 1.0e-18 {
-        return 96.0;
-    }
-
-    let denominator = (1.0 + epsilon).powi(2)
-        * (1.0 - (192.0 * epsilon / PI.powi(5)) * (PI / (2.0 * epsilon)).tanh());
-    if denominator <= 1.0e-18 {
-        0.0
-    } else {
-        96.0 / denominator
-    }
-}
+use super::rectangular::rectangular_duct_poiseuille_number;
 
 fn rectangular_conductance_factor(width_m: f64, height_m: f64) -> f64 {
     let width = width_m.max(0.0);
@@ -67,7 +47,8 @@ fn rectangular_conductance_factor(width_m: f64, height_m: f64) -> f64 {
 
     let area = width * height;
     let hydraulic_diameter = 2.0 * width * height / (width + height).max(1.0e-18);
-    let poiseuille_number = rectangular_poiseuille_number(width, height);
+    let poiseuille_number =
+        rectangular_duct_poiseuille_number(width.min(height) / width.max(height));
     if !poiseuille_number.is_finite() || poiseuille_number <= 1.0e-18 {
         0.0
     } else {

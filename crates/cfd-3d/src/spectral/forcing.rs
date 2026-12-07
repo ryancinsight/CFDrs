@@ -16,7 +16,8 @@
 //! removes the component parallel to `k`, so the resulting Fourier-space
 //! forcing satisfies `k · f_⊥ = 0` and is divergence-free.
 
-use crate::atlas_array::{ifft_3d_array, set, value};
+use super::velocity_arrays::join_components;
+use crate::atlas_array::{ifft_3d_array, set};
 use apollo_fft::Complex64;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid_dynamics::VelocityField;
@@ -170,7 +171,12 @@ impl BandLimitedRandomPhaseForcing3D {
         let force_x = ifft_3d_array(&spectra[0])?;
         let force_y = ifft_3d_array(&spectra[1])?;
         let force_z = ifft_3d_array(&spectra[2])?;
-        Ok(self.arrays_to_velocity(force_x, force_y, force_z))
+        Ok(join_components(
+            self.config.dimensions,
+            &force_x,
+            &force_y,
+            &force_z,
+        ))
     }
 
     fn random_mode_vector(
@@ -259,34 +265,6 @@ impl BandLimitedRandomPhaseForcing3D {
         let radius =
             ((signed_kx * signed_kx + signed_ky * signed_ky + signed_kz * signed_kz) as f64).sqrt();
         radius.floor() as usize
-    }
-
-    fn arrays_to_velocity(
-        &self,
-        u: Array3<f64>,
-        v: Array3<f64>,
-        w: Array3<f64>,
-    ) -> VelocityField<f64> {
-        let (nx, ny, nz) = self.config.dimensions;
-        let mut components = Vec::with_capacity(nx * ny * nz);
-
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let index = [i, j, k];
-                    components.push(Vector3::new(
-                        value(&u, index),
-                        value(&v, index),
-                        value(&w, index),
-                    ));
-                }
-            }
-        }
-
-        VelocityField {
-            components,
-            dimensions: self.config.dimensions,
-        }
     }
 }
 

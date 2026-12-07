@@ -21,17 +21,34 @@ fn short_history_is_not_stalling() {
 }
 
 /// The derived recovery work stays within the caller's finite iteration
-/// budget, including the bounded Krylov work per Newton step.
+/// budget; a Newton step is charged `min(50, state dimension)` Krylov steps.
 #[test]
 fn derived_budget_is_bounded() {
     for max_iterations in [1, 64, 200, 1_000, 10_000] {
-        let budget = FallbackBudget::for_max_iterations(max_iterations);
-        assert!(budget.warmup_iterations < max_iterations || max_iterations == 0);
-        assert!(
-            budget.warmup_iterations + budget.max_newton_iterations * budget.max_krylov_iterations
-                <= max_iterations.max(1)
-        );
+        for (state_dimension, krylov) in [(0, 1), (1, 1), (2, 2), (50, 50), (400, 50)] {
+            let budget = FallbackBudget::for_max_iterations(max_iterations, state_dimension);
+            assert!(budget.warmup_iterations < max_iterations || max_iterations == 0);
+            assert!(
+                budget.warmup_iterations
+                    + budget.max_newton_iterations * budget.max_krylov_iterations
+                    <= max_iterations.max(1)
+            );
+            let remaining = max_iterations - budget.warmup_iterations;
+            assert_eq!(budget.max_krylov_iterations, krylov.min(remaining.max(1)));
+        }
     }
+}
+
+/// With a two-component state the 100 iterations left of a 300-iteration
+/// budget buy 100 / 2 Newton steps, capped by the configured 30.
+#[test]
+fn small_state_buys_the_newton_steps_its_dimension_warrants() {
+    let budget = FallbackBudget::for_max_iterations(300, 2);
+    assert_eq!(budget.warmup_iterations, 200);
+    assert_eq!(budget.max_krylov_iterations, 2);
+    assert_eq!(budget.max_newton_iterations, 30);
+    let tight = FallbackBudget::for_max_iterations(204, 2);
+    assert_eq!(tight.max_newton_iterations, 2);
 }
 
 /// Bounded fixed-amplitude cycle is the canonical stalled trajectory.
@@ -142,6 +159,7 @@ fn budget(max_newton_iterations: usize) -> FallbackBudget {
         stall_ratio: 10.0,
         max_newton_iterations,
         max_krylov_iterations: 10,
+        max_linear_iterations: 10,
     }
 }
 
@@ -164,7 +182,7 @@ fn linear_network_fallback_recovers_pressure_solution() {
         .solve_with_initial_guess(&matrix, &workspace.rhs, &mut warm_solution)
         .expect("linear warm start is valid");
 
-    let solution = jfnk_fallback(
+    let recovered = jfnk_fallback(
         &assembler,
         &network,
         workspace.dirichlet_values,
@@ -176,8 +194,12 @@ fn linear_network_fallback_recovers_pressure_solution() {
     )
     .expect("JFNK recovers the linear network root");
 
-    assert!((solution[inlet.index()] - 10.0).abs() < SOLVER_TOLERANCE);
-    assert!(solution[outlet.index()].abs() < SOLVER_TOLERANCE);
+    assert!((recovered.pressures[inlet.index()] - 10.0).abs() < SOLVER_TOLERANCE);
+    assert!(recovered.pressures[outlet.index()].abs() < SOLVER_TOLERANCE);
+    // The pipe is linear, so the flow is `10 / 2`; `‖F‖ < atol` bounds the
+    // scaled flow error by `atol`, dividing by the secant resistance 2.
+    assert_eq!(recovered.flow_rates.len(), 1);
+    assert!((recovered.flow_rates[0] - 5.0).abs() < SOLVER_TOLERANCE / 2.0);
 }
 
 /// A warm start whose length differs from the node count is rejected as a
@@ -268,11 +290,10 @@ fn exhausted_newton_budget_is_typed_non_convergence() {
     );
 }
 
-/// A NaN pressure passes the edge-coefficient update, but the conductance
-/// `1 / (R + k |Q|)` of the resulting NaN flow is not positive, so assembly
-/// rejects it and its typed error reaches the caller unchanged.
+/// The warm start only seeds each linear solve, so a NaN pressure would be
+/// overwritten silently; it is rejected before any residual evaluation.
 #[test]
-fn non_finite_warm_start_surfaces_the_assembly_error() {
+fn non_finite_warm_start_is_invalid_configuration() {
     let (network, inlet, _) = pipe_network(2.0);
     let workspace = classified_workspace(&network);
     let mut warm_solution = Array1::from_elem([network.node_count()], 0.0);
@@ -288,13 +309,13 @@ fn non_finite_warm_start_surfaces_the_assembly_error() {
         &budget(10),
         &warm_solution,
     )
-    .expect_err("a NaN pressure has no positive linearized conductance");
+    .expect_err("a NaN pressure is not a warm start");
 
     assert!(
         matches!(
             &err,
             Error::InvalidConfiguration(message)
-                if message.contains("Non-positive conductance encountered in network assembly")
+                if message == "JFNK warm-start pressure at node 0 is not finite"
         ),
         "unexpected error: {err:?}"
     );

@@ -54,9 +54,10 @@
 //! - Walker, H.F. & Ni, P. (2011). Anderson acceleration of fixed-point
 //!   iteration. *SIAM J. Numer. Anal.* 49(3):809–828.
 
+use aequitas::systems::si::quantities::VolumetricFlowRate;
 use cfd_core::error::{ConvergenceErrorKind, Error, Result};
 use cfd_math::nonlinear_solver::{JfnkConfig, JfnkSolver};
-use eunomia::FloatElement;
+use eunomia::{FloatElement, NumericElement};
 use leto::Array1;
 
 use super::linear_system::{LinearSolverMethod, LinearSystemSolver};
@@ -89,10 +90,16 @@ pub(super) struct FallbackBudget {
     /// convergence from a Picard-warmed basin needs `~10`; 30 is generous
     /// headroom.
     pub(super) max_newton_iterations: usize,
-    /// Maximum inner Krylov (GMRES) iterations per Newton step. Bounded to
-    /// keep `newton × krylov` inside the Picard budget.
+    /// Maximum inner Krylov (GMRES) iterations per Newton step: the
+    /// configured ceiling bounded by the Newton state dimension and the outer
+    /// budget (see [`FallbackBudget::for_max_iterations`]).
     pub(super) max_krylov_iterations: usize,
+    /// Maximum iterations of the linear solve inside each Picard step.
+    pub(super) max_linear_iterations: usize,
 }
+
+/// Configured ceiling on the Krylov iterations one Newton step may spend.
+const CONFIGURED_KRYLOV_ITERATIONS: usize = 50;
 
 impl Default for FallbackBudget {
     fn default() -> Self {
@@ -103,7 +110,8 @@ impl Default for FallbackBudget {
             stall_window: 64,
             stall_ratio: 10.0,
             max_newton_iterations: 30,
-            max_krylov_iterations: 50,
+            max_krylov_iterations: CONFIGURED_KRYLOV_ITERATIONS,
+            max_linear_iterations: CONFIGURED_KRYLOV_ITERATIONS,
         }
     }
 }
@@ -114,13 +122,28 @@ impl FallbackBudget {
     /// The warm-up and the bounded Newton/Krylov work are counted as one
     /// recovery trajectory. This prevents the fallback from silently turning
     /// a finite solver budget into an unbounded second attempt.
-    pub(super) fn for_max_iterations(max_iterations: usize) -> Self {
+    ///
+    /// # Krylov charge per Newton step
+    ///
+    /// A Newton step solves `J δ = -F` for a state of dimension
+    /// `state_dimension = d`. In exact arithmetic GMRES returns the exact
+    /// solution for a nonsingular `J` within `d` iterations (Saad & Schultz
+    /// 1986, SIAM J. Sci. Stat. Comput. 7(3):856–869, stated in §2.1 of
+    /// arXiv:2009.00371). The matrix-free solve restarts at `min(restart, d)`,
+    /// so a cycle is full GMRES and a step never needs more than `d`
+    /// iterations: charging `min(CONFIGURED_KRYLOV_ITERATIONS, d)` is the work
+    /// the step can use. Finite-difference products and a singular `J` leave
+    /// the guarantee approximate.
+    pub(super) fn for_max_iterations(max_iterations: usize, state_dimension: usize) -> Self {
         let defaults = Self::default();
         let warmup_iterations = defaults
             .warmup_iterations
             .min(max_iterations.saturating_sub(1));
         let remaining = max_iterations.saturating_sub(warmup_iterations).max(1);
-        let max_krylov_iterations = defaults.max_krylov_iterations.min(remaining);
+        let max_krylov_iterations = defaults
+            .max_krylov_iterations
+            .min(state_dimension.max(1))
+            .min(remaining);
         let max_newton_iterations = (remaining / max_krylov_iterations)
             .max(1)
             .min(defaults.max_newton_iterations);
@@ -128,6 +151,7 @@ impl FallbackBudget {
             warmup_iterations,
             max_newton_iterations,
             max_krylov_iterations,
+            max_linear_iterations: defaults.max_linear_iterations.min(remaining),
             ..defaults
         }
     }
@@ -163,20 +187,82 @@ impl FallbackBudget {
     }
 }
 
-/// Run JFNK on `F(x) = G(x) − x` starting from the Picard-warmed solution.
+/// Pressures and edge flows that JFNK recovery installs together.
 ///
-/// The closure prefers `&Network<T, F>` cloning inside the F-eval (one per
-/// JvP) so `network_snapshot` is preserved across calls — JFNK samples
-/// `F(x + ε v)` and `F(x)` independently during each Jacobian-vector
-/// product. Per-call allocation is acceptable: JFNK only runs after the
-/// Picard trajectory has stalled, so this is the cold-path recovery.
+/// The next assembly linearizes each edge with its lagged flow `|Q|`, so
+/// pressures alone would leave the pre-jump flows in a different map than the
+/// one whose root was found.
+#[derive(Clone, Debug)]
+pub(super) struct RecoveredState<T> {
+    /// Nodal pressures at the recovered root.
+    pub(super) pressures: Array1<T>,
+    /// Edge flows at the recovered root, in edge-index order.
+    pub(super) flow_rates: Vec<T>,
+}
+
+/// Install `flow_rates` as the lagged flows of `network` and refresh the
+/// flow-dependent edge coefficients, as the end of a Picard update does.
+pub(super) fn install_flow_rates<T, F>(network: &mut Network<T, F>, flow_rates: &[T]) -> Result<()>
+where
+    T: CfdScalar,
+    F: FluidTrait<T> + Clone,
+{
+    let edges: Vec<_> = network.graph.edge_indices().collect();
+    for (&edge, &flow_rate) in edges.iter().zip(flow_rates) {
+        network.set_flow_rate(edge, VolumetricFlowRate::from_base(flow_rate));
+    }
+    network.update_resistances()
+}
+
+/// Secant resistance `R + k |Q|` of every edge at the network's lagged flows.
+///
+/// It converts a flow to the pressure drop the edge carries at that flow, so
+/// the flow block of the recovery state has the units of the pressure block.
+fn secant_resistances<T, F>(network: &Network<T, F>) -> Result<Vec<T>>
+where
+    T: CfdScalar,
+    F: FluidTrait<T> + Clone,
+{
+    network.validate_coefficients()?;
+    let epsilon = T::default_epsilon();
+    network
+        .graph
+        .edge_weights()
+        .enumerate()
+        .map(|(edge, weight)| {
+            let secant = weight.resistance.into_base()
+                + weight.quad_coeff.into_base()
+                    * <T as NumericElement>::abs(weight.flow_rate.into_base());
+            if secant.is_finite() && secant > epsilon {
+                Ok(secant)
+            } else {
+                Err(Error::InvalidConfiguration(format!(
+                    "Edge {edge} has invalid secant resistance: {secant}"
+                )))
+            }
+        })
+        .collect()
+}
+
+/// Run JFNK on `F(y) = s ∘ (Q⁺(y) − Q(y))` starting from the stalled state.
+///
+/// One Picard iteration assembles with the lagged edge flows `Q`, solves for
+/// the pressures `p⁺`, and refreshes the flows `Q⁺` from `p⁺`. The pressures
+/// are an output, so the recovery state is the flows alone, scaled to
+/// `y = s ∘ Q` by the snapshot's secant resistances `s` so that one `atol` and
+/// one finite-difference step apply to every component. A root of `F` is a
+/// fixed point of the loop's own map.
+///
+/// The closure clones `network_snapshot` per evaluation: JFNK samples
+/// `F(y + ε v)` and `F(y)` independently in each Jacobian-vector product, and
+/// the allocation stays on the cold recovery path.
 ///
 /// # Errors
 ///
 /// Returns `ConvergenceErrorKind::MaxIterationsExceeded` if JFNK did not
 /// drive `‖F‖` below `tolerance` within `max_newton_iterations`.
 /// `tolerance` is not modified: pass the same value as the failing Picard
-/// gate so the Newton solution satisfies `‖F‖ < tolerance ≈ ‖Δx‖/‖x‖ < tol`.
+/// gate so the Newton state satisfies `‖F‖ < tolerance`.
 pub(super) fn jfnk_fallback<T, F>(
     assembler: &MatrixAssembler<T>,
     network_snapshot: &Network<T, F>,
@@ -186,7 +272,7 @@ pub(super) fn jfnk_fallback<T, F>(
     tolerance: T,
     fallback: &FallbackBudget,
     warm_solution: &Array1<T>,
-) -> Result<Array1<T>>
+) -> Result<RecoveredState<T>>
 where
     T: CfdScalar,
     F: FluidTrait<T> + Clone,
@@ -198,6 +284,16 @@ where
             warm_solution.shape()[0]
         )));
     }
+    if let Some(node) = warm_solution
+        .iter()
+        .position(|pressure| !<T as NumericElement>::is_finite(*pressure))
+    {
+        return Err(Error::InvalidConfiguration(format!(
+            "JFNK warm-start pressure at node {node} is not finite"
+        )));
+    }
+    let secant = secant_resistances(network_snapshot)?;
+    let m = secant.len();
 
     // Pre-allocated workspace and solver reused across all F-evaluations.
     // The boundary-condition classification is constant once the outer
@@ -208,31 +304,32 @@ where
     let inner_solver = LinearSystemSolver::new()
         .with_method(linear_method)
         .with_tolerance(tolerance)
-        .with_max_iterations(fallback.max_krylov_iterations);
+        .with_max_iterations(fallback.max_linear_iterations);
 
-    // F(x) := G(x) − x where G(x) is one Picard step.
-    //
-    // The Picard step is identical to `NetworkSolver`'s own `solve_with_initial_guess`
-    // loop: (1) refresh edge flow rates from `x`, (2) assemble the conductance
-    // Laplacian, (3) solve `A x = b` for `x_next = G(x)`. Returning
-    // `x_next − x` gives the Newton residual of the fixed-point map.
-    let picard_residual = |x: &Array1<T>| -> Result<Array1<T>> {
+    let mut picard_step = |y: &Array1<T>| -> Result<(Array1<T>, Vec<T>)> {
+        let flow_rates: Vec<T> = (0..m).map(|edge| y[[edge]] / secant[edge]).collect();
         let mut net = network_snapshot.clone();
-        net.update_from_solution(x)?;
+        install_flow_rates(&mut net, &flow_rates)?;
         let matrix = assembler.assemble_into(&net, &mut workspace)?;
-        let mut x_init = x.clone();
-        let g_x = inner_solver.solve_with_initial_guess(&matrix, &workspace.rhs, &mut x_init)?;
-        let mut f = g_x.clone();
-        for i in 0..n {
-            f[[i]] = g_x[[i]] - x[[i]];
-        }
-        Ok(f)
+        let mut pressures = warm_solution.clone();
+        let pressures =
+            inner_solver.solve_with_initial_guess(&matrix, &workspace.rhs, &mut pressures)?;
+        net.update_from_solution(&pressures)?;
+        let refreshed = net
+            .graph
+            .edge_weights()
+            .map(|weight| weight.flow_rate.into_base())
+            .collect();
+        Ok((pressures, refreshed))
     };
 
-    // atol := tolerance. Newton's `‖F‖ < atol` is structurally equivalent
-    // to the Picard `‖Δx‖ / ‖x‖ < tolerance` once the iterate is near `x*`
-    // (where `‖x*‖ ≈ O(1)` by network-pressure normalization), so no
-    // relaxation of the gate is implied.
+    let mut warm_state = Array1::from_elem([m], T::ZERO);
+    for (edge, weight) in network_snapshot.graph.edge_weights().enumerate() {
+        warm_state[[edge]] = secant[edge] * weight.flow_rate.into_base();
+    }
+
+    // atol := tolerance: `‖F‖ < atol` bounds the Picard map's own step in
+    // pressure units, so no relaxation of the primary gate is implied.
     let jfnk_config = JfnkConfig {
         max_newton_iterations: fallback.max_newton_iterations,
         atol: tolerance,
@@ -244,7 +341,15 @@ where
         eta_max: <T as FloatElement>::from_f64(0.9),
     };
     let jfnk = JfnkSolver::new(jfnk_config);
-    let (solution, convergence) = jfnk.solve_checked(picard_residual, warm_solution.clone())?;
+    let residual = |y: &Array1<T>| -> Result<Array1<T>> {
+        let (_, refreshed) = picard_step(y)?;
+        let mut f = Array1::from_elem([m], T::ZERO);
+        for edge in 0..m {
+            f[[edge]] = secant[edge] * refreshed[edge] - y[[edge]];
+        }
+        Ok(f)
+    };
+    let (state, convergence) = jfnk.solve_checked(residual, warm_state)?;
     if !convergence.converged {
         return Err(Error::Convergence(
             ConvergenceErrorKind::MaxIterationsExceeded {
@@ -252,7 +357,12 @@ where
             },
         ));
     }
-    Ok(solution)
+    let (pressures, _) = picard_step(&state)?;
+    let flow_rates = (0..m).map(|edge| state[[edge]] / secant[edge]).collect();
+    Ok(RecoveredState {
+        pressures,
+        flow_rates,
+    })
 }
 
 #[cfg(test)]

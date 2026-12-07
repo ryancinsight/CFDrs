@@ -26,16 +26,19 @@ eunomia.workspace = true
 aequitas.workspace = true
 
 # Internal dependencies
-cfd-1d = { path = "../cfd-1d" }
-cfd-2d = { path = "../cfd-2d" }
-cfd-3d = { path = "../cfd-3d" }
+cfd-1d.workspace = true
+cfd-2d.workspace = true
+cfd-3d.workspace = true
 cfd-core.workspace = true
 cfd-mesh = { workspace = true }
-cfd-validation = { path = "../cfd-validation" }
+cfd-validation.workspace = true
 
 # Common dependencies
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+
+[build-dependencies]
+pyo3-build-config = "0.29"
 
 [lints]
 workspace = true

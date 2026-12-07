@@ -1,0 +1,54 @@
+name: Bootstrap CFDrs 1D crates
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cfd-1d-bootstrap.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload the first CFDrs 1D release from main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cfdrs-1d-bootstrap-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the 1D registry closure
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.97.0 --profile minimal
+      - name: Package the first-publication cohort
+        run: cargo +1.97.0 package --locked -p cfd-core -p cfd-math -p cfd-schematics -p cfd-1d
+
+  publish:
+    name: Publish the verified 1D registry closure
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup override set 1.97.0
+      - name: Publish the missing crate versions
+        uses: ryancinsight/atlas/.github/actions/crates-pending@50802ef4c975bdb1e668b94a700d8310f0348e9c
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CFDRS_BOOTSTRAP_TOKEN }}
+        with:
+          command: publish
+          packages: cfd-core,cfd-math,cfd-schematics,cfd-1d
