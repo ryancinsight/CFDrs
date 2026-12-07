@@ -76,6 +76,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check the Harmonia registry cohort
+        uses: ryancinsight/harmonia/.github/actions/check-registry-cohort@909a6593cb40ecbf1757d3f3f62059f4fa897dec
+
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
