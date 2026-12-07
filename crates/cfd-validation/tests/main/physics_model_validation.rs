@@ -668,10 +668,10 @@ fn acoustic_contrast_factor_matches_bruus_literature() {
     );
 }
 
-// ── Test 23: Radiation Force Zero at Node and Antinode ────────────────────
+// ── Test 23: Signed Standing-Wave Radiation Force ─────────────────────────
 
 #[test]
-fn radiation_force_zero_at_node_and_antinode() {
+fn radiation_force_matches_node_centered_standing_wave() {
     let r = 5e-6; // 5 µm radius
     let phi = 0.2; // contrast factor
     let f = 412_000.0; // 412 kHz (M12 frequency)
@@ -679,20 +679,26 @@ fn radiation_force_zero_at_node_and_antinode() {
     let rho = 1060.0;
     let c = 1540.0;
 
-    // At node (x=0): F = 0 (sin(0) = 0)
-    let f_node = cfd_1d::acoustic_radiation_force(r, phi, f, p0, rho, c, 0.0);
-    assert!(
-        f_node.abs() < 1e-20,
-        "Force at node must be zero, got {f_node:.3e}"
-    );
-
-    // Force should be non-zero between nodes
     let lambda = c / f;
-    let f_quarter = cfd_1d::acoustic_radiation_force(r, phi, f, p0, rho, c, lambda / 8.0);
-    assert!(
-        f_quarter.abs() > 0.0,
-        "Force between nodes must be non-zero"
-    );
+    for x in [0.0, lambda / 4.0, lambda / 2.0] {
+        let force = cfd_1d::acoustic_radiation_force(r, phi, f, p0, rho, c, x);
+        assert!(
+            force.abs() < 1e-20,
+            "Expected equilibrium at x={x:.3e}, got {force:.3e} N"
+        );
+    }
+
+    // Bruus (2012), Eq. 30a, with the origin shifted to a pressure node.
+    let peak_force = 5.251_688_253_994_474e-13;
+    for (contrast, x, expected) in [
+        (phi, lambda / 8.0, -peak_force),
+        (phi, -lambda / 8.0, peak_force),
+        (-phi, lambda / 8.0, peak_force),
+        (-phi, -lambda / 8.0, -peak_force),
+    ] {
+        let force = cfd_1d::acoustic_radiation_force(r, contrast, f, p0, rho, c, x);
+        assert_relative_eq!(force, expected, epsilon = 0.0, max_relative = 1e-12);
+    }
 }
 
 // ── Test 24: Sonosensitizer Activation Monotonicity ───────────────────────

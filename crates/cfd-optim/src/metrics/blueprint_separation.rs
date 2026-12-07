@@ -1,8 +1,8 @@
 use aequitas::systems::si::quantities::{Length, Velocity};
 use cfd_1d::{
     CascadeStage, KAPPA_CTC, KAPPA_PLASMA, PeripheralRecovery, RHO_CTC, RHO_PLASMA,
-    acoustic_contrast_factor, mixed_cascade_separation_kappa_aware,
-    parallel_channel_flow_fractions,
+    SPEED_OF_SOUND_PLASMA, acoustic_contrast_factor, acoustic_radiation_force,
+    mixed_cascade_separation_kappa_aware, parallel_channel_flow_fractions,
 };
 use cfd_schematics::topology::TreatmentActuationMode;
 use serde::{Deserialize, Serialize};
@@ -198,11 +198,6 @@ pub fn compute_blueprint_separation_metrics(
         let mut total_acoustic_yield = 0.0_f64;
         let ctc_radius = 17.5e-6_f64 / 2.0;
         let pressure_amp_pa = 500_000.0_f64; // proxy for 30Vpp equivalent
-        let e_ac = cfd_1d::acoustic_energy_density(
-            pressure_amp_pa,
-            RHO_PLASMA,
-            cfd_1d::physics::hemolysis::acoustic_radiation::SPEED_OF_SOUND_PLASMA,
-        );
         let phi_ctc = acoustic_contrast_factor(RHO_CTC, RHO_PLASMA, KAPPA_CTC, KAPPA_PLASMA);
         let mu = 0.0035_f64;
 
@@ -213,20 +208,25 @@ pub fn compute_blueprint_separation_metrics(
                 // Approximate treatment length per stage
                 let stage_length_m = 0.04;
                 let t_transit = stage_length_m / parent_v_in_m_s;
-                let w = treatment_dh_m;
-                let k = std::f64::consts::PI / w;
+                let frequency_hz = SPEED_OF_SOUND_PLASMA / (2.0 * treatment_dh_m);
+                let migration_distance = treatment_dh_m / 4.0;
 
-                // Theorem: Gor'kov Acoustic Radiation Force Drift.
-                // Transverse migration velocity v_drift = F_RAD / (6 * pi * mu * R)
-                // where F_RAD_max = 4 * pi / 3 * R^3 * E_ac * k * Phi
-                let f_rad_max =
-                    (4.0 * std::f64::consts::PI / 3.0) * ctc_radius.powi(3) * k * e_ac * phi_ctc;
-                let v_drift = f_rad_max / (6.0 * std::f64::consts::PI * mu * ctc_radius);
+                // Assume a half-wave across the effective width, with its pressure
+                // node at the centerline. Evaluate peak drift at x = λ/8 = w/4.
+                let force = acoustic_radiation_force(
+                    ctc_radius,
+                    phi_ctc,
+                    frequency_hz,
+                    pressure_amp_pa,
+                    RHO_PLASMA,
+                    SPEED_OF_SOUND_PLASMA,
+                    migration_distance,
+                );
+                let inward_speed =
+                    (-force).max(0.0) / (6.0 * std::f64::consts::PI * mu * ctc_radius);
 
-                // Migration distance to centerline is w/4 on average
-                let t_mig = (w / 4.0) / v_drift.max(1.0e-15);
-                // Exponential yield model for drift in uniform flow
-                let yield_frac = 1.0 - (-t_transit / t_mig).exp();
+                // Exponential yield model for inward drift in uniform flow.
+                let yield_frac = -(-t_transit * inward_speed / migration_distance).exp_m1();
                 total_acoustic_yield += yield_frac * (1.0 / cascade_stages.len() as f64);
             }
         }
