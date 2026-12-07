@@ -73,6 +73,8 @@ jobs:
       SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check the Harmonia registry cohort
+        uses: ryancinsight/harmonia/.github/actions/check-registry-cohort@909a6593cb40ecbf1757d3f3f62059f4fa897dec
         with:
           fetch-depth: 0
 
