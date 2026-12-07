@@ -44,7 +44,7 @@ tracing-subscriber = "0.3"
 aequitas = { version = "0.5.0", default-features = false, features = ["std"] }
 proteus = { package = "proteus-mat", version = "0.3.0" }
 hyperion = { package = "hyperion-transport", version = "0.3.0", default-features = false, features = ["std"] }
-tyche-core = { version = "0.5.0", git = "https://github.com/ryancinsight/tyche.git", rev = "b3bd95a72438423e4e374f34c680399570ff46b6" }
+tyche-core = "0.6.0"
 eunomia = { version = "0.12.1", default-features = false, features = ["std"] }
 iris = { package = "iris-viz", version = "0.1.4" }
 bytemuck = "1.14"
