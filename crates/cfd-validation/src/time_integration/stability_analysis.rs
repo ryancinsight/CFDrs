@@ -718,8 +718,7 @@ mod tests {
         let wave_numbers: Vec<f64> = (0..num_k)
             .map(|i| std::f64::consts::PI * f64::from(i) / f64::from(num_k - 1))
             .collect();
-        let spatial_operator =
-            |k: AtlasComplex<f64>| diffusion_symbol(k.im * dx, nu, dx);
+        let spatial_operator = |k: AtlasComplex<f64>| diffusion_symbol(k.im * dx, nu, dx);
         let analysis = analyzer
             .von_neumann_analysis_with_scheme(
                 NumericalScheme::ForwardEuler,
