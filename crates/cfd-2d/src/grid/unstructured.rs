@@ -50,20 +50,36 @@ impl<T> UnstructuredGrid2D<T> {
         areas: Vec<T>,
         connectivity: Vec<Vec<usize>>,
     ) -> Result<Self> {
-        if centers.len() != areas.len() || centers.len() != connectivity.len() {
-            return Err(Error::InvalidConfiguration(
-                "Inconsistent grid data sizes".to_string(),
-            ));
-        }
+        Self::check_grid_sizes(centers.len(), areas.len(), connectivity.len())?;
+        Ok(Self::from_packed_rows(
+            centers,
+            areas,
+            PackedRows::from_rows(connectivity),
+        ))
+    }
 
+    fn check_grid_sizes(centers: usize, areas: usize, rows: usize) -> Result<()> {
+        if centers == areas && centers == rows {
+            Ok(())
+        } else {
+            Err(Error::InvalidConfiguration(
+                "Inconsistent grid data sizes".to_owned(),
+            ))
+        }
+    }
+
+    fn from_packed_rows(
+        centers: Vec<Vector2<T>>,
+        areas: Vec<T>,
+        connectivity: PackedRows<usize>,
+    ) -> Self {
         // Estimate nx, ny for compatibility
         let n = centers.len();
         let sqrt_n = (n as f64).sqrt() as usize;
 
-        let (connectivity_offsets, connectivity_indices) =
-            PackedRows::from_rows(connectivity).into_parts();
+        let (connectivity_offsets, connectivity_indices) = connectivity.into_parts();
 
-        Ok(Self {
+        Self {
             centers,
             areas,
             connectivity_offsets,
@@ -71,7 +87,7 @@ impl<T> UnstructuredGrid2D<T> {
             boundaries: HashMap::new(),
             nx: sqrt_n,
             ny: sqrt_n,
-        })
+        }
     }
 
     /// Set boundary type for a cell
@@ -106,14 +122,15 @@ impl<T: FloatElement> UnstructuredGrid2D<T> {
     pub fn try_new_typed(
         centers: Vec<[Length<T>; 2]>,
         areas: Vec<Area<T>>,
-        connectivity: Vec<Vec<usize>>,
+        connectivity: PackedRows<usize>,
     ) -> Result<Self> {
+        Self::check_grid_sizes(centers.len(), areas.len(), connectivity.len())?;
         let centers = centers
             .into_iter()
             .map(|[x, y]| Vector2::new(*x.as_base(), *y.as_base()))
             .collect();
         let areas = areas.into_iter().map(|area| *area.as_base()).collect();
-        Self::new(centers, areas, connectivity)
+        Ok(Self::from_packed_rows(centers, areas, connectivity))
     }
 }
 
@@ -191,7 +208,7 @@ mod tests {
         let grid = UnstructuredGrid2D::try_new_typed(
             vec![[mm(2.0_f64), mm(6.0)]; 4],
             vec![m2(0.125); 4],
-            vec![vec![3, 1, 3], vec![], vec![0], vec![2]],
+            PackedRows::from_rows(vec![vec![3, 1, 3], vec![], vec![0], vec![2]]),
         )
         .expect("consistent unstructured grid");
 
