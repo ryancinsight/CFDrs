@@ -23,7 +23,7 @@ mod modes;
 mod score;
 mod types;
 
-pub use constraints::sigmoid_penalty;
+pub use constraints::{cumulative_hi_gate, hi_gate, sigmoid_penalty};
 pub use description::score_description;
 pub use score::score_candidate;
 pub use types::{OptimMode, ScoreMode, SdtWeights};

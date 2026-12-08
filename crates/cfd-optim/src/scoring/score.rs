@@ -1,7 +1,9 @@
 use super::modes;
 use super::sigmoid_penalty;
 use super::{INFEASIBILITY_SCORE, OptimMode, ScoreMode, SdtWeights};
-use crate::constraints::{FDA_THROAT_TEMP_RISE_LIMIT_K, HI_PASS_LIMIT, THERAPEUTIC_HI_PASS_LIMIT};
+use crate::constraints::{
+    FDA_MAX_WALL_SHEAR_PA, FDA_THROAT_TEMP_RISE_LIMIT_K, HI_PASS_LIMIT, THERAPEUTIC_HI_PASS_LIMIT,
+};
 use crate::metrics::SdtMetrics;
 
 // ── Score functions ──────────────────────────────────────────────────────────
@@ -44,13 +46,13 @@ pub(super) fn score_candidate_impl(
             //   HI = 2×limit → 0.059
             let hi_gate = if matches!(mode, OptimMode::SdtTherapy) {
                 let r = metrics.hemolysis_index_per_pass / HI_PASS_LIMIT.max(1e-18);
-                1.0 / (1.0 + r * r)
+                super::hi_gate(r)
             } else if matches!(
                 mode,
                 OptimMode::HydrodynamicCavitationSDT | OptimMode::CombinedSdtLeukapheresis { .. }
             ) {
                 let r = metrics.hemolysis_index_per_pass / THERAPEUTIC_HI_PASS_LIMIT.max(1e-18);
-                1.0 / (1.0 + r * r)
+                super::hi_gate(r)
             } else {
                 1.0
             };
@@ -99,7 +101,8 @@ pub(super) fn score_candidate_impl(
             } else {
                 -0.5
             };
-            let fda_margin = (150.0 - metrics.max_main_channel_shear_pa) / 150.0;
+            let fda_margin =
+                (FDA_MAX_WALL_SHEAR_PA - metrics.max_main_channel_shear_pa) / FDA_MAX_WALL_SHEAR_PA;
             let hi_margin = if matches!(
                 mode,
                 OptimMode::HydrodynamicCavitationSDT | OptimMode::CombinedSdtLeukapheresis { .. }
