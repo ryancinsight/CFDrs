@@ -246,7 +246,7 @@ fn score_sdt_therapy(metrics: &SdtMetrics) -> f64 {
     // 1.0 (when cumulative HI = 0) to 0.0 (when HI ≥ 2× the 1% limit).
     let cumul_hi_ratio =
         metrics.projected_hemolysis_15min_pediatric_3kg / COMBINED_PEDIATRIC_HI15_LIMIT.max(1e-18);
-    let cumul_hi_gate = (1.0 / (1.0 + cumul_hi_ratio.powi(2))).clamp(0.0, 1.0);
+    let cumul_hi_gate = super::cumulative_hi_gate(cumul_hi_ratio);
 
     // Wall shear uniformity bonus: reward designs with low shear CV (per ASTM
     // F1841-20 spatial distribution requirement).  CV < 0.3 → full bonus;
