@@ -106,6 +106,16 @@ pub struct StabilityAssessment {
     pub critical_issues: Vec<String>,
 }
 
+/// Central-difference diffusion symbol `L̂(k) = −2ν(1 − cos(kΔx)) / Δx²`.
+///
+/// Takes the real (dimensionless) wave number `k_dx = k * Δx` directly, so
+/// callers must pass `k.im * Δx` when the analyzer hands them `Complex(0, k)`.
+/// Passing the imaginary argument into a complex cosine would evaluate
+/// `cos(i·kΔx) = cosh(kΔx)`, flipping the symbol positive (see #691).
+fn diffusion_symbol(k_dx: f64, nu: f64, dx: f64) -> AtlasComplex<f64> {
+    AtlasComplex::<f64>::new(-nu * 2.0 * (1.0 - k_dx.cos()) / (dx * dx), 0.0)
+}
+
 /// Comprehensive stability analysis runner
 pub struct StabilityAnalysisRunner<T: RealField + Copy + FloatElement> {
     analyzer: StabilityAnalyzer<T>,
@@ -402,9 +412,10 @@ impl<T: RealField + Copy + FloatElement> StabilityAnalysisRunner<T> {
         let dt = <T as FloatElement>::from_f64(0.01);
         let advection_speed = scalar::one::<T>();
 
-        // Test range of wave numbers
+        // Wave numbers sweep the first Brillouin zone kΔx ∈ [0, π];
+        // beyond Nyquist (π) the discrete symbols only alias.
         let k_min = <T as FloatElement>::from_f64(0.0);
-        let k_max = <T as FloatElement>::from_f64(10.0);
+        let k_max = <T as FloatElement>::from_f64(std::f64::consts::PI);
         let num_k = 50;
 
         let wave_numbers: Vec<T> = (0..num_k)
@@ -447,9 +458,10 @@ impl<T: RealField + Copy + FloatElement> StabilityAnalysisRunner<T> {
         let dt = <T as FloatElement>::from_f64(0.01);
         let nu = <T as FloatElement>::from_f64(0.1); // Viscosity
 
-        // Test range of wave numbers
+        // Wave numbers sweep the first Brillouin zone kΔx ∈ [0, π];
+        // beyond Nyquist (π) the discrete symbols only alias.
         let k_min = <T as FloatElement>::from_f64(0.0);
-        let k_max = <T as FloatElement>::from_f64(20.0);
+        let k_max = <T as FloatElement>::from_f64(std::f64::consts::PI);
         let num_k = 50;
 
         let wave_numbers: Vec<T> = (0..num_k)
@@ -461,14 +473,14 @@ impl<T: RealField + Copy + FloatElement> StabilityAnalysisRunner<T> {
 
         // Central difference: ∂²u/∂x² ≈ (u_{j+1} - 2u_j + u_{j-1}) / Δx²
         // L_hat(k) = -ν * (2 - 2cos(k Δx)) / Δx²
-        // For unit Δx, L_hat(k) = -ν * 2 * (1 - cos(k))
+        // For unit Δx, L_hat(k) = -ν * 2 * (1 - cos(k)).
+        // The analyzer passes each wave number as `Complex(0, k)`, so the
+        // real wave number is `k.im`; the cosine takes the real argument
+        // `k * Δx` (a complex cosine would silently evaluate cosh instead).
         let spatial_operator = |k: AtlasComplex<f64>| {
             let nu_f64 = <T as NumericElement>::to_f64(nu);
             let delta_x = 1.0;
-            -AtlasComplex::<f64>::new(nu_f64, 0.0)
-                * AtlasComplex::<f64>::new(2.0, 0.0)
-                * (AtlasComplex::<f64>::new(1.0, 0.0)
-                    - (AtlasComplex::<f64>::new(0.0, k.im * delta_x)).cos())
+            diffusion_symbol(k.im * delta_x, nu_f64, delta_x)
         };
 
         let scheme_label = format!("{scheme:?}");
@@ -494,9 +506,10 @@ impl<T: RealField + Copy + FloatElement> StabilityAnalysisRunner<T> {
         let nu = <T as FloatElement>::from_f64(0.01); // Viscosity
         let u0 = <T as FloatElement>::from_f64(1.0); // Base velocity
 
-        // Test range of wave numbers
+        // Wave numbers sweep the first Brillouin zone kΔx ∈ [0, π];
+        // beyond Nyquist (π) the discrete symbols only alias.
         let k_min = <T as FloatElement>::from_f64(0.0);
-        let k_max = <T as FloatElement>::from_f64(15.0);
+        let k_max = <T as FloatElement>::from_f64(std::f64::consts::PI);
         let num_k = 50;
 
         let wave_numbers: Vec<T> = (0..num_k)
@@ -692,5 +705,87 @@ mod tests {
         assert!(!report.rk_stability_regions.is_empty());
         assert!(!report.cfl_analyses.is_empty());
         assert!(!report.von_neumann_analyses.is_empty());
+    }
+
+    /// Von Neumann sweep over the first Brillouin zone `kΔx ∈ [0, π]` with
+    /// the central-difference diffusion symbol at diffusion number `r`.
+    fn fe_diffusion_report_at(r: f64) -> VonNeumannResult<f64> {
+        let analyzer = StabilityAnalyzer::<f64>::new();
+        let nu = 0.1;
+        let dx = 1.0;
+        let dt = r * dx * dx / nu;
+        let num_k = 50;
+        let wave_numbers: Vec<f64> = (0..num_k)
+            .map(|i| std::f64::consts::PI * f64::from(i) / f64::from(num_k - 1))
+            .collect();
+        let spatial_operator = |k: AtlasComplex<f64>| diffusion_symbol(k.im * dx, nu, dx);
+        let analysis = analyzer
+            .von_neumann_analysis_with_scheme(
+                NumericalScheme::ForwardEuler,
+                spatial_operator,
+                dt,
+                &wave_numbers,
+            )
+            .expect("expected value");
+        VonNeumannResult {
+            pde_type: "Diffusion (ForwardEuler)".to_string(),
+            max_amplification: analysis.max_amplification,
+            critical_wave_number: analysis.critical_wave_number,
+            is_stable: analysis.is_stable,
+            stability_margin: analysis.stability_margin,
+        }
+    }
+
+    #[test]
+    fn diffusion_symbol_is_nonpositive_real() {
+        // L̂(k) = −2ν(1 − cos kΔx) ≤ 0 for every resolved wave number;
+        // the cosh bug would flip the sign positive for kΔx > 0.
+        for i in 0..=50 {
+            let k_dx = std::f64::consts::PI * f64::from(i) / 50.0;
+            let symbol = diffusion_symbol(k_dx, 0.1, 1.0);
+            assert!(
+                symbol.re <= 0.0,
+                "diffusion symbol must be non-positive, got {} at kΔx = {k_dx}",
+                symbol.re
+            );
+            assert_eq!(symbol.im, 0.0);
+        }
+        assert_eq!(diffusion_symbol(0.0, 0.1, 1.0).re, 0.0);
+        assert!(
+            (diffusion_symbol(std::f64::consts::PI, 0.1, 1.0).re - (-0.4)).abs() < 1e-12,
+            "L̂(π) must equal −4ν/Δx²"
+        );
+    }
+
+    #[test]
+    fn fe_diffusion_stable_below_limit() {
+        // Textbook: Forward Euler diffusion is stable for r = νΔt/Δx² ≤ 1/2.
+        let result = fe_diffusion_report_at(0.4);
+        assert!(
+            result.is_stable,
+            "FE diffusion must be stable at r = 0.4, max|G| = {}",
+            result.max_amplification
+        );
+        assert!(
+            (result.max_amplification - 1.0).abs() <= 1e-9,
+            "max|G| must be 1 at r = 0.4, got {}",
+            result.max_amplification
+        );
+    }
+
+    #[test]
+    fn fe_diffusion_unstable_above_limit() {
+        // At r = 0.6 the Nyquist mode amplifies by |1 − 4r| = 1.4.
+        let result = fe_diffusion_report_at(0.6);
+        assert!(
+            !result.is_stable,
+            "FE diffusion must be unstable at r = 0.6, max|G| = {}",
+            result.max_amplification
+        );
+        assert!(
+            (result.max_amplification - 1.4).abs() < 1e-9,
+            "max|G| must be |1 − 4r| = 1.4 at r = 0.6, got {}",
+            result.max_amplification
+        );
     }
 }
