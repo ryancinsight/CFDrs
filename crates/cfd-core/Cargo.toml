@@ -27,6 +27,7 @@ num_cpus = "1.16"
 leto.workspace = true
 leto-ops.workspace = true
 eunomia.workspace = true
+gaia-cartesian.workspace = true
 indexmap.workspace = true
 moirai.workspace = true
 themis.workspace = true
