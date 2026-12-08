@@ -20,7 +20,7 @@ thiserror.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 bytemuck = { version = "1.14", features = ["derive"] }
 futures = "0.3"
 num_cpus = "1.16"

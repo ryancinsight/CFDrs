@@ -32,7 +32,7 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         let grid = StaggeredGrid2D::new(nx, ny, geometry.total_length(), geometry.w_inlet);
         let config = SIMPLEConfig::default();
         let mut solver = NavierStokesSolver2D::new(grid, blood, density, config);
-        Self::populate_mask(&mut solver, &geometry, nx, ny);
+        Self::populate_mask(&mut solver, &geometry);
         Self {
             _geometry: geometry,
             solver,
@@ -120,7 +120,7 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         let lx = geometry.total_length();
         let grid = StaggeredGrid2D::new_stretched_y(nx, ny, lx, y_faces);
         let mut solver = NavierStokesSolver2D::new(grid, blood, density, simple_config);
-        Self::populate_mask(&mut solver, &geometry, nx, ny);
+        Self::populate_mask(&mut solver, &geometry);
 
         // Log resolution at throat for debugging
         let dy_min = (0..ny)
@@ -148,30 +148,40 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         }
     }
 
-    /// Populate the solver's fluid mask from the geometry.
-    ///
-    /// Prepare the stretched axis once for the whole mask, then sample cell centers.
-    fn populate_mask(
-        solver: &mut NavierStokesSolver2D<T>,
+    /// Populate the solver's fluid mask using a prepared stretched axis when present.
+    fn populate_mask(solver: &mut NavierStokesSolver2D<T>, geometry: &VenturiGeometry<T>) {
+        let grid = &solver.grid;
+        let mask = solver.field.mask.as_mut_slice();
+        match grid.try_stretched_y_axis().expect("validated Venturi grid") {
+            Some(axis) => Self::write_mask(grid, mask, geometry, |j| {
+                axis.cell_center(j)
+                    .expect("row belongs to the Venturi grid")
+            }),
+            None => Self::write_mask(grid, mask, geometry, |j| grid.y_center(j)),
+        }
+    }
+
+    fn write_mask(
+        grid: &StaggeredGrid2D<T>,
+        mask: &mut [bool],
         geometry: &VenturiGeometry<T>,
-        nx: usize,
-        ny: usize,
+        y_center: impl Fn(usize) -> T,
     ) {
         let half_h = geometry.w_inlet / <T as FloatElement>::from_f64(2.0);
-        let grid = &solver.grid;
-        let stretched_axis = grid.try_stretched_y_axis().expect("validated Venturi grid");
-        for i in 0..nx {
-            let x = grid.x_center(i);
-            for j in 0..ny {
-                let center = stretched_axis.as_ref().map_or_else(
-                    || grid.y_center(j),
-                    |axis| {
-                        axis.cell_center(j)
-                            .expect("row belongs to the Venturi grid")
-                    },
-                );
-                let y = center - half_h;
-                solver.field.mask[(i, j)] = geometry.contains(x, y);
+        // Reuse each y sample across columns without allocating a coordinate
+        // array. Each column segment remains contiguous in the field layout.
+        let mut centers = [T::ZERO; 64];
+        for start in (0..grid.ny).step_by(centers.len()) {
+            let count = (grid.ny - start).min(centers.len());
+            let tile = &mut centers[..count];
+            for (offset, y) in tile.iter_mut().enumerate() {
+                *y = y_center(start + offset) - half_h;
+            }
+            for (i, column) in mask.chunks_exact_mut(grid.ny).enumerate() {
+                let x = grid.x_center(i);
+                for (cell, &y) in column[start..start + count].iter_mut().zip(&*tile) {
+                    *cell = geometry.contains(x, y);
+                }
             }
         }
     }
@@ -474,7 +484,7 @@ mod tests {
             BloodModel::Newtonian(1.0e-3),
             1060.0,
             40,
-            20,
+            77, // Include a partial coordinate tile.
             0.8,
         );
         let solver = &venturi.solver;
@@ -506,7 +516,7 @@ mod tests {
             1060.0,
             SIMPLEConfig::default(),
         );
-        solver.grid.y_faces.as_mut().unwrap()[1] = -0.25;
+        solver.grid.y_faces.as_mut().expect("stretched grid")[1] = -0.25;
         assert!(matches!(
             solver.solve(0.1),
             Err(cfd_core::error::Error::InvalidInput(_))

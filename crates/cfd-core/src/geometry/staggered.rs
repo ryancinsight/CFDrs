@@ -122,9 +122,15 @@ impl<T: RealField> StaggeredGrid2D<T> {
                 "Staggered grid shape overflows usize".into(),
             ));
         }
-        let [Some(x), Some(y)] = [Self::exact_grid_index(nx), Self::exact_grid_index(ny)] else {
+        // In binary floating point, two consecutive integers are exactly
+        // representable only within the range where all smaller counts fit.
+        let exact_axis_count = |count| {
+            Self::exact_grid_index(count - 1)?;
+            Self::exact_grid_index(count)
+        };
+        let [Some(x), Some(y)] = [exact_axis_count(nx), exact_axis_count(ny)] else {
             return Err(Error::InvalidInput(
-                "Grid counts must be exactly representable in the grid scalar type".into(),
+                "Every grid index must be exactly representable in the grid scalar type".into(),
             ));
         };
         Ok([x, y])
@@ -434,9 +440,11 @@ mod tests {
         }
         assert!(StaggeredGrid2D::try_new_stretched_y(4, 1, f64::INFINITY, vec![0.0, 1.0]).is_err());
         assert!(StaggeredGrid2D::try_new_stretched_y(4, usize::MAX, 1.0_f64, vec![]).is_err());
-        assert!(
-            StaggeredGrid2D::try_new_stretched_y(16_777_217, 1, 1.0_f32, vec![0.0, 1.0]).is_err()
-        );
+        for nx in [16_777_217, 16_777_218] {
+            assert!(StaggeredGrid2D::try_new_stretched_y(nx, 1, 1.0_f32, vec![0.0, 1.0]).is_err());
+        }
+        let grid = StaggeredGrid2D::new_stretched_y(16_777_216, 1, 1.0_f32, vec![0.0, 1.0]);
+        assert_relative_eq!(grid.x_u_face(grid.nx), grid.lx);
     }
 
     #[test]
@@ -460,19 +468,30 @@ mod tests {
     #[test]
     fn legacy_json_grids_keep_the_wire_shape_and_validate_geometry() {
         let uniform = serde_json::json!({"nx":4,"ny":2,"dx":0.25,"dy":0.5,"lx":1.0,"ly":1.0});
-        let decoded: StaggeredGrid2D<f64> = serde_json::from_value(uniform.clone()).unwrap();
+        let decoded: StaggeredGrid2D<f64> =
+            serde_json::from_value(uniform.clone()).expect("valid legacy uniform grid");
         assert!(!decoded.is_stretched_y());
-        assert_eq!(serde_json::to_value(decoded).unwrap(), uniform);
+        assert_eq!(
+            serde_json::to_value(decoded).expect("serialize unchanged fields"),
+            uniform
+        );
         let mut adjacent_spacing = uniform.clone();
         adjacent_spacing["dx"] = serde_json::json!(0.25_f64.next_up());
         assert!(serde_json::from_value::<StaggeredGrid2D<f64>>(adjacent_spacing).is_ok());
         let mut stretched = uniform;
         stretched["y_faces"] = serde_json::json!([0.0, 0.25, 1.0]);
-        let decoded: StaggeredGrid2D<f64> = serde_json::from_value(stretched.clone()).unwrap();
-        let axis = decoded.try_stretched_y_axis().unwrap().unwrap();
+        let decoded: StaggeredGrid2D<f64> =
+            serde_json::from_value(stretched.clone()).expect("valid legacy stretched grid");
+        let axis = decoded
+            .try_stretched_y_axis()
+            .expect("validated faces")
+            .expect("stretched axis");
         assert_eq!(axis.locate(0.30), Some(1));
-        assert_relative_eq!(axis.cell_width(1).unwrap(), 0.75);
-        assert_eq!(serde_json::to_value(decoded).unwrap(), stretched);
+        assert_relative_eq!(axis.cell_width(1).expect("second cell"), 0.75);
+        assert_eq!(
+            serde_json::to_value(decoded).expect("serialize unchanged fields"),
+            stretched
+        );
         for bad_faces in [
             serde_json::json!([0.0, 1.5, 1.0]),
             serde_json::json!([0.0, 0.25, 1.5]),
@@ -484,6 +503,19 @@ mod tests {
         stretched["y_faces"] = serde_json::json!([0.0, 0.25, 1.0]);
         stretched["dy"] = serde_json::json!(0.25);
         assert!(serde_json::from_value::<StaggeredGrid2D<f64>>(stretched).is_err());
+    }
+
+    #[test]
+    fn legacy_json_preserves_adjacent_binary64_faces() {
+        let legacy = r#"{"nx":4,"ny":2,"dx":0.25,"dy":0.4659750506906274,"lx":1.0,"ly":0.9319501013812548,"y_faces":[0.0,0.9319501013812547,0.9319501013812548]}"#;
+        let grid: StaggeredGrid2D<f64> =
+            serde_json::from_str(legacy).expect("valid adjacent legacy faces");
+        let encoded = serde_json::to_string(&grid).expect("serialize valid grid");
+        let restored: StaggeredGrid2D<f64> =
+            serde_json::from_str(&encoded).expect("round trip preserves adjacent faces");
+        let upper = 0.931_950_101_381_254_8_f64;
+        assert_eq!(restored.y_v_face(1).to_bits(), upper.next_down().to_bits());
+        assert_eq!(restored.y_v_face(2).to_bits(), upper.to_bits());
     }
 
     #[test]
@@ -501,10 +533,10 @@ mod tests {
         assert_eq!(
             center.to_bits(),
             axis.try_stretched_y_axis()
-                .unwrap()
-                .unwrap()
+                .expect("validated faces")
+                .expect("stretched axis")
                 .cell_center(1)
-                .unwrap()
+                .expect("second cell")
                 .to_bits()
         );
     }
