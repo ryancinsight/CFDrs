@@ -29,5 +29,8 @@ pub use models::CavitationModel;
 pub use nuclei_transport::{NucleiTransport, NucleiTransportConfig};
 pub use number::CavitationNumber;
 pub use rayleigh_plesset::RayleighPlesset;
-pub use regimes::{CavitationRegime, CavitationRegimeAnalysis, CavitationRegimeClassifier};
+pub use regimes::{
+    AcousticCavitationMedium, CavitationRegime, CavitationRegimeAnalysis,
+    CavitationRegimeClassifier,
+};
 pub use venturi::VenturiCavitation;
