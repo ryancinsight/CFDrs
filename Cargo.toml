@@ -79,7 +79,7 @@ cfd-math = { version = "0.3.0", path = "crates/cfd-math" }
 cfd-io = { version = "0.3.0", path = "crates/cfd-io" }
 gaia-cartesian = "0.1.4"
 # Use the published sources shared by the RITK and Athena adapters.
-cfd-mesh = { version = "0.8.0", package = "gaia-mesh" }
+cfd-mesh = { version = "0.8.2", package = "gaia-mesh" }
 apollo-fft = { version = "0.31.0" }
 apollo-nufft = { version = "0.12.0" }
 leto = { version = "0.52.0", default-features = false, features = ["std"] }

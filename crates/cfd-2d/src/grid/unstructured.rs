@@ -12,7 +12,10 @@
 
 use super::boundary::BoundaryType;
 use super::traits::Grid2D;
+use aequitas::systems::si::quantities::{Area, Length};
 use cfd_core::error::{Error, Result};
+use cfd_mesh::domain::topology::PackedRows;
+use eunomia::FloatElement;
 use leto::geometry::Vector2;
 use std::collections::HashMap;
 
@@ -37,7 +40,11 @@ pub struct UnstructuredGrid2D<T> {
 }
 
 impl<T> UnstructuredGrid2D<T> {
-    /// Create a new unstructured grid
+    /// Create an unstructured grid from SI metre coordinates and square-metre areas.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the centers, areas, and connectivity row counts differ.
     pub fn new(
         centers: Vec<Vector2<T>>,
         areas: Vec<T>,
@@ -53,7 +60,8 @@ impl<T> UnstructuredGrid2D<T> {
         let n = centers.len();
         let sqrt_n = (n as f64).sqrt() as usize;
 
-        let (connectivity_offsets, connectivity_indices) = build_connectivity_csr(&connectivity);
+        let (connectivity_offsets, connectivity_indices) =
+            PackedRows::from_rows(connectivity).into_parts();
 
         Ok(Self {
             centers,
@@ -89,6 +97,26 @@ impl<T> UnstructuredGrid2D<T> {
     }
 }
 
+impl<T: FloatElement> UnstructuredGrid2D<T> {
+    /// Create an unstructured grid from typed coordinates and areas.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the centers, areas, and connectivity row counts differ.
+    pub fn try_new_typed(
+        centers: Vec<[Length<T>; 2]>,
+        areas: Vec<Area<T>>,
+        connectivity: Vec<Vec<usize>>,
+    ) -> Result<Self> {
+        let centers = centers
+            .into_iter()
+            .map(|[x, y]| Vector2::new(*x.as_base(), *y.as_base()))
+            .collect();
+        let areas = areas.into_iter().map(|area| *area.as_base()).collect();
+        Self::new(centers, areas, connectivity)
+    }
+}
+
 impl<T: Copy> Grid2D<T> for UnstructuredGrid2D<T> {
     fn nx(&self) -> usize {
         self.nx
@@ -115,19 +143,7 @@ impl<T: Copy> Grid2D<T> for UnstructuredGrid2D<T> {
     }
 
     fn neighbors(&self, i: usize, j: usize) -> Vec<(usize, usize)> {
-        let id = self.cell_id(i, j);
-        if id + 1 >= self.connectivity_offsets.len() {
-            return Vec::new();
-        }
-
-        self.connectivity_indices[self.connectivity_offsets[id]..self.connectivity_offsets[id + 1]]
-            .iter()
-            .map(|&neighbor_id| {
-                let ni = neighbor_id % self.nx;
-                let nj = neighbor_id / self.nx;
-                (ni, nj)
-            })
-            .collect()
+        self.neighbor_iter(i, j).collect()
     }
 
     fn neighbor_iter(&self, i: usize, j: usize) -> impl Iterator<Item = (usize, usize)> {
@@ -163,17 +179,27 @@ impl<T: Copy> Grid2D<T> for UnstructuredGrid2D<T> {
     }
 }
 
-fn build_connectivity_csr(connectivity: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>) {
-    let mut offsets = Vec::with_capacity(connectivity.len() + 1);
-    offsets.push(0);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::units::{Millimeter, SquareMeter};
 
-    let total_neighbors = connectivity.iter().map(Vec::len).sum();
-    let mut indices = Vec::with_capacity(total_neighbors);
+    #[test]
+    fn typed_geometry_uses_metres_and_preserves_packed_neighbors() {
+        let mm = Length::from_unit::<Millimeter>;
+        let m2 = Area::from_unit::<SquareMeter>;
+        let grid = UnstructuredGrid2D::try_new_typed(
+            vec![[mm(2.0_f64), mm(6.0)]; 4],
+            vec![m2(0.125); 4],
+            vec![vec![3, 1, 3], vec![], vec![0], vec![2]],
+        )
+        .expect("consistent unstructured grid");
 
-    for row in connectivity {
-        indices.extend(row.iter().copied());
-        offsets.push(indices.len());
+        assert_eq!(grid.cell_center(0, 0).unwrap(), Vector2::new(0.002, 0.006));
+        assert!((grid.cell_area(0, 0).unwrap() - 0.125).abs() < f64::EPSILON);
+        assert_eq!(grid.connectivity_offsets, vec![0, 3, 3, 4, 5]);
+        assert_eq!(grid.connectivity_indices, vec![3, 1, 3, 0, 2]);
+        assert_eq!(grid.neighbors(0, 0), vec![(1, 1), (1, 0), (1, 1)]);
+        assert_eq!(grid.neighbor_iter(1, 0).next(), None);
     }
-
-    (offsets, indices)
 }
