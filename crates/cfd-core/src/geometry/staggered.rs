@@ -395,5 +395,4 @@ impl<T: RealField> StaggeredGrid2D<T> {
 }
 
 #[cfg(test)]
-#[path = "staggered_tests.rs"]
 mod tests;
