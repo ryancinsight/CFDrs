@@ -23,6 +23,6 @@ pub mod unstructured;
 pub use array2d::{Array2D, Mask2D};
 pub use boundary::BoundaryType;
 pub use refinement::{AdaptiveGrid2D, RefinementCriterion};
-pub use structured::StructuredGrid2D;
+pub use structured::{GridPlacement, StructuredGrid2D};
 pub use traits::Grid2D;
 pub use unstructured::UnstructuredGrid2D;

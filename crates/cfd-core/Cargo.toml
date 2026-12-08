@@ -13,6 +13,7 @@ keywords = ["cfd", "simulation", "fluid-dynamics", "physics", "plugin"]
 categories = ["science", "simulation"]
 
 [dependencies]
+gaia-cartesian.workspace = true
 aequitas = { workspace = true, features = ["serde"] }
 proteus.workspace = true
 horae-civil-time.workspace = true

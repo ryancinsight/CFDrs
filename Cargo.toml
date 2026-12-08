@@ -42,6 +42,7 @@ tracing-subscriber = "0.3"
 
 # Math and numerical
 aequitas = { version = "0.5.0", default-features = false, features = ["std"] }
+gaia-cartesian = "0.1.5"
 proteus = { package = "proteus-mat", version = "0.3.0" }
 hyperion = { package = "hyperion-transport", version = "0.3.0", default-features = false, features = ["std"] }
 tyche-core = "0.6.0"
@@ -63,7 +64,7 @@ aquamarine = "0.5"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 bincode = { version = "2.0.0-rc.3", features = ["serde"] }
 
 # File I/O

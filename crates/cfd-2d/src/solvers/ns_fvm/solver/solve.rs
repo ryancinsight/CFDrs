@@ -11,6 +11,7 @@ use leto::geometry::Vector2;
 impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
     /// Drive the SIMPLE loop to steady state.
     pub fn solve(&mut self, u_inlet: T) -> Result<SolveResult<T>, Error> {
+        self.validate_grid_for_solve()?;
         self.inlet_profile = InletProfile::Uniform;
         self.parabolic_inlet.clear();
         self.solve_with_inlet_profile(u_inlet)
@@ -21,9 +22,20 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
     /// Solid cells at the inlet remain zero. This is the provider-owned
     /// boundary mode used by geometry-specific expansion and step solvers.
     pub fn solve_parabolic_inlet(&mut self, u_inlet: T) -> Result<SolveResult<T>, Error> {
+        self.validate_grid_for_solve()?;
         self.inlet_profile = InletProfile::Parabolic;
         self.prepare_parabolic_inlet(u_inlet);
         self.solve_with_inlet_profile(u_inlet)
+    }
+
+    fn validate_grid_for_solve(&self) -> Result<(), Error> {
+        self.grid.validate_geometry()?;
+        if (self.field.p.rows(), self.field.p.cols()) != (self.grid.nx, self.grid.ny) {
+            return Err(Error::InvalidConfiguration(
+                "MAC grid shape changed after solver construction".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn solve_with_inlet_profile(&mut self, u_inlet: T) -> Result<SolveResult<T>, Error> {

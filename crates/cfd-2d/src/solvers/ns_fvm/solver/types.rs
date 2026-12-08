@@ -107,12 +107,16 @@ pub(super) struct TurbulenceCoupling<T: CfdScalar + Copy> {
 
 impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
     /// Create a new solver.
+    /// # Panics
+    /// Panics if the supplied MAC grid geometry is invalid.
     pub fn new(
         grid: StaggeredGrid2D<T>,
         blood: BloodModel<T>,
         density: T,
         config: SIMPLEConfig<T>,
     ) -> Self {
+        grid.validate_geometry()
+            .expect("valid MAC grid at solver admission");
         let field = FlowField2D::<T>::new(grid.nx, grid.ny);
         let one: T = scalar::one();
         let zero: T = scalar::zero();

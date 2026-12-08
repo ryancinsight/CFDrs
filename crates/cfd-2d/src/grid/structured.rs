@@ -13,59 +13,162 @@
 use super::boundary::BoundaryType;
 use super::traits::Grid2D;
 use crate::scalar::from_usize;
+use aequitas::systems::si::quantities::Length;
 use cfd_core::error::{Error, Result};
 use eunomia::FloatElement;
+use gaia_cartesian::{uniform_interval_spacing, uniform_position};
 use leto::geometry::Vector2;
 use std::collections::HashMap;
+
+/// Placement of samples on a uniform structured grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridPlacement {
+    /// Samples lie on nodes, including the two ends of each axis.
+    Nodes,
+    /// Samples lie at the centers of control volumes.
+    CellCenters,
+}
 
 /// 2D structured grid implementation
 #[derive(Debug, Clone)]
 pub struct StructuredGrid2D<T> {
-    /// Number of cells in x direction
+    /// Number of samples in x direction
     pub nx: usize,
-    /// Number of cells in y direction
+    /// Number of samples in y direction
     pub ny: usize,
     /// Domain bounds: (`x_min`, `x_max`, `y_min`, `y_max`)
     pub bounds: (T, T, T, T),
-    /// Cell spacing in x direction
+    /// Sample spacing in x direction
     pub dx: T,
-    /// Cell spacing in y direction
+    /// Sample spacing in y direction
     pub dy: T,
     /// Boundary conditions
     pub boundaries: HashMap<(usize, usize), BoundaryType>,
+    placement: GridPlacement,
 }
 
 impl<T> StructuredGrid2D<T> {
-    /// Create a new structured grid
+    /// Construct a nodal grid with bounds in metres.
+    /// # Errors
+    /// Returns an error if either axis has fewer than two nodes or invalid bounds.
     pub fn new(nx: usize, ny: usize, x_min: T, x_max: T, y_min: T, y_max: T) -> Result<Self>
     where
         T: FloatElement,
     {
-        if nx == 0 || ny == 0 {
+        Self::try_new_typed(
+            [nx, ny],
+            [[x_min, x_max], [y_min, y_max]].map(|axis| axis.map(Length::from_base)),
+            GridPlacement::Nodes,
+        )
+    }
+
+    /// Construct a finite-volume grid with bounds in metres.
+    /// # Errors
+    /// Returns an error if either axis has no cells or invalid bounds.
+    pub fn new_cell_centered(
+        nx: usize,
+        ny: usize,
+        x_min: T,
+        x_max: T,
+        y_min: T,
+        y_max: T,
+    ) -> Result<Self>
+    where
+        T: FloatElement,
+    {
+        Self::try_new_typed(
+            [nx, ny],
+            [[x_min, x_max], [y_min, y_max]].map(|axis| axis.map(Length::from_base)),
+            GridPlacement::CellCenters,
+        )
+    }
+
+    /// Construct a nodal or cell-centered grid from typed bounds.
+    /// # Errors
+    /// Returns an error for insufficient samples, invalid spans or unrepresentable spacing.
+    pub fn try_new_typed(
+        [nx, ny]: [usize; 2],
+        [[x_min, x_max], [y_min, y_max]]: [[Length<T>; 2]; 2],
+        placement: GridPlacement,
+    ) -> Result<Self>
+    where
+        T: FloatElement,
+    {
+        let offset = usize::from(placement == GridPlacement::Nodes);
+        if nx <= offset || ny <= offset || nx.checked_mul(ny).is_none() {
             return Err(Error::InvalidConfiguration(
-                "Grid dimensions must be positive".to_string(),
+                "Invalid structured grid sample counts".into(),
             ));
         }
 
-        if nx == 1 || ny == 1 {
+        let x_span = *x_max.as_base() - *x_min.as_base();
+        let y_span = *y_max.as_base() - *y_min.as_base();
+        let dx =
+            *uniform_interval_spacing(Length::from_base(x_span), from_usize(nx - offset)).as_base();
+        let dy =
+            *uniform_interval_spacing(Length::from_base(y_span), from_usize(ny - offset)).as_base();
+        if !dx.is_finite() || !dy.is_finite() || dx <= T::ZERO || dy <= T::ZERO {
             return Err(Error::InvalidConfiguration(
-                "Grid must have at least 2 points in each direction".to_string(),
+                "Structured grid intervals must be finite and positive".into(),
             ));
         }
-
-        // Grid spacing: For n points, there are (n-1) intervals
-        // This is the standard finite difference discretization
-        let dx = (x_max - x_min) / from_usize(nx - 1);
-        let dy = (y_max - y_min) / from_usize(ny - 1);
 
         Ok(Self {
             nx,
             ny,
-            bounds: (x_min, x_max, y_min, y_max),
+            bounds: (
+                *x_min.as_base(),
+                *x_max.as_base(),
+                *y_min.as_base(),
+                *y_max.as_base(),
+            ),
             dx,
             dy,
             boundaries: HashMap::new(),
+            placement,
         })
+    }
+
+    /// Return the location represented by one stored sample.
+    pub const fn placement(&self) -> GridPlacement {
+        self.placement
+    }
+
+    pub(crate) fn into_cell_centered(mut self) -> Result<Self>
+    where
+        T: FloatElement,
+    {
+        if self.placement == GridPlacement::Nodes {
+            let (x_min, x_max, y_min, y_max) = self.bounds;
+            let mut grid = Self::new_cell_centered(self.nx, self.ny, x_min, x_max, y_min, y_max)?;
+            core::mem::swap(&mut self.boundaries, &mut grid.boundaries);
+            return Ok(grid);
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn control_face_coordinate(&self, axis: usize, index: usize, face: bool) -> T
+    where
+        T: FloatElement,
+    {
+        let (lower, upper, count, spacing) = if axis == 0 {
+            (self.bounds.0, self.bounds.1, self.nx, self.dx)
+        } else {
+            (self.bounds.2, self.bounds.3, self.ny, self.dy)
+        };
+        if face && index == count {
+            return upper;
+        }
+        if face && index == 0 {
+            return lower;
+        }
+        let offset = if face { T::ZERO } else { T::from_f64(0.5) };
+        *uniform_position(
+            Length::from_base(lower),
+            from_usize::<T>(index) + offset,
+            Length::from_base(spacing),
+        )
+        .as_base()
     }
 
     /// Create a unit square grid
@@ -135,27 +238,64 @@ impl<T> StructuredGrid2D<T> {
         Ok(())
     }
 
-    /// Get cell center coordinates.
-    pub fn cell_center(&self, i: usize, j: usize) -> Result<Vector2<T>>
+    /// Get the sample position in metres.
+    ///
+    /// Nodal grids include both declared endpoints. Cell-centered grids
+    /// sample the midpoint of each control volume.
+    pub fn sample_position(&self, i: usize, j: usize) -> Result<Vector2<T>>
     where
         T: FloatElement,
     {
         self.check_indices(i, j)?;
-
-        let half = <T as FloatElement>::from_f64(0.5);
-        let x = self.bounds.0 + (from_usize::<T>(i) + half) * self.dx;
-        let y = self.bounds.2 + (from_usize::<T>(j) + half) * self.dy;
-
-        Ok(Vector2::new(x, y))
+        let offset = match self.placement {
+            GridPlacement::Nodes => T::ZERO,
+            GridPlacement::CellCenters => T::from_f64(0.5),
+        };
+        let coordinate = |index: usize, count: usize, lower, upper, spacing| {
+            if self.placement == GridPlacement::Nodes {
+                if index == 0 {
+                    return lower;
+                }
+                if index == count - 1 {
+                    return upper;
+                }
+            }
+            *uniform_position(
+                Length::from_base(lower),
+                from_usize::<T>(index) + offset,
+                Length::from_base(spacing),
+            )
+            .as_base()
+        };
+        Ok(Vector2::new(
+            coordinate(i, self.nx, self.bounds.0, self.bounds.1, self.dx),
+            coordinate(j, self.ny, self.bounds.2, self.bounds.3, self.dy),
+        ))
     }
 
-    /// Get cell volume/area.
+    /// Get the position of the grid sample associated with a control volume.
+    pub fn cell_center(&self, i: usize, j: usize) -> Result<Vector2<T>>
+    where
+        T: FloatElement,
+    {
+        self.sample_position(i, j)
+    }
+
+    /// Get the control-volume area in square metres.
+    /// A node on a domain face owns half an interval normal to that face.
     pub fn cell_area(&self, i: usize, j: usize) -> Result<T>
     where
-        T: Copy + core::ops::Mul<Output = T>,
+        T: FloatElement,
     {
         self.check_indices(i, j)?;
-        Ok(self.dx * self.dy)
+        let width = |index, count, step: T| {
+            if self.placement == GridPlacement::Nodes && (index == 0 || index == count - 1) {
+                step * T::from_f64(0.5)
+            } else {
+                step
+            }
+        };
+        Ok(width(i, self.nx, self.dx) * width(j, self.ny, self.dy))
     }
 
     /// Get neighboring cell indices.
@@ -235,5 +375,60 @@ impl<T: FloatElement> Grid2D<T> for StructuredGrid2D<T> {
 
     fn boundary_type(&self, i: usize, j: usize) -> Option<BoundaryType> {
         self.boundary_type(i, j)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GridPlacement, StructuredGrid2D};
+    use aequitas::systems::si::{
+        quantities::Length,
+        units::{Meter, Millimeter},
+    };
+
+    #[test]
+    fn translated_nodal_and_cell_grids_close_the_same_area() {
+        let m = Length::from_unit::<Meter>;
+        let mm = Length::from_unit::<Millimeter>;
+        let bounds = [[mm(2_000.0_f64), m(5.0)], [m(-2.0), mm(2_000.0)]];
+        for placement in [GridPlacement::Nodes, GridPlacement::CellCenters] {
+            let grid = StructuredGrid2D::try_new_typed([4, 3], bounds, placement)
+                .expect("valid translated grid");
+            let mut area = 0.0;
+            for (i, j) in grid.iter() {
+                let sample = grid.sample_position(i, j).expect("sample in bounds");
+                assert!((2.0..=5.0).contains(&sample.x));
+                assert!((-2.0..=2.0).contains(&sample.y));
+                area += grid.cell_area(i, j).expect("valid control volume");
+            }
+            assert!((area - 12.0).abs() < 1e-12);
+            let last = grid.sample_position(3, 2).expect("last sample");
+            if placement == GridPlacement::Nodes {
+                assert_eq!(
+                    (last.x.to_bits(), last.y.to_bits()),
+                    (5.0_f64.to_bits(), 2.0_f64.to_bits())
+                );
+            } else {
+                assert_eq!(
+                    grid.control_face_coordinate(1, 3, true).to_bits(),
+                    2.0_f64.to_bits()
+                );
+                assert!(last.y < 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn cell_centered_axes_admit_one_cell() {
+        let grid = StructuredGrid2D::new_cell_centered(1, 1, -2.0_f32, 2.0, 3.0, 5.0)
+            .expect("single cell covers the domain");
+        let center = grid.cell_center(0, 0).expect("one center");
+        assert_eq!(center.x.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(center.y.to_bits(), 4.0_f32.to_bits());
+        assert_eq!(
+            grid.cell_area(0, 0).expect("one cell").to_bits(),
+            8.0_f32.to_bits()
+        );
+        assert!(StructuredGrid2D::new(1, 1, -2.0_f32, 2.0, 3.0, 5.0).is_err());
     }
 }

@@ -17,7 +17,6 @@ use super::flux::{FluxScheme, FluxSchemeFactory};
 use super::geometry::Face;
 use crate::fields::Field2D;
 use crate::grid::StructuredGrid2D;
-use crate::scalar::from_usize;
 use cfd_core::error::Result;
 use eunomia::{FloatElement, NumericElement, RealField};
 use leto::geometry::Vector2;
@@ -31,8 +30,11 @@ pub struct FvmSolver<T: FloatElement + core::ops::Neg<Output = T> + RealField> {
 }
 
 impl<T: FloatElement + core::ops::Neg<Output = T> + RealField> FvmSolver<T> {
-    /// Create a new FVM solver
+    /// Create a finite-volume solver over cell-centered samples.
+    /// # Panics
+    /// Panics if a supplied nodal grid cannot form cells on the same declared domain.
     pub fn new(config: FvmConfig<T>, grid: StructuredGrid2D<T>) -> Self {
+        let grid = grid.into_cell_centered().expect("valid finite-volume grid");
         let faces = Self::generate_faces(&grid);
         Self {
             config,
@@ -59,8 +61,8 @@ impl<T: FloatElement + core::ops::Neg<Output = T> + RealField> FvmSolver<T> {
         for j in 0..ny {
             for i in 0..=nx {
                 let center = Vector2::new(
-                    from_usize::<T>(i) * dx,
-                    (from_usize::<T>(j) + <T as FloatElement>::from_f64(0.5)) * dy,
+                    grid.control_face_coordinate(0, i, true),
+                    grid.control_face_coordinate(1, j, false),
                 );
                 let normal = Vector2::new(<T as NumericElement>::ONE, <T as NumericElement>::ZERO);
 
@@ -77,8 +79,8 @@ impl<T: FloatElement + core::ops::Neg<Output = T> + RealField> FvmSolver<T> {
         for j in 0..=ny {
             for i in 0..nx {
                 let center = Vector2::new(
-                    (from_usize::<T>(i) + <T as FloatElement>::from_f64(0.5)) * dx,
-                    from_usize::<T>(j) * dy,
+                    grid.control_face_coordinate(0, i, false),
+                    grid.control_face_coordinate(1, j, true),
                 );
                 let normal = Vector2::new(<T as NumericElement>::ZERO, <T as NumericElement>::ONE);
 
