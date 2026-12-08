@@ -32,7 +32,7 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         let grid = StaggeredGrid2D::new(nx, ny, geometry.total_length(), geometry.w_inlet);
         let config = SIMPLEConfig::default();
         let mut solver = NavierStokesSolver2D::new(grid, blood, density, config);
-        Self::populate_mask(&mut solver, &geometry, nx, ny);
+        Self::populate_mask(&mut solver, &geometry);
         Self {
             _geometry: geometry,
             solver,
@@ -120,7 +120,7 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         let lx = geometry.total_length();
         let grid = StaggeredGrid2D::new_stretched_y(nx, ny, lx, y_faces);
         let mut solver = NavierStokesSolver2D::new(grid, blood, density, simple_config);
-        Self::populate_mask(&mut solver, &geometry, nx, ny);
+        Self::populate_mask(&mut solver, &geometry);
 
         // Log resolution at throat for debugging
         let dy_min = (0..ny)
@@ -148,22 +148,40 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         }
     }
 
-    /// Populate the solver's fluid mask from the geometry.
-    ///
-    /// Uses `grid.x_center(i)` and `grid.y_center(j)` to handle both uniform
-    /// and non-uniform grids correctly.
-    fn populate_mask(
-        solver: &mut NavierStokesSolver2D<T>,
+    /// Populate the solver's fluid mask using a prepared stretched axis when present.
+    fn populate_mask(solver: &mut NavierStokesSolver2D<T>, geometry: &VenturiGeometry<T>) {
+        let grid = &solver.grid;
+        let mask = solver.field.mask.as_mut_slice();
+        match grid.try_stretched_y_axis().expect("validated Venturi grid") {
+            Some(axis) => Self::write_mask(grid, mask, geometry, |j| {
+                axis.cell_center(j)
+                    .expect("row belongs to the Venturi grid")
+            }),
+            None => Self::write_mask(grid, mask, geometry, |j| grid.y_center(j)),
+        }
+    }
+
+    fn write_mask(
+        grid: &StaggeredGrid2D<T>,
+        mask: &mut [bool],
         geometry: &VenturiGeometry<T>,
-        nx: usize,
-        ny: usize,
+        y_center: impl Fn(usize) -> T,
     ) {
         let half_h = geometry.w_inlet / <T as FloatElement>::from_f64(2.0);
-        for i in 0..nx {
-            for j in 0..ny {
-                let x = solver.grid.x_center(i);
-                let y = solver.grid.y_center(j) - half_h;
-                solver.field.mask[(i, j)] = geometry.contains(x, y);
+        // Reuse each y sample across columns without allocating a coordinate
+        // array. Each column segment remains contiguous in the field layout.
+        let mut centers = [T::ZERO; 64];
+        for start in (0..grid.ny).step_by(centers.len()) {
+            let count = (grid.ny - start).min(centers.len());
+            let tile = &mut centers[..count];
+            for (offset, y) in tile.iter_mut().enumerate() {
+                *y = y_center(start + offset) - half_h;
+            }
+            for (i, column) in mask.chunks_exact_mut(grid.ny).enumerate() {
+                let x = grid.x_center(i);
+                for (cell, &y) in column[start..start + count].iter_mut().zip(&*tile) {
+                    *cell = geometry.contains(x, y);
+                }
             }
         }
     }
@@ -456,6 +474,64 @@ mod tests {
             sol.p_throat,
             sol.p_inlet
         );
+    }
+
+    #[test]
+    fn stretched_venturi_mask_and_area_match_staggered_grid() {
+        let geom = VenturiGeometry::<f64>::iso_5167_standard();
+        let venturi = VenturiSolver2D::new_stretched(
+            geom.clone(),
+            BloodModel::Newtonian(1.0e-3),
+            1060.0,
+            40,
+            77, // Include a partial coordinate tile.
+            0.8,
+        );
+        let solver = &venturi.solver;
+        let grid = &solver.grid;
+        let half_height = geom.w_inlet / 2.0;
+        let area: f64 = (0..grid.ny)
+            .map(|j| {
+                assert!(grid.dy_at(j) > 0.0);
+                grid.lx * grid.dy_at(j)
+            })
+            .sum();
+        assert!((area - grid.lx * grid.ly).abs() < 1e-12);
+        for i in 0..grid.nx {
+            for j in 0..grid.ny {
+                assert_eq!(
+                    solver.field.mask[(i, j)],
+                    geom.contains(grid.x_center(i), grid.y_center(j) - half_height)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn simple_rejects_geometry_mutated_after_construction() {
+        let grid = StaggeredGrid2D::new_stretched_y(4, 2, 1.0_f64, vec![0.0, 0.25, 1.0]);
+        let mut solver = NavierStokesSolver2D::new(
+            grid,
+            BloodModel::Newtonian(1.0e-3),
+            1060.0,
+            SIMPLEConfig::default(),
+        );
+        solver.grid.y_faces.as_mut().expect("stretched grid")[1] = -0.25;
+        assert!(matches!(
+            solver.solve(0.1),
+            Err(cfd_core::error::Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            solver.solve_parabolic_inlet(0.1),
+            Err(cfd_core::error::Error::InvalidInput(_))
+        ));
+
+        solver.grid = StaggeredGrid2D::new(3, 2, 1.0, 1.0);
+        assert!(matches!(
+            solver.solve(0.1),
+            Err(cfd_core::error::Error::InvalidInput(message))
+                if message.contains("allocated solver workspace")
+        ));
     }
 
     #[test]

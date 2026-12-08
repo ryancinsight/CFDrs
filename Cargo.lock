@@ -563,6 +563,7 @@ dependencies = [
  "criterion",
  "eunomia",
  "futures",
+ "gaia-cartesian",
  "hephaestus-wgpu",
  "horae-civil-time",
  "indexmap",
@@ -1375,6 +1376,16 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gaia-cartesian"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b9a9f12f6df6a04bc87d72640bc6101fa3e357e46401d33e99fe5dffea1d87c"
+dependencies = [
+ "aequitas",
+ "eunomia",
 ]
 
 [[package]]
