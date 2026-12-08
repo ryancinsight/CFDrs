@@ -77,7 +77,7 @@ criterion = "0.5"
 cfd-core = { version = "0.3.0", path = "crates/cfd-core", default-features = false }
 cfd-math = { version = "0.3.0", path = "crates/cfd-math" }
 cfd-io = { version = "0.3.0", path = "crates/cfd-io" }
-gaia-cartesian = "0.1.4"
+gaia-cartesian = "0.1.6"
 # Use the published sources shared by the RITK and Athena adapters.
 cfd-mesh = { version = "0.8.0", package = "gaia-mesh" }
 apollo-fft = { version = "0.31.0" }
