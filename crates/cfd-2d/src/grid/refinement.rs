@@ -242,7 +242,8 @@ mod tests {
 
     #[test]
     fn typed_resolution_and_cardinal_coarsening_at_a_corner() {
-        let grid = StructuredGrid2D::new(3, 2, 1.0_f64, 5.0, 2.0, 8.0).unwrap();
+        let grid = StructuredGrid2D::new(3, 2, 1.0_f64, 5.0, 2.0, 8.0)
+            .expect("valid anisotropic nodal grid");
         let mut adaptive = AdaptiveGrid2D::new(grid, 3);
         adaptive.set_level(0, 0, 2);
         adaptive.set_level(1, 0, 1);
