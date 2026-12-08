@@ -230,12 +230,12 @@ impl<T: RealField> StaggeredGrid2D<T> {
     pub fn validate_geometry(&self) -> Result<()> {
         Self::validate_counts(self.nx, self.ny)?;
         self.validate_lengths()?;
-        if let Some(faces) = &self.y_faces {
-            if Self::validated_y_upper(self.ny, faces)? != self.ly {
-                return Err(Error::InvalidConfiguration(
-                    "the final stretched MAC face must equal the domain height".into(),
-                ));
-            }
+        if let Some(faces) = &self.y_faces
+            && Self::validated_y_upper(self.ny, faces)? != self.ly
+        {
+            return Err(Error::InvalidConfiguration(
+                "the final stretched MAC face must equal the domain height".into(),
+            ));
         }
         Ok(())
     }
@@ -428,7 +428,7 @@ mod tests {
         let legacy = r#"{"nx":2,"ny":2,"dx":0.5,"dy":0.5,"lx":1.0,"ly":1.0}"#;
         let grid: StaggeredGrid2D<f64> = serde_json::from_str(legacy).expect("legacy uniform grid");
         assert!(!grid.is_stretched_y());
-        let malformed = legacy.replace("}", r#","y_faces":[0.0,1.5,1.0]}"#);
+        let malformed = legacy.replace('}', r#","y_faces":[0.0,1.5,1.0]}"#);
         assert!(serde_json::from_str::<StaggeredGrid2D<f64>>(&malformed).is_err());
     }
 }
