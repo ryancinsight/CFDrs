@@ -415,11 +415,9 @@ fn prop_hard_constraints_produce_zero_score(
     }
 }
 
-/// Documented `hi_gate` contract: `1 / (1 + r⁴)` with `r = HI / limit`.
-///
-/// The anchors below are the values the `HardConstraint` gate comment
-/// promises. A square (`r²`) would give 0.200 at `r = 2` — 3.4× too lenient —
-/// and 0.80 at `r = 0.5`, mis-ranking compliant designs as well.
+/// `hi_gate` contract: `1 / (1 + r⁴)` with `r = HI / limit`.
+/// A square would give 0.200 at `r = 2` (3.4× too lenient) and 0.80 at
+/// `r = 0.5`, mis-ranking compliant designs as well.
 #[test]
 fn hi_gate_matches_documented_table() {
     let cases: [(f64, f64); 6] = [
@@ -432,20 +430,8 @@ fn hi_gate_matches_documented_table() {
     ];
     for (r, expected) in cases {
         let gate = super::hi_gate(r);
-        assert!(
-            (gate - expected).abs() < 1e-12,
-            "hi_gate({r}) must be {expected}, got {gate}"
-        );
+        assert!((gate - expected).abs() < 1e-12);
     }
-}
-
-#[test]
-fn hi_gate_suppresses_supra_limit_designs() {
-    // Regression: the r² implementation left 0.20 at twice the limit.
-    assert!(super::hi_gate(2.0) < 0.06);
-    assert!(super::hi_gate(3.0) < 0.02);
-    // ... while preserving near-full credit below half the limit.
-    assert!(super::hi_gate(0.5) > 0.94);
 }
 
 #[test]
@@ -454,12 +440,11 @@ fn cumulative_hi_gate_reaches_zero_at_twice_limit() {
     assert_eq!(super::cumulative_hi_gate(1.0), 0.5);
     assert_eq!(super::cumulative_hi_gate(2.0), 0.0);
     assert_eq!(super::cumulative_hi_gate(3.0), 0.0);
-    // Monotone decreasing across the whole range.
     let mut prev = f64::INFINITY;
     let mut r = 0.0;
     while r <= 3.0 {
         let gate = super::cumulative_hi_gate(r);
-        assert!(gate <= prev, "cumulative gate must not increase at r = {r}");
+        assert!(gate <= prev);
         prev = gate;
         r += 0.125;
     }
@@ -467,11 +452,8 @@ fn cumulative_hi_gate_reaches_zero_at_twice_limit() {
 
 #[test]
 fn sdt_therapy_score_applies_fourth_power_hi_gate() {
-    // The HardConstraint HI multiplier at 2× the limit is 1/17 ≈ 0.059
-    // (the r² implementation left 0.20 instead). The SDT-therapy raw score
-    // also carries its own milder internal hemolysis term, so the end-to-end
-    // ratio is bounded above by the gate ratio: under the old r² gate the
-    // same pair scored ≈ 0.138, under the documented r⁴ gate ≈ 0.041.
+    // End-to-end ratio under the old r² gate was ≈ 0.138; the r⁴ gate gives
+    // ≈ 0.041 (raw also carries its own milder internal hemolysis term).
     let w = SdtWeights::default();
     let mode = OptimMode::SdtTherapy;
     let mut clean = base_metrics();
@@ -481,16 +463,9 @@ fn sdt_therapy_score_applies_fourth_power_hi_gate() {
 
     let s_clean = score_candidate(&clean, mode, &w);
     let s_hot = score_candidate(&hot, mode, &w);
-    assert!(s_clean > 0.0, "clean design must score above zero");
-    assert!(
-        s_hot > 0.0,
-        "gate must preserve non-zero scores for ranking"
-    );
-    let ratio = s_hot / s_clean;
-    assert!(
-        ratio < 0.08,
-        "HI = 2×limit must be strongly suppressed by the r⁴ gate, got ratio {ratio}"
-    );
+    assert!(s_clean > 0.0);
+    assert!(s_hot > 0.0);
+    assert!(s_hot / s_clean < 0.08);
 }
 
 /// Sigmoid penalty boundary values.
