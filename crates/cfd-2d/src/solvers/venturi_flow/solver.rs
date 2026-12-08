@@ -527,8 +527,11 @@ mod tests {
         ));
 
         solver.grid = StaggeredGrid2D::new(3, 2, 1.0, 1.0);
-        let err = solver.solve(0.1).err().expect("invalid replacement grid");
-        assert!(err.to_string().contains("allocated solver workspace"));
+        assert!(matches!(
+            solver.solve(0.1),
+            Err(cfd_core::error::Error::InvalidInput(message))
+                if message.contains("allocated solver workspace")
+        ));
     }
 
     #[test]
