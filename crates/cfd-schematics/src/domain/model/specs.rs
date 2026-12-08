@@ -77,20 +77,135 @@ impl CrossSectionSpec {
     ///
     /// ## Theorem — Analytical Wall Shear Rate
     ///
-    /// For fully-developed Poiseuille flow in a straight duct:
+    /// For fully-developed Poiseuille flow in a straight duct, the
+    /// perimeter-averaged wall shear follows from the Poiseuille number
+    /// `Po = f·Re` (Shah & London 1978, Table 48):
     ///
-    /// - **Rectangular** (Boussinesq 1868): `γ̇_w = 6 u_mean / h`
-    ///   where `h` = channel height (smallest dimension governs shear).
+    /// ```text
+    /// γ̄_w = Po(α) · u_mean / (8 · D_h)
+    /// ```
     ///
+    /// where `α = max(w, h) / min(w, h) ≥ 1` and `D_h = 2wh / (w + h)`.
+    /// Special cases recovered exactly:
+    ///
+    /// - **Parallel plates** (`α → ∞`, `Po → 96`, `D_h → 2h`):
+    ///   `γ̄_w = 6 u_mean / h` (Boussinesq 1868).
+    /// - **Square duct** (`α = 1`, `Po = 56.908`):
+    ///   `γ̄_w = 7.11 u_mean / h`, matching the Shah–London value
+    ///   (`fRe = 14.23 → τ̄ = 7.11μū/h`).
     /// - **Circular** (Hagen-Poiseuille): `γ̇_w = 8 u_mean / d`
     ///   derived from `τ_w = μ · 8V/(πR³·A) = μ · 8u/d`.
+    ///
+    /// This is the *perimeter mean*. For safety margins use
+    /// [`max_wall_shear_rate`](Self::max_wall_shear_rate), which evaluates
+    /// the duct maximum (up to ~10× larger in narrow throats).
     #[must_use]
     pub fn wall_shear_rate(&self, u_mean: f64) -> f64 {
         match self {
-            Self::Rectangular { height_m, .. } => 6.0 * u_mean / height_m.into_base().max(1e-18),
+            Self::Rectangular { width_m, height_m } => {
+                let w = width_m.into_base();
+                let h = height_m.into_base();
+                let dh = (2.0 * w * h / (w + h).max(1e-18)).max(1e-18);
+                let alpha = (w.max(h) / w.min(h).max(1e-18)).max(1.0);
+                shah_london_po(alpha) * u_mean / (8.0 * dh)
+            }
             Self::Circular { diameter_m } => 8.0 * u_mean / diameter_m.into_base().max(1e-18),
         }
     }
+
+    /// Fully-developed Poiseuille *maximum* wall shear rate [1/s].
+    ///
+    /// The maximum occurs at the midpoint of the longer wall and is
+    /// evaluated from the exact Fourier-series solution of the Poisson
+    /// equation for fully-developed rectangular-duct flow (White, *Viscous
+    /// Fluid Flow*, eq. 3-48). Anchors (factor on `u_mean / s`,
+    /// `s = min(w, h)`): 500×100 µm → 6.8; 100×100 µm → 9.6;
+    /// 45×100 µm throat → 7.92; 20×200 µm → 6.38.
+    ///
+    /// Safety metrics must use this maximum, not the perimeter mean: relative
+    /// to the former width-ignoring `6ū/h`, narrow throats were under-predicted
+    /// by up to ~10×.
+    #[must_use]
+    pub fn max_wall_shear_rate(&self, u_mean: f64) -> f64 {
+        match self {
+            Self::Rectangular { width_m, height_m } => {
+                let w = width_m.into_base().max(1e-18);
+                let h = height_m.into_base().max(1e-18);
+                let s = w.min(h);
+                rectangular_max_shear_factor(w, h) * u_mean / s
+            }
+            // Circular wall shear is uniform: max equals mean.
+            Self::Circular { diameter_m } => 8.0 * u_mean / diameter_m.into_base().max(1e-18),
+        }
+    }
+}
+
+/// Shah–London (1978, Table 48) Poiseuille number for a rectangular duct.
+///
+/// `Po(α) = 96·(1 − 1.3553/α + 1.9467/α² − 1.7012/α³ + 0.9564/α⁴ − 0.2537/α⁵)`
+/// with `α = a/b ≥ 1` (longer side over shorter side). Accurate to within
+/// 0.05% for all `α ≥ 1`; `Po ∈ [56.908, 96]`.
+fn shah_london_po(alpha: f64) -> f64 {
+    const SHAH_LONDON_C: [f64; 5] = [1.3553, 1.9467, 1.7012, 0.9564, 0.2537];
+    let inv = 1.0 / alpha.max(1.0);
+    let mut power = inv;
+    let mut correction = 0.0;
+    let mut sign = -1.0;
+    for &c in &SHAH_LONDON_C {
+        correction += sign * c * power;
+        power *= inv;
+        sign = -sign;
+    }
+    96.0 * (1.0 + correction)
+}
+
+/// Maximum wall shear factor `γ_max·s/u_mean` (`s = min(w, h)`) for a
+/// rectangular duct, from the exact eigenfunction expansion of
+/// `∇²u = −G/μ` on `|x| ≤ A = w/2`, `|y| ≤ B = h/2` with no-slip walls:
+///
+/// ```text
+/// u(x,y) = (G/μ)·Σₙ 2(−1)ⁿ/((λₙ³A))·[1 − cosh(λₙy)/cosh(λₙB)]·cos(λₙx)
+/// λₙ = (2n+1)π/(2A), n = 0, 1, 2, …
+/// ```
+///
+/// Side walls (`x = ±A`): `γ = (G/μ)·Σₙ 2[1 − sech(λₙB)]/(Aλₙ²)`,
+/// maximal at `y = 0`. Top/bottom walls (`y = ±B`):
+/// `γ(x) = (G/μ)·Σₙ 2(−1)ⁿtanh(λₙB)cos(λₙx)/(Aλₙ²)`, maximised over `x`.
+/// All ratios are normalised by the mean velocity
+/// `u_mean = Q/(4AB)`, `Q = (G/μ)·Σₙ 8[B − tanh(λₙB)/λₙ]/(Aλₙ⁴)`,
+/// so the pressure gradient cancels.
+fn rectangular_max_shear_factor(w: f64, h: f64) -> f64 {
+    const TERMS: usize = 400;
+    const SAMPLES: usize = 512;
+    let a = w / 2.0;
+    let b = h / 2.0;
+    let s = w.min(h);
+
+    // Sums carry the common 1/A prefactor implicitly; it cancels in ratios.
+    let mut side = 0.0;
+    let mut top = vec![0.0; SAMPLES + 1];
+    let mut flow = 0.0;
+    for n in 0..TERMS {
+        let lambda = (2.0 * n as f64 + 1.0) * std::f64::consts::PI / (2.0 * a);
+        let lambda_b = lambda * b;
+        // sech/tanh via exp(-2x) stay finite for large λB; cosh would overflow.
+        let exp_2 = (-2.0 * lambda_b).exp();
+        let sech = 2.0 * exp_2.sqrt() / (1.0 + exp_2);
+        let tanh = (1.0 - exp_2) / (1.0 + exp_2);
+        let inv_l2 = 1.0 / (lambda * lambda);
+        side += 2.0 * (1.0 - sech) * inv_l2;
+        flow += 8.0 * (b - tanh / lambda) / (lambda * lambda * lambda * lambda);
+        let alternating = if n % 2 == 0 { 1.0 } else { -1.0 };
+        let coeff = 2.0 * alternating * tanh * inv_l2;
+        for (k, value) in top.iter_mut().enumerate() {
+            let x = a * k as f64 / SAMPLES as f64;
+            *value += coeff * (lambda * x).cos();
+        }
+    }
+    let mean_norm = flow / (4.0 * a * b);
+    let side_factor = side / mean_norm * s;
+    let top_factor = top.iter().fold(0.0_f64, |best, &value| best.max(value)) / mean_norm * s;
+    side_factor.max(top_factor).max(0.0)
 }
 
 /// Role of a node in the network topology.
@@ -474,7 +589,92 @@ impl ChannelSpec {
 
 #[cfg(test)]
 mod tests {
-    use super::ChannelSpec;
+    use super::{ChannelSpec, CrossSectionSpec};
+    use aequitas::systems::si::quantities::Length;
+
+    fn rectangular(w: f64, h: f64) -> CrossSectionSpec {
+        CrossSectionSpec::Rectangular {
+            width_m: Length::from_base(w),
+            height_m: Length::from_base(h),
+        }
+    }
+
+    #[test]
+    fn rectangular_mean_shear_matches_shah_london_anchors() {
+        // (w, h, issue-table perimeter-average factor on u_mean / s)
+        let cases: [(f64, f64, f64); 4] = [
+            (500.0e-6, 100.0e-6, 5.724),
+            (100.0e-6, 100.0e-6, 7.113_5),
+            (45.0e-6, 100.0e-6, 5.76),
+            (20.0e-6, 200.0e-6, 5.80),
+        ];
+        for (w, h, expected) in cases {
+            let s = w.min(h);
+            let factor = rectangular(w, h).wall_shear_rate(1.0) * s;
+            assert!(
+                (factor - expected).abs() / expected < 0.03,
+                "mean shear factor for {w}×{h} must match Shah–London anchor {expected}, got {factor}"
+            );
+        }
+    }
+
+    #[test]
+    fn rectangular_mean_shear_recovers_parallel_plate_limit() {
+        // Wide channel: Po → 96, D_h → 2h, so γ̄·s/u → 6.
+        let factor = rectangular(1.0, 0.01).wall_shear_rate(1.0) * 0.01;
+        assert!(
+            (factor - 6.0).abs() < 0.06,
+            "wide-duct mean shear factor must approach 6, got {factor}"
+        );
+    }
+
+    #[test]
+    fn rectangular_max_shear_matches_duct_solution_anchors() {
+        // Exact Fourier-series maxima from the issue reference computation
+        // (factor on u_mean / s, s = min(w, h)).
+        let cases: [(f64, f64, f64); 4] = [
+            (500.0e-6, 100.0e-6, 6.8),
+            (100.0e-6, 100.0e-6, 9.6),
+            (45.0e-6, 100.0e-6, 7.92),
+            (20.0e-6, 200.0e-6, 6.38),
+        ];
+        for (w, h, expected) in cases {
+            let s = w.min(h);
+            let factor = rectangular(w, h).max_wall_shear_rate(1.0) * s;
+            assert!(
+                (factor - expected).abs() / expected < 0.05,
+                "max shear factor for {w}×{h} must match duct anchor {expected}, got {factor}"
+            );
+        }
+    }
+
+    #[test]
+    fn rectangular_max_shear_dominates_mean() {
+        // The 45×100 µm throat max exceeds its perimeter mean by ~38%
+        // (0.176e6 vs 0.128e6); safety margins must therefore use the max.
+        let throat = rectangular(45.0e-6, 100.0e-6);
+        let mean = throat.wall_shear_rate(1.0);
+        let max = throat.max_wall_shear_rate(1.0);
+        assert!(
+            max > 1.3 * mean,
+            "throat max {max} must well exceed mean {mean}"
+        );
+    }
+
+    #[test]
+    fn circular_shear_is_uniform() {
+        let section = CrossSectionSpec::Circular {
+            diameter_m: Length::from_base(1.0e-3),
+        };
+        assert_eq!(
+            section.wall_shear_rate(2.0).to_bits(),
+            (8.0_f64 * 2.0 / 1.0e-3).to_bits()
+        );
+        assert_eq!(
+            section.max_wall_shear_rate(2.0).to_bits(),
+            section.wall_shear_rate(2.0).to_bits()
+        );
+    }
 
     #[test]
     fn hydraulic_seed_metrics_are_provider_typed() {

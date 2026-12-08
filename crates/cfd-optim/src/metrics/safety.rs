@@ -56,9 +56,12 @@ pub(crate) fn compute_typed_blueprint_safety_metrics(
     for sample in &solve.channel_samples {
         let area_m2 = sample.cross_section.area().into_base().max(1.0e-18);
         let mean_velocity = Velocity::from_base(sample.flow_m3_s.into_base().abs() / area_m2);
+        // Safety margins use the duct-maximum wall shear rate, not the
+        // perimeter mean: narrow (throat) channels exceed the mean by up to
+        // ~10x (cfd-schematics `CrossSectionSpec::max_wall_shear_rate`).
         let shear_rate_inv_s = sample
             .cross_section
-            .wall_shear_rate(mean_velocity.into_base());
+            .max_wall_shear_rate(mean_velocity.into_base());
         let apparent_viscosity_pa_s = cy_model.apparent_viscosity(shear_rate_inv_s);
         let shear = Pressure::from_base(apparent_viscosity_pa_s * shear_rate_inv_s);
         let transit_time =
