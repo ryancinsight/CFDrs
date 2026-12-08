@@ -4,209 +4,65 @@
 //! such as finding neighbors, edges, and boundary faces.
 
 use super::Mesh;
+use crate::error::{Error, Result};
+use cfd_mesh::domain::topology::element_incidence::{
+    build_element_connectivity, build_element_edges,
+};
 use eunomia::RealField;
-use std::collections::{HashMap, HashSet};
 
-/// Connectivity information for mesh topology
-#[derive(Debug, Clone)]
-pub struct Connectivity {
-    /// Node to elements mapping
-    pub node_to_elements: HashMap<usize, Vec<usize>>,
-    /// Element neighbors (elements sharing at least one node)
-    pub element_neighbors: HashMap<usize, Vec<usize>>,
-    /// Boundary faces
-    pub boundary_faces: Vec<Face>,
-}
-
-/// Face representation
-#[derive(Debug, Clone)]
-pub struct Face {
-    /// Node indices defining the face
-    pub nodes: Vec<usize>,
-    /// Parent element index
-    pub element: usize,
-    /// Face local index in element
-    pub local_index: usize,
-}
-
-/// Edge connectivity for 2D/3D meshes
-#[derive(Debug, Clone)]
-pub struct EdgeConnectivity {
-    /// Edges in the mesh
-    pub edges: Vec<Edge>,
-    /// Node to edges mapping
-    pub node_to_edges: HashMap<usize, Vec<usize>>,
-}
-
-/// Edge representation
-#[derive(Debug, Clone)]
-pub struct Edge {
-    /// Start node index
-    pub start: usize,
-    /// End node index
-    pub end: usize,
-    /// Adjacent elements
-    pub elements: Vec<usize>,
-}
+pub use cfd_mesh::domain::topology::element_incidence::{
+    BoundaryFacet as Face, ElementConnectivity as Connectivity, ElementEdge as Edge,
+    ElementEdges as EdgeConnectivity,
+};
 
 impl<T: RealField + Copy> Mesh<T> {
-    /// Build connectivity information
+    /// Build connectivity, including original owners of boundary facets.
+    ///
+    /// # Errors
+    /// Returns a configuration error if an element has invalid node IDs.
+    pub fn try_build_connectivity(&self) -> Result<Connectivity> {
+        build_element_connectivity(
+            self.nodes.len(),
+            self.elements
+                .iter()
+                .map(|element| (element.element_type.gaia_layout(), element.nodes.as_slice())),
+        )
+        .map_err(|error| Error::InvalidInput(error.to_string()))
+    }
+
+    /// Build connectivity, including original owners of boundary facets.
+    ///
+    /// # Panics
+    /// Panics if the mesh contains an element with invalid connectivity.
     #[must_use]
     pub fn build_connectivity(&self) -> Connectivity {
-        let mut node_to_elements: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut element_neighbors: HashMap<usize, Vec<usize>> = HashMap::new();
-
-        // Build node to elements mapping
-        for (elem_idx, element) in self.elements.iter().enumerate() {
-            for &node_idx in &element.nodes {
-                node_to_elements.entry(node_idx).or_default().push(elem_idx);
-            }
-        }
-
-        // Find element neighbors through shared nodes
-        for (elem_idx, element) in self.elements.iter().enumerate() {
-            let mut neighbor_set = HashSet::new();
-            for &node_idx in &element.nodes {
-                if let Some(connected_elements) = node_to_elements.get(&node_idx) {
-                    for &other_elem in connected_elements {
-                        if other_elem != elem_idx {
-                            neighbor_set.insert(other_elem);
-                        }
-                    }
-                }
-            }
-            element_neighbors.insert(elem_idx, neighbor_set.into_iter().collect());
-        }
-
-        Connectivity {
-            node_to_elements,
-            element_neighbors,
-            boundary_faces: Vec::new(),
-        }
+        self.try_build_connectivity()
+            .expect("valid element connectivity")
     }
 
-    /// Build edge connectivity
+    /// Build edge connectivity, including every edge's original element owners.
+    ///
+    /// # Errors
+    /// Returns a configuration error if an element has invalid node IDs.
+    pub fn try_build_edge_connectivity(&self) -> Result<EdgeConnectivity> {
+        build_element_edges(
+            self.nodes.len(),
+            self.elements
+                .iter()
+                .map(|element| (element.element_type.gaia_layout(), element.nodes.as_slice())),
+        )
+        .map_err(|error| Error::InvalidInput(error.to_string()))
+    }
+
+    /// Build edge connectivity, including every edge's original element owners.
+    ///
+    /// # Panics
+    /// Panics if the mesh contains an element with invalid connectivity.
+    #[must_use]
     pub fn build_edge_connectivity(&self) -> EdgeConnectivity {
-        let mut edges_list: Vec<(usize, usize)> = Vec::new();
-        let mut node_to_edges = HashMap::new();
-
-        for element in &self.elements {
-            let n = element.nodes.len();
-            match element.element_type {
-                crate::geometry::mesh::ElementType::Line
-                | crate::geometry::mesh::ElementType::Line3 => {
-                    if n >= 2 {
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[1]));
-                    }
-                }
-                crate::geometry::mesh::ElementType::Triangle
-                | crate::geometry::mesh::ElementType::Triangle6 => {
-                    if n >= 3 {
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[1]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[2]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[0]));
-                    }
-                }
-                crate::geometry::mesh::ElementType::Quadrilateral
-                | crate::geometry::mesh::ElementType::Quadrilateral9 => {
-                    if n >= 4 {
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[1]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[2]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[3]));
-                        edges_list.push(order_edge(element.nodes[3], element.nodes[0]));
-                    }
-                }
-                crate::geometry::mesh::ElementType::Tetrahedron
-                | crate::geometry::mesh::ElementType::Tetrahedron10 => {
-                    if n >= 4 {
-                        // Base
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[1]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[2]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[0]));
-                        // Sides to apex
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[3]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[3]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[3]));
-                    }
-                }
-                crate::geometry::mesh::ElementType::Hexahedron
-                | crate::geometry::mesh::ElementType::Hexahedron20 => {
-                    if n >= 8 {
-                        // Bottom face
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[1]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[2]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[3]));
-                        edges_list.push(order_edge(element.nodes[3], element.nodes[0]));
-                        // Top face
-                        edges_list.push(order_edge(element.nodes[4], element.nodes[5]));
-                        edges_list.push(order_edge(element.nodes[5], element.nodes[6]));
-                        edges_list.push(order_edge(element.nodes[6], element.nodes[7]));
-                        edges_list.push(order_edge(element.nodes[7], element.nodes[4]));
-                        // Vertical edges
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[4]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[5]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[6]));
-                        edges_list.push(order_edge(element.nodes[3], element.nodes[7]));
-                    }
-                }
-                crate::geometry::mesh::ElementType::Pyramid => {
-                    if n >= 5 {
-                        // Base
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[1]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[2]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[3]));
-                        edges_list.push(order_edge(element.nodes[3], element.nodes[0]));
-                        // Sides to apex
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[4]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[4]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[4]));
-                        edges_list.push(order_edge(element.nodes[3], element.nodes[4]));
-                    }
-                }
-                crate::geometry::mesh::ElementType::Prism => {
-                    if n >= 6 {
-                        // Bottom triangle
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[1]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[2]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[0]));
-                        // Top triangle
-                        edges_list.push(order_edge(element.nodes[3], element.nodes[4]));
-                        edges_list.push(order_edge(element.nodes[4], element.nodes[5]));
-                        edges_list.push(order_edge(element.nodes[5], element.nodes[3]));
-                        // Vertical edges
-                        edges_list.push(order_edge(element.nodes[0], element.nodes[3]));
-                        edges_list.push(order_edge(element.nodes[1], element.nodes[4]));
-                        edges_list.push(order_edge(element.nodes[2], element.nodes[5]));
-                    }
-                }
-            }
-        }
-
-        // De-duplicate and build mapping
-        let mut unique_edges = HashSet::new();
-        let mut final_edges = Vec::new();
-        for (u, v) in edges_list {
-            if unique_edges.insert((u, v)) {
-                let idx = final_edges.len();
-                final_edges.push(Edge {
-                    start: u,
-                    end: v,
-                    elements: Vec::new(),
-                });
-                node_to_edges.entry(u).or_insert_with(Vec::new).push(idx);
-                node_to_edges.entry(v).or_insert_with(Vec::new).push(idx);
-            }
-        }
-
-        EdgeConnectivity {
-            edges: final_edges,
-            node_to_edges,
-        }
+        self.try_build_edge_connectivity()
+            .expect("valid edge connectivity")
     }
-}
-
-fn order_edge(u: usize, v: usize) -> (usize, usize) {
-    if u < v { (u, v) } else { (v, u) }
 }
 
 #[cfg(test)]
@@ -276,5 +132,48 @@ mod tests {
 
         let edge_conn = mesh.build_edge_connectivity();
         assert_eq!(edge_conn.edges.len(), 9);
+    }
+
+    #[test]
+    fn public_connectivity_returns_owners_without_collapsing_coincident_ids() {
+        let mut mesh = Mesh::new("triangle_pair".into(), 2);
+        for _ in 0..7 {
+            mesh.add_node(Point3::new(0.0_f64, 0.0, 0.0));
+        }
+        mesh.add_element(ElementType::Triangle, vec![0, 1, 2], 17);
+        mesh.add_element(ElementType::Triangle, vec![1, 3, 2], 21);
+        mesh.add_element(ElementType::Triangle, vec![4, 5, 6], 31);
+        mesh.boundary_markers.insert(0, "inlet".into());
+
+        let connectivity = mesh.build_connectivity();
+        assert_eq!(connectivity.boundary_faces.len(), 7);
+        assert_eq!(connectivity.element_neighbors[&0], [1]);
+        let face = &connectivity.boundary_faces[0];
+        assert_eq!(
+            (face.element, face.local_index, face.nodes.as_slice()),
+            (0, 0, &[0, 1][..])
+        );
+        assert_eq!(mesh.elements[face.element].material_id, 17);
+        assert_eq!(mesh.boundary_markers[&face.nodes[0]], "inlet");
+
+        let incidence = mesh.build_edge_connectivity();
+        let shared = incidence
+            .edges
+            .iter()
+            .find(|edge| edge.endpoints() == [1, 2])
+            .expect("shared edge is retained");
+        assert_eq!(shared.elements, [0, 1]);
+    }
+
+    #[test]
+    fn public_connectivity_validates_bad_node_ids() {
+        let mut mesh = Mesh::new("invalid".into(), 2);
+        for _ in 0..3 {
+            mesh.add_node(Point3::new(0.0_f64, 0.0, 0.0));
+        }
+        mesh.add_element(ElementType::Triangle, vec![0, 1, 1], 0);
+        assert!(mesh.validate().is_err());
+        assert!(mesh.try_build_connectivity().is_err());
+        assert!(mesh.try_build_edge_connectivity().is_err());
     }
 }

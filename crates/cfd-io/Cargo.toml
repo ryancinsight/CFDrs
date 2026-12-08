@@ -15,7 +15,6 @@ categories = ["science", "filesystem"]
 [dependencies]
 thiserror.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 bincode = { version = "2.0", features = ["serde"] }
 csv.workspace = true
 leto.workspace = true

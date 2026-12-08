@@ -16,8 +16,11 @@
 //! Harlow, F.H. & Welch, J.E. (1965). Numerical Calculation of Time-Dependent
 //! Viscous Incompressible Flow of Fluid with Free Surface. *Physics of Fluids*, 8(12), 2182.
 
+use crate::error::{Error, Result};
+use aequitas::systems::si::{quantities::Length, units::Meter};
 use eunomia::RealField;
 use eunomia::{FloatElement, NumericElement};
+use gaia_cartesian::{ExplicitAxis, uniform_displacement, uniform_interval_spacing};
 use serde::{Deserialize, Serialize};
 
 /// Staggered (MAC) grid descriptor for 2D finite volume methods.
@@ -28,6 +31,7 @@ use serde::{Deserialize, Serialize};
 /// When `y_faces` is `Some`, the grid is non-uniform in y — use [`StaggeredGrid2D::dy_at`],
 /// [`StaggeredGrid2D::y_center`], and [`StaggeredGrid2D::y_v_face`] which dispatch correctly for both cases.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "StaggeredGridWire<T>")]
 pub struct StaggeredGrid2D<T: RealField + Copy> {
     /// Number of pressure cells in x
     pub nx: usize,
@@ -48,37 +52,148 @@ pub struct StaggeredGrid2D<T: RealField + Copy> {
     pub y_faces: Option<Vec<T>>,
 }
 
-impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
+// The original wire shape remains valid, including uniform grids that omit faces.
+#[derive(Deserialize)]
+#[serde(rename = "StaggeredGrid2D")]
+struct StaggeredGridWire<T> {
+    nx: usize,
+    ny: usize,
+    dx: T,
+    dy: T,
+    lx: T,
+    ly: T,
+    #[serde(default = "Option::default")]
+    y_faces: Option<Vec<T>>,
+}
+
+impl<T: RealField> TryFrom<StaggeredGridWire<T>> for StaggeredGrid2D<T> {
+    type Error = Error;
+
+    fn try_from(wire: StaggeredGridWire<T>) -> Result<Self> {
+        let grid = Self {
+            nx: wire.nx,
+            ny: wire.ny,
+            dx: wire.dx,
+            dy: wire.dy,
+            lx: wire.lx,
+            ly: wire.ly,
+            y_faces: wire.y_faces,
+        };
+        grid.validate_geometry()?;
+        Ok(grid)
+    }
+}
+
+impl<T: RealField> StaggeredGrid2D<T> {
     #[inline]
-    fn grid_index(value: usize, label: &str) -> T {
+    fn exact_grid_index(value: usize) -> Option<T> {
         const MAX_EXACT_INTEGER_IN_F64: usize = if usize::BITS <= f64::MANTISSA_DIGITS {
             usize::MAX
         } else {
             1usize << f64::MANTISSA_DIGITS
         };
-        assert!(
-            value <= MAX_EXACT_INTEGER_IN_F64,
-            "{label} must be exactly representable as f64 before conversion"
-        );
-        let as_real = <T as FloatElement>::from_f64(value as f64);
-        assert!(
-            <T as NumericElement>::is_finite(as_real)
-                && <T as NumericElement>::to_f64(as_real) == value as f64,
-            "{label} must be exactly representable in the grid scalar type"
-        );
-        as_real
+        if value > MAX_EXACT_INTEGER_IN_F64 {
+            return None;
+        }
+        let as_f64 = value as f64;
+        let scalar = <T as FloatElement>::from_f64(as_f64);
+        (<T as NumericElement>::is_finite(scalar)
+            && <T as NumericElement>::to_f64(scalar) == as_f64)
+            .then_some(scalar)
+    }
+
+    #[inline]
+    fn grid_index(value: usize, label: &str) -> T {
+        Self::exact_grid_index(value).unwrap_or_else(|| {
+            panic!("{label} must be exactly representable in the grid scalar type")
+        })
+    }
+
+    fn checked_counts(nx: usize, ny: usize) -> Result<[T; 2]> {
+        if nx == 0 || ny == 0 {
+            return Err(Error::InvalidInput(
+                "Grid dimensions must be positive".into(),
+            ));
+        }
+        if nx.checked_add(1).and_then(|u| u.checked_mul(ny)).is_none()
+            || ny.checked_add(1).and_then(|v| nx.checked_mul(v)).is_none()
+        {
+            return Err(Error::InvalidInput(
+                "Staggered grid shape overflows usize".into(),
+            ));
+        }
+        // In binary floating point, two consecutive integers are exactly
+        // representable only within the range where all smaller counts fit.
+        let exact_axis_count = |count| {
+            Self::exact_grid_index(count - 1)?;
+            Self::exact_grid_index(count)
+        };
+        let [Some(x), Some(y)] = [exact_axis_count(nx), exact_axis_count(ny)] else {
+            return Err(Error::InvalidInput(
+                "Every grid index must be exactly representable in the grid scalar type".into(),
+            ));
+        };
+        Ok([x, y])
+    }
+
+    fn checked_step(extent: T, count: T) -> Result<T> {
+        let step = *uniform_interval_spacing(Length::from_base(extent), count).as_base();
+        if step.is_finite() && step > T::ZERO {
+            Ok(step)
+        } else {
+            Err(Error::InvalidInput(
+                "Grid extents and reference spacing must be finite and positive".into(),
+            ))
+        }
+    }
+
+    fn matches_step(stored: T, expected: T) -> bool {
+        // Coordinate round trips can perturb the division inputs independently.
+        stored.is_finite()
+            && stored > T::ZERO
+            && (stored - expected).abs() / expected <= T::EPSILON * T::from_f64(4.0)
+    }
+
+    fn checked_axis(ny: usize, faces: &[T]) -> Result<ExplicitAxis<'_, T, Meter>> {
+        if ny.checked_add(1) != Some(faces.len()) {
+            return Err(Error::InvalidInput(format!(
+                "Grid with {ny} rows requires ny + 1 y faces, got {}",
+                faces.len()
+            )));
+        }
+        let axis = ExplicitAxis::try_from_coordinates(faces)
+            .map_err(|error| Error::InvalidInput(format!("Invalid stretched y axis: {error}")))?;
+        if axis.bounds()[0] != T::ZERO {
+            return Err(Error::InvalidInput(
+                "Stretched grid y faces must start at zero metres".into(),
+            ));
+        }
+        Ok(axis)
     }
 
     /// Construct a uniform grid from cell counts and total domain size.
     ///
     /// # Panics
-    /// Panics if `nx == 0`, `ny == 0`, or if `T` cannot represent the cell spacing.
+    ///
+    /// Panics if the shape or spacings are invalid or unrepresentable.
     #[must_use]
     pub fn new(nx: usize, ny: usize, lx: T, ly: T) -> Self {
-        assert!(nx > 0 && ny > 0, "Grid dimensions must be positive");
-        let dx = lx / Self::grid_index(nx, "nx");
-        let dy = ly / Self::grid_index(ny, "ny");
-        Self {
+        Self::try_new_typed(nx, ny, Length::from_base(lx), Length::from_base(ly))
+            .expect("invalid uniform grid")
+    }
+
+    /// Construct a uniform staggered grid from typed domain extents.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid or unrepresentable counts or spacings.
+    pub fn try_new_typed(nx: usize, ny: usize, lx: Length<T>, ly: Length<T>) -> Result<Self> {
+        let [x, y] = Self::checked_counts(nx, ny)?;
+        let lx = *lx.as_base();
+        let ly = *ly.as_base();
+        let dx = Self::checked_step(lx, x)?;
+        let dy = Self::checked_step(ly, y)?;
+        Ok(Self {
             nx,
             ny,
             dx,
@@ -86,30 +201,31 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
             lx,
             ly,
             y_faces: None,
-        }
+        })
     }
 
-    /// Construct a grid with non-uniform y-spacing from explicit face coordinates.
-    ///
-    /// `y_face_coords` must have exactly `ny + 1` entries, monotonically increasing
-    /// from 0 to `ly`.
+    /// Construct a grid with explicit y faces in metres.
     ///
     /// # Panics
-    /// Panics if dimensions are invalid or y_face_coords has wrong length.
+    ///
+    /// Panics when [`Self::try_new_stretched_y`] rejects the geometry.
     #[must_use]
     pub fn new_stretched_y(nx: usize, ny: usize, lx: T, y_face_coords: Vec<T>) -> Self {
-        assert!(nx > 0 && ny > 0, "Grid dimensions must be positive");
-        assert_eq!(
-            y_face_coords.len(),
-            ny + 1,
-            "y_face_coords must have ny+1 = {} entries, got {}",
-            ny + 1,
-            y_face_coords.len()
-        );
-        let dx = lx / Self::grid_index(nx, "nx");
-        let ly = y_face_coords[ny];
-        let dy = ly / Self::grid_index(ny, "ny"); // reference (average) dy
-        Self {
+        Self::try_new_stretched_y(nx, ny, lx, y_face_coords).expect("invalid stretched grid")
+    }
+
+    /// Construct a checked grid with explicit y faces in metres.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid shape or spacing, or when the face array
+    /// does not contain `ny + 1` finite, strictly increasing faces starting at zero.
+    pub fn try_new_stretched_y(nx: usize, ny: usize, lx: T, y_face_coords: Vec<T>) -> Result<Self> {
+        let [x, y] = Self::checked_counts(nx, ny)?;
+        let dx = Self::checked_step(lx, x)?;
+        let ly = Self::checked_axis(ny, &y_face_coords)?.bounds()[1];
+        let dy = Self::checked_step(ly, y)?;
+        Ok(Self {
             nx,
             ny,
             dx,
@@ -117,7 +233,66 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
             lx,
             ly,
             y_faces: Some(y_face_coords),
+        })
+    }
+
+    /// Construct a stretched staggered grid from a typed width and face coordinates.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid counts, spacings, or face coordinates.
+    pub fn try_new_stretched_y_typed(
+        nx: usize,
+        ny: usize,
+        lx: Length<T>,
+        y_face_coords: Vec<Length<T>>,
+    ) -> Result<Self> {
+        let faces = y_face_coords
+            .into_iter()
+            .map(|face| *face.as_base())
+            .collect();
+        Self::try_new_stretched_y(nx, ny, *lx.as_base(), faces)
+    }
+
+    /// Validate the stored explicit axis and borrow its faces without copying.
+    ///
+    /// Uniform grids return `Ok(None)`. Prepare the view outside query loops.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed faces or a mismatched stored height.
+    pub fn try_stretched_y_axis(&self) -> Result<Option<ExplicitAxis<'_, T, Meter>>> {
+        self.y_faces
+            .as_deref()
+            .map(|faces| {
+                let axis = Self::checked_axis(self.ny, faces)?;
+                if axis.bounds()[1] != self.ly {
+                    return Err(Error::InvalidInput(
+                        "The final stretched face must equal the stored grid height".into(),
+                    ));
+                }
+                Ok(axis)
+            })
+            .transpose()
+    }
+
+    /// Validate geometry after deserialization or changes to public fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the shape, spacings or explicit faces are invalid,
+    /// or if stored reference spacings disagree with the extents and shape.
+    pub fn validate_geometry(&self) -> Result<()> {
+        let [x, y] = Self::checked_counts(self.nx, self.ny)?;
+        if !Self::matches_step(self.dx, Self::checked_step(self.lx, x)?)
+            || !Self::matches_step(self.dy, Self::checked_step(self.ly, y)?)
+        {
+            return Err(Error::InvalidInput(
+                "Stored grid spacings disagree with the extents and shape".into(),
+            ));
         }
+        self.try_stretched_y_axis()?;
+        Ok(())
     }
 
     // ── Per-cell y-spacing ──────────────────────────────────────────────────
@@ -127,7 +302,8 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
     #[inline]
     pub fn dy_at(&self, j: usize) -> T {
         match &self.y_faces {
-            Some(yf) => yf[j + 1] - yf[j],
+            Some(yf) => ExplicitAxis::<T, Meter>::cell_width_at(yf, j)
+                .expect("pressure cell index must be in the stretched grid"),
             None => self.dy,
         }
     }
@@ -135,15 +311,19 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
     /// Distance between the centres of pressure cells j and j+1.
     /// For uniform grids this equals `dy`; for non-uniform grids it is
     /// `(dy[j] + dy[j+1]) / 2`.
+    ///
+    /// # Panics
+    ///
+    /// Both grid forms require `j < ny - 1`. A singleton axis has no interior pairs.
     #[inline]
     pub fn dy_face(&self, j: usize) -> T {
-        let half = <T as FloatElement>::from_f64(0.5);
+        assert!(
+            j < self.ny.saturating_sub(1),
+            "dy_face needs an interior cell pair"
+        );
         match &self.y_faces {
-            Some(yf) => {
-                let dy_j = yf[j + 1] - yf[j];
-                let dy_jp1 = yf[j + 2] - yf[j + 1];
-                (dy_j + dy_jp1) * half
-            }
+            Some(yf) => ExplicitAxis::<T, Meter>::center_spacing_from_widths_at(yf, j)
+                .expect("pressure cell pair must be in the stretched grid"),
             None => self.dy,
         }
     }
@@ -154,17 +334,21 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
     #[inline]
     pub fn x_center(&self, i: usize) -> T {
         let half = <T as FloatElement>::from_f64(0.5);
-        (Self::grid_index(i, "i") + half) * self.dx
+        *uniform_displacement(Self::grid_index(i, "i") + half, Length::from_base(self.dx)).as_base()
     }
 
     /// y-coordinate of pressure cell centre at index j.
-    /// For non-uniform grids, returns `(y_faces[j] + y_faces[j+1]) / 2`.
+    /// For non-uniform grids, returns the midpoint of the two bounding faces.
     #[inline]
     pub fn y_center(&self, j: usize) -> T {
         let half = <T as FloatElement>::from_f64(0.5);
         match &self.y_faces {
-            Some(yf) => (yf[j] + yf[j + 1]) * half,
-            None => (Self::grid_index(j, "j") + half) * self.dy,
+            Some(yf) => ExplicitAxis::<T, Meter>::cell_center_at(yf, j)
+                .expect("pressure cell index must be in the stretched grid"),
+            None => {
+                *uniform_displacement(Self::grid_index(j, "j") + half, Length::from_base(self.dy))
+                    .as_base()
+            }
         }
     }
 
@@ -173,7 +357,7 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
     /// x-coordinate of the U-velocity face between cells (i-1, j) and (i, j)
     #[inline]
     pub fn x_u_face(&self, i: usize) -> T {
-        Self::grid_index(i, "i") * self.dx
+        *uniform_displacement(Self::grid_index(i, "i"), Length::from_base(self.dx)).as_base()
     }
 
     // ── V-face (north/south) y-coordinates ────────────────────────────────
@@ -184,7 +368,8 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
     pub fn y_v_face(&self, j: usize) -> T {
         match &self.y_faces {
             Some(yf) => yf[j],
-            None => Self::grid_index(j, "j") * self.dy,
+            None => *uniform_displacement(Self::grid_index(j, "j"), Length::from_base(self.dy))
+                .as_base(),
         }
     }
 
@@ -210,53 +395,4 @@ impl<T: RealField + Copy + FloatElement> StaggeredGrid2D<T> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use eunomia::assert_relative_eq;
-
-    #[test]
-    fn cell_centres_are_staggered_from_faces() {
-        let g = StaggeredGrid2D::<f64>::new(4, 4, 1.0, 1.0);
-        // First cell centre at 0.5 * dx = 0.125
-        assert_relative_eq!(g.x_center(0), 0.125, epsilon = 1e-12);
-        // U-face at i=0 is at x=0.0 (left boundary)
-        assert_relative_eq!(g.x_u_face(0), 0.0, epsilon = 1e-12);
-        // U-face at i=1 is at x=0.25 (between cells 0 and 1)
-        assert_relative_eq!(g.x_u_face(1), 0.25, epsilon = 1e-12);
-    }
-
-    #[test]
-    fn n_cells_matches_dimensions() {
-        let g = StaggeredGrid2D::<f64>::new(8, 6, 2.0, 1.5);
-        assert_eq!(g.n_cells(), 48);
-    }
-
-    #[test]
-    fn uniform_dy_at_matches_dy() {
-        let g = StaggeredGrid2D::<f64>::new(4, 4, 1.0, 1.0);
-        for j in 0..4 {
-            assert_relative_eq!(g.dy_at(j), g.dy, epsilon = 1e-12);
-        }
-    }
-
-    #[test]
-    fn stretched_grid_preserves_domain_height() {
-        let yf = vec![0.0, 0.1, 0.3, 0.6, 1.0];
-        let g = StaggeredGrid2D::<f64>::new_stretched_y(4, 4, 1.0, yf);
-        assert_relative_eq!(g.ly, 1.0, epsilon = 1e-12);
-        assert_relative_eq!(g.dy_at(0), 0.1, epsilon = 1e-12);
-        assert_relative_eq!(g.dy_at(1), 0.2, epsilon = 1e-12);
-        assert_relative_eq!(g.dy_at(2), 0.3, epsilon = 1e-12);
-        assert_relative_eq!(g.dy_at(3), 0.4, epsilon = 1e-12);
-    }
-
-    #[test]
-    fn stretched_y_center_is_midpoint() {
-        let yf = vec![0.0, 0.1, 0.3, 0.6, 1.0];
-        let g = StaggeredGrid2D::<f64>::new_stretched_y(4, 4, 1.0, yf);
-        assert_relative_eq!(g.y_center(0), 0.05, epsilon = 1e-12);
-        assert_relative_eq!(g.y_center(1), 0.20, epsilon = 1e-12);
-        assert_relative_eq!(g.y_center(2), 0.45, epsilon = 1e-12);
-        assert_relative_eq!(g.y_center(3), 0.80, epsilon = 1e-12);
-    }
-}
+mod tests;
