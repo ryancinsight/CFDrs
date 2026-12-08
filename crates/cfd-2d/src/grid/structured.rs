@@ -13,10 +13,10 @@
 use super::boundary::BoundaryType;
 use super::traits::Grid2D;
 use crate::scalar::from_usize;
-use aequitas::systems::si::quantities::Length;
+use aequitas::systems::si::quantities::{Area, Length};
 use cfd_core::error::{Error, Result};
 use eunomia::FloatElement;
-use gaia_cartesian::{uniform_interval_spacing, uniform_position};
+use gaia_cartesian::{adjacent, uniform_interval_spacing, uniform_position};
 use leto::geometry::Vector2;
 use std::collections::HashMap;
 
@@ -239,10 +239,19 @@ impl<T> StructuredGrid2D<T> {
     }
 
     /// Get the sample position in metres.
+    pub fn sample_position(&self, i: usize, j: usize) -> Result<Vector2<T>>
+    where
+        T: FloatElement,
+    {
+        let [x, y] = self.sample_position_typed(i, j)?;
+        Ok(Vector2::new(*x.as_base(), *y.as_base()))
+    }
+
+    /// Get the typed physical position of a sample.
     ///
     /// Nodal grids include both declared endpoints. Cell-centered grids
     /// sample the midpoint of each control volume.
-    pub fn sample_position(&self, i: usize, j: usize) -> Result<Vector2<T>>
+    pub fn sample_position_typed(&self, i: usize, j: usize) -> Result<[Length<T>; 2]>
     where
         T: FloatElement,
     {
@@ -254,23 +263,22 @@ impl<T> StructuredGrid2D<T> {
         let coordinate = |index: usize, count: usize, lower, upper, spacing| {
             if self.placement == GridPlacement::Nodes {
                 if index == 0 {
-                    return lower;
+                    return Length::from_base(lower);
                 }
                 if index == count - 1 {
-                    return upper;
+                    return Length::from_base(upper);
                 }
             }
-            *uniform_position(
+            uniform_position(
                 Length::from_base(lower),
                 from_usize::<T>(index) + offset,
                 Length::from_base(spacing),
             )
-            .as_base()
         };
-        Ok(Vector2::new(
+        Ok([
             coordinate(i, self.nx, self.bounds.0, self.bounds.1, self.dx),
             coordinate(j, self.ny, self.bounds.2, self.bounds.3, self.dy),
-        ))
+        ])
     }
 
     /// Get the position of the grid sample associated with a control volume.
@@ -282,8 +290,16 @@ impl<T> StructuredGrid2D<T> {
     }
 
     /// Get the control-volume area in square metres.
-    /// A node on a domain face owns half an interval normal to that face.
     pub fn cell_area(&self, i: usize, j: usize) -> Result<T>
+    where
+        T: FloatElement,
+    {
+        Ok(*self.cell_area_typed(i, j)?.as_base())
+    }
+
+    /// Get the typed control-volume area.
+    /// A node on a domain face owns half an interval normal to that face.
+    pub fn cell_area_typed(&self, i: usize, j: usize) -> Result<Area<T>>
     where
         T: FloatElement,
     {
@@ -295,42 +311,27 @@ impl<T> StructuredGrid2D<T> {
                 step
             }
         };
-        Ok(width(i, self.nx, self.dx) * width(j, self.ny, self.dy))
+        Ok(Area::from_base(
+            width(i, self.nx, self.dx) * width(j, self.ny, self.dy),
+        ))
     }
 
     /// Get neighboring cell indices.
     pub fn neighbors(&self, i: usize, j: usize) -> Vec<(usize, usize)> {
-        let mut neighbors = Vec::with_capacity(4);
-
-        if i > 0 {
-            neighbors.push((i - 1, j));
-        }
-        if i < self.nx - 1 {
-            neighbors.push((i + 1, j));
-        }
-        if j > 0 {
-            neighbors.push((i, j - 1));
-        }
-        if j < self.ny - 1 {
-            neighbors.push((i, j + 1));
-        }
-
-        neighbors
+        self.neighbor_iter(i, j).collect()
     }
 
     /// Get neighboring cell indices as an iterator.
     pub fn neighbor_iter(&self, i: usize, j: usize) -> impl Iterator<Item = (usize, usize)> {
-        let nx = self.nx;
-        let ny = self.ny;
-
-        [
-            (i.wrapping_sub(1), j),
-            (i + 1, j),
-            (i, j.wrapping_sub(1)),
-            (i, j + 1),
-        ]
-        .into_iter()
-        .filter(move |(ii, jj)| *ii < nx && *jj < ny && (*ii != i || *jj != j))
+        let shape = [self.nx, self.ny, 1];
+        [(0, false), (0, true), (1, false), (1, true)]
+            .into_iter()
+            .filter_map(move |(axis, positive)| {
+                if i >= shape[0] || j >= shape[1] {
+                    return None;
+                }
+                adjacent([i, j, 0], shape, axis, positive).map(|[x, y, _]| (x, y))
+            })
     }
 
     /// Check if cell is on a structured-grid boundary.
@@ -385,6 +386,26 @@ mod tests {
         quantities::Length,
         units::{Meter, Millimeter},
     };
+
+    #[test]
+    fn typed_control_volume_and_provider_adjacency_match_the_bounds() {
+        let grid = StructuredGrid2D::new_cell_centered(2, 3, 4.0_f64, 8.0, -1.0, 2.0)
+            .expect("valid cell-centered domain");
+        let position = grid.sample_position_typed(0, 1).expect("valid cell center");
+        assert_eq!(
+            position.map(|value| value.as_base().to_bits()),
+            [5.0_f64.to_bits(), 0.5_f64.to_bits()]
+        );
+        assert_eq!(
+            grid.cell_area_typed(0, 1)
+                .expect("valid control volume")
+                .as_base()
+                .to_bits(),
+            2.0_f64.to_bits()
+        );
+        assert_eq!(grid.neighbors(0, 1), [(1, 1), (0, 0), (0, 2)]);
+        assert!(grid.neighbors(usize::MAX, 1).is_empty());
+    }
 
     #[test]
     fn translated_nodal_and_cell_grids_close_the_same_area() {

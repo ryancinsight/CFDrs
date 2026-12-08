@@ -42,7 +42,6 @@ tracing-subscriber = "0.3"
 
 # Math and numerical
 aequitas = { version = "0.5.0", default-features = false, features = ["std"] }
-gaia-cartesian = "0.1.5"
 proteus = { package = "proteus-mat", version = "0.3.0" }
 hyperion = { package = "hyperion-transport", version = "0.3.0", default-features = false, features = ["std"] }
 tyche-core = "0.6.0"
@@ -64,7 +63,7 @@ aquamarine = "0.5"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0"
 bincode = { version = "2.0.0-rc.3", features = ["serde"] }
 
 # File I/O
@@ -78,6 +77,7 @@ criterion = "0.5"
 cfd-core = { version = "0.3.0", path = "crates/cfd-core", default-features = false }
 cfd-math = { version = "0.3.0", path = "crates/cfd-math" }
 cfd-io = { version = "0.3.0", path = "crates/cfd-io" }
+gaia-cartesian = "0.1.6"
 # Use the published sources shared by the RITK and Athena adapters.
 cfd-mesh = { version = "0.8.0", package = "gaia-mesh" }
 apollo-fft = { version = "0.31.0" }

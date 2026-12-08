@@ -13,7 +13,6 @@ keywords = ["cfd", "simulation", "fluid-dynamics", "physics", "plugin"]
 categories = ["science", "simulation"]
 
 [dependencies]
-gaia-cartesian.workspace = true
 aequitas = { workspace = true, features = ["serde"] }
 proteus.workspace = true
 horae-civil-time.workspace = true
@@ -21,13 +20,14 @@ thiserror.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 bytemuck = { version = "1.14", features = ["derive"] }
 futures = "0.3"
 num_cpus = "1.16"
 leto.workspace = true
 leto-ops.workspace = true
 eunomia.workspace = true
+gaia-cartesian.workspace = true
 indexmap.workspace = true
 moirai.workspace = true
 themis.workspace = true

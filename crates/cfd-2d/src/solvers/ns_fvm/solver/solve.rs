@@ -30,9 +30,9 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
 
     fn validate_grid_for_solve(&self) -> Result<(), Error> {
         self.grid.validate_geometry()?;
-        if (self.field.p.rows(), self.field.p.cols()) != (self.grid.nx, self.grid.ny) {
-            return Err(Error::InvalidConfiguration(
-                "MAC grid shape changed after solver construction".into(),
+        if (self.a_p_u.rows(), self.a_p_u.cols()) != (self.grid.nx + 1, self.grid.ny) {
+            return Err(Error::InvalidInput(
+                "SIMPLE grid dimensions differ from the allocated solver workspace".into(),
             ));
         }
         Ok(())
