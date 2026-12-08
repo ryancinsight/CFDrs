@@ -28,6 +28,7 @@ leto.workspace = true
 leto-ops.workspace = true
 eunomia.workspace = true
 gaia-cartesian.workspace = true
+cfd-mesh.workspace = true
 indexmap.workspace = true
 moirai.workspace = true
 themis.workspace = true

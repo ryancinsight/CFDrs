@@ -565,6 +565,7 @@ dependencies = [
  "eunomia",
  "futures",
  "gaia-cartesian",
+ "gaia-mesh",
  "hephaestus-wgpu",
  "horae-civil-time",
  "indexmap",
@@ -1391,9 +1392,9 @@ dependencies = [
 
 [[package]]
 name = "gaia-mesh"
-version = "0.8.0"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f90569e1d74dd84b8855473952e7015f0cb84957a9eeb90c46ce92f637a152fb"
+checksum = "5a019f2064fac046fa7412495ef27273daffd2e719c9f8aca7e5297fb10c6baa"
 dependencies = [
  "aequitas",
  "consus-zip",
@@ -1405,7 +1406,7 @@ dependencies = [
  "mnemosyne-memory",
  "moirai-runtime",
  "num-bigint",
- "rand 0.8.8",
+ "rand 0.10.3",
  "serde",
  "serde_json",
  "slotmap",

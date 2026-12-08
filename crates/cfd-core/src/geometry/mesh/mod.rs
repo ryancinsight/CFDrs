@@ -4,6 +4,9 @@
 //! discretized domains (meshes), including nodes, elements, and connectivity.
 
 use crate::error::{Error, Result};
+use cfd_mesh::domain::topology::{
+    element_incidence::validate_element_nodes, element_layout::ElementLayout,
+};
 use eunomia::RealField;
 use leto::geometry::Point3;
 use serde::{Deserialize, Serialize};
@@ -44,34 +47,32 @@ pub enum ElementType {
 }
 
 impl ElementType {
-    /// Get the number of nodes for this element type
+    /// Get the number of nodes for this element type.
     #[must_use]
     pub fn num_nodes(&self) -> usize {
-        match self {
-            Self::Line => 2,
-            Self::Line3 | Self::Triangle => 3,
-            Self::Triangle6 | Self::Prism => 6,
-            Self::Quadrilateral | Self::Tetrahedron => 4,
-            Self::Quadrilateral9 => 9,
-            Self::Tetrahedron10 => 10,
-            Self::Hexahedron => 8,
-            Self::Hexahedron20 => 20,
-            Self::Pyramid => 5,
-        }
+        self.gaia_layout().node_count()
     }
 
-    /// Get the dimension of this element type
+    /// Get the dimension of this element type.
     #[must_use]
     pub fn dimension(&self) -> usize {
+        self.gaia_layout().dimension()
+    }
+
+    const fn gaia_layout(self) -> ElementLayout {
         match self {
-            Self::Line | Self::Line3 => 1,
-            Self::Triangle | Self::Triangle6 | Self::Quadrilateral | Self::Quadrilateral9 => 2,
-            Self::Tetrahedron
-            | Self::Tetrahedron10
-            | Self::Hexahedron
-            | Self::Hexahedron20
-            | Self::Pyramid
-            | Self::Prism => 3,
+            Self::Line => ElementLayout::Line,
+            Self::Line3 => ElementLayout::Line3,
+            Self::Triangle => ElementLayout::Triangle,
+            Self::Triangle6 => ElementLayout::Triangle6,
+            Self::Quadrilateral => ElementLayout::Quadrilateral,
+            Self::Quadrilateral9 => ElementLayout::Quadrilateral9,
+            Self::Tetrahedron => ElementLayout::Tetrahedron,
+            Self::Tetrahedron10 => ElementLayout::Tetrahedron10,
+            Self::Hexahedron => ElementLayout::Hexahedron,
+            Self::Hexahedron20 => ElementLayout::Hexahedron20,
+            Self::Pyramid => ElementLayout::Pyramid,
+            Self::Prism => ElementLayout::Prism,
         }
     }
 }
@@ -158,18 +159,13 @@ impl<T: RealField + Copy> Mesh<T> {
         }
 
         for (i, element) in self.elements.iter().enumerate() {
-            if element.nodes.len() != element.element_type.num_nodes() {
-                return Err(Error::InvalidInput(format!(
-                    "Element {i} has incorrect number of nodes"
-                )));
-            }
-            for &node_idx in &element.nodes {
-                if node_idx >= self.nodes.len() {
-                    return Err(Error::InvalidInput(format!(
-                        "Element {i} references non-existent node {node_idx}"
-                    )));
-                }
-            }
+            validate_element_nodes(
+                self.nodes.len(),
+                i,
+                element.element_type.gaia_layout(),
+                &element.nodes,
+            )
+            .map_err(|error| Error::InvalidInput(error.to_string()))?;
         }
         Ok(())
     }
