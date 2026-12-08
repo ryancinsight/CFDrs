@@ -12,8 +12,10 @@
 
 use super::structured::StructuredGrid2D;
 use crate::scalar::from_usize;
+use aequitas::systems::si::quantities::Length;
 use cfd_core::error::Result;
 use eunomia::FloatElement;
+use gaia_cartesian::uniform_interval_spacing;
 
 /// Refinement criterion for adaptive grids
 #[derive(Debug, Clone, Copy)]
@@ -155,22 +157,10 @@ impl<T: FloatElement> AdaptiveGrid2D<T> {
     fn detect_feature_at(&self, i: usize, j: usize) -> bool {
         let current_level = self.refinement_levels[i * self.ny + j];
 
-        let neighbors = [
-            (i.wrapping_sub(1), j),
-            (i + 1, j),
-            (i, j.wrapping_sub(1)),
-            (i, j + 1),
-        ];
-
-        for (ni, nj) in neighbors {
-            if ni < self.base_grid.nx() && nj < self.base_grid.ny() {
-                let neighbor_level = self.refinement_levels[ni * self.ny + nj];
-                if neighbor_level.abs_diff(current_level) > 1 {
-                    return true;
-                }
-            }
-        }
-        false
+        self.base_grid.neighbor_iter(i, j).any(|(ni, nj)| {
+            let neighbor_level = self.refinement_levels[ni * self.ny + nj];
+            neighbor_level.abs_diff(current_level) > 1
+        })
     }
 
     /// Refine marked cells
@@ -221,30 +211,24 @@ impl<T: FloatElement> AdaptiveGrid2D<T> {
             return false;
         }
 
-        let neighbors = [
-            (i.wrapping_sub(1), j),
-            (i + 1, j),
-            (i, j.wrapping_sub(1)),
-            (i, j + 1),
-        ];
-
-        for (ni, nj) in neighbors {
-            if ni < self.base_grid.nx() && nj < self.base_grid.ny() {
-                let neighbor_level = self.refinement_levels[ni * self.ny + nj];
-                if current_level > neighbor_level + 1 {
-                    return false;
-                }
-            }
-        }
-        true
+        self.base_grid.neighbor_iter(i, j).all(|(ni, nj)| {
+            let neighbor_level = self.refinement_levels[ni * self.ny + nj];
+            current_level.saturating_sub(neighbor_level) <= 1
+        })
     }
 
     /// Get effective resolution at a point.
     pub fn effective_resolution(&self, i: usize, j: usize) -> (T, T) {
+        let [dx, dy] = self.effective_resolution_typed(i, j);
+        (*dx.as_base(), *dy.as_base())
+    }
+
+    /// Get effective cell spacing in physical units, in x and y order.
+    pub fn effective_resolution_typed(&self, i: usize, j: usize) -> [Length<T>; 2] {
         let level = self.refinement_levels[i * self.ny + j];
         let factor = from_usize(1 << level);
-
-        (self.base_grid.dx / factor, self.base_grid.dy / factor)
+        [self.base_grid.dx, self.base_grid.dy]
+            .map(|spacing| uniform_interval_spacing(Length::from_base(spacing), factor))
     }
 }
 
@@ -254,6 +238,22 @@ mod tests {
 
     fn make_grid() -> StructuredGrid2D<f64> {
         StructuredGrid2D::new(8, 8, 0.0, 8.0, 0.0, 8.0).expect("expected value")
+    }
+
+    #[test]
+    fn typed_resolution_and_cardinal_coarsening_at_a_corner() {
+        let grid = StructuredGrid2D::new(3, 2, 1.0_f64, 5.0, 2.0, 8.0).unwrap();
+        let mut adaptive = AdaptiveGrid2D::new(grid, 3);
+        adaptive.set_level(0, 0, 2);
+        adaptive.set_level(1, 0, 1);
+        adaptive.set_level(0, 1, 1);
+        assert_eq!(
+            adaptive.effective_resolution_typed(0, 0),
+            [Length::from_base(0.5), Length::from_base(1.5)]
+        );
+        assert!(adaptive.can_coarsen_at(0, 0));
+        adaptive.set_level(0, 1, 0);
+        assert!(!adaptive.can_coarsen_at(0, 0));
     }
 
     #[test]
