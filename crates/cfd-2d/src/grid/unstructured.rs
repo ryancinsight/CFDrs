@@ -195,8 +195,11 @@ mod tests {
         )
         .expect("consistent unstructured grid");
 
-        assert_eq!(grid.cell_center(0, 0).unwrap(), Vector2::new(0.002, 0.006));
-        assert!((grid.cell_area(0, 0).unwrap() - 0.125).abs() < f64::EPSILON);
+        assert_eq!(
+            grid.cell_center(0, 0).expect("first cell center"),
+            Vector2::new(0.002, 0.006)
+        );
+        assert!((grid.cell_area(0, 0).expect("first cell area") - 0.125).abs() < f64::EPSILON);
         assert_eq!(grid.connectivity_offsets, vec![0, 3, 3, 4, 5]);
         assert_eq!(grid.connectivity_indices, vec![3, 1, 3, 0, 2]);
         assert_eq!(grid.neighbors(0, 0), vec![(1, 1), (1, 0), (1, 1)]);
