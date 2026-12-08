@@ -175,18 +175,20 @@ fn shah_london_po(alpha: f64) -> f64 {
 /// `u_mean = Q/(4AB)`, `Q = (G/μ)·Σₙ 8[B − tanh(λₙB)/λₙ]/(Aλₙ⁴)`,
 /// so the pressure gradient cancels.
 fn rectangular_max_shear_factor(w: f64, h: f64) -> f64 {
-    const TERMS: usize = 400;
-    const SAMPLES: usize = 512;
+    const TERMS: u32 = 400;
+    const SAMPLE_POINTS: usize = 513;
+    const SAMPLE_INTERVALS: f64 = 512.0;
     let a = w / 2.0;
     let b = h / 2.0;
     let s = w.min(h);
 
     // Sums carry the common 1/A prefactor implicitly; it cancels in ratios.
     let mut side = 0.0;
-    let mut top = vec![0.0; SAMPLES + 1];
+    let mut top = vec![0.0; SAMPLE_POINTS];
     let mut flow = 0.0;
     for n in 0..TERMS {
-        let lambda = (2.0 * n as f64 + 1.0) * std::f64::consts::PI / (2.0 * a);
+        let order = 2.0 * f64::from(n) + 1.0;
+        let lambda = order * std::f64::consts::PI / (2.0 * a);
         let lambda_b = lambda * b;
         // sech/tanh via exp(-2x) stay finite for large λB; cosh would overflow.
         let exp_2 = (-2.0 * lambda_b).exp();
@@ -197,9 +199,10 @@ fn rectangular_max_shear_factor(w: f64, h: f64) -> f64 {
         flow += 8.0 * (b - tanh / lambda) / (lambda * lambda * lambda * lambda);
         let alternating = if n % 2 == 0 { 1.0 } else { -1.0 };
         let coeff = 2.0 * alternating * tanh * inv_l2;
-        for (k, value) in top.iter_mut().enumerate() {
-            let x = a * k as f64 / SAMPLES as f64;
+        let mut x = 0.0;
+        for value in top.iter_mut() {
             *value += coeff * (lambda * x).cos();
+            x += a / SAMPLE_INTERVALS;
         }
     }
     let mean_norm = flow / (4.0 * a * b);
