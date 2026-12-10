@@ -105,7 +105,7 @@ themis = { version = "0.11.5", package = "themis-topology" }
 melinoe = { version = "0.10.0", default-features = false }
 # hephaestus-wgpu: Atlas GPU provider used for device acquisition and the
 # ongoing replacement of CFDrs-owned raw WGPU kernels.
-hephaestus-wgpu = { version = "0.30.0" }
+hephaestus-wgpu = { version = "0.32.0" }
 # athena: backend-neutral Krylov solver suite (athena-core = contracts,
 # athena-leto = Leto CPU backend). Used by cfd-math/linear_solver/krylov.rs.
 athena-core = { version = "0.4.0" }
