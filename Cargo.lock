@@ -1568,9 +1568,9 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hephaestus-core"
-version = "0.30.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92919f11f9adbc8c46a68d417d8193055910128e1340a016fb0bc64083d68d34"
+checksum = "f677bdf080c40a9bf8b85c0f0b5efee81a6f8dc957b7eb6134a5e906a97dc1f0"
 dependencies = [
  "aequitas",
  "eunomia",
@@ -1581,9 +1581,9 @@ dependencies = [
 
 [[package]]
 name = "hephaestus-wgpu"
-version = "0.30.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91f886650e3b0e4085e7037cbd168fd8b580c568aaacfb5f31e0da66b0e38df3"
+checksum = "9dfe9ab69e923ce8afbd3ea35504e551313239843d442954e0dffd510c43e585"
 dependencies = [
  "eunomia",
  "futures",
