@@ -18,7 +18,7 @@ pub struct GhostCellCalculator<T: RealField + Copy> {
     _phantom: std::marker::PhantomData<T>,
 }
 
-impl<T: RealField + Copy + FloatElement> GhostCellCalculator<T> {
+impl<T: RealField + Copy> GhostCellCalculator<T> {
     /// Create ghost cell calculator for given stencil order
     #[must_use]
     pub fn new(order: usize) -> Self {
