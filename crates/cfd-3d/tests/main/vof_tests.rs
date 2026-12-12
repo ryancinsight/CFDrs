@@ -515,10 +515,10 @@ fn plic_translates_finite_slab_in_both_directions() {
         }
         solver
             .set_velocity_field(vec![Vector3::new(sign, 0.0, 0.0); nx * ny * nz])
-            .unwrap();
+            .expect("velocity field matches grid dimensions");
         let mass0 = solver.alpha().iter().sum::<f64>();
         for _ in 0..50 {
-            solver.advance(0.2).unwrap();
+            solver.advance(0.2).expect("CFL is below one");
         }
         let mass = solver.alpha().iter().sum::<f64>();
         assert!((mass - mass0).abs() < 1e-9, "mass error {}", mass - mass0);
