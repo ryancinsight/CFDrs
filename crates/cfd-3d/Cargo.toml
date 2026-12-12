@@ -52,5 +52,9 @@ cfd-schematics.workspace = true
 name = "smagorinsky_benchmark"
 harness = false
 
+[[bench]]
+name = "vof_reconstruction_benchmark"
+harness = false
+
 [lints]
 workspace = true
