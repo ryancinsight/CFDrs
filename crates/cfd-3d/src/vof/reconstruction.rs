@@ -946,4 +946,126 @@ mod tests {
         assert!(plane_constant >= 0.0);
         assert!(plane_constant <= normal.x.abs() * dx + normal.y.abs() * dy + normal.z.abs() * dz);
     }
+
+    #[test]
+    fn interface_local_sphere_poles_and_phase_complement() {
+        // Integrate analytic sphere intersections independently within each
+        // axial cell, with 8-point tensor Gauss-Legendre quadrature.
+        let nodes = [
+            -0.9602898564975363, -0.7966664774136267, -0.525532409916329,
+            -0.1834346424956498, 0.1834346424956498, 0.525532409916329,
+            0.7966664774136267, 0.9602898564975363,
+        ];
+        let weights = [
+            0.1012285362903763, 0.2223810344533745, 0.3137066458778873,
+            0.362683783378362, 0.362683783378362, 0.3137066458778873,
+            0.2223810344533745, 0.1012285362903763,
+        ];
+        let mut errors = Vec::new();
+        for n in [20usize, 40, 80, 160] {
+            let d = 1.0 / n as f64;
+            let r = 0.3_f64;
+            let c = [0.513, 0.5, 0.5];
+            let j = n / 2;
+            let k = n / 2;
+            let mut alpha = vec![0.0; n * 3 * 3];
+            let idx = |i: usize, a: usize, b: usize| (a * 3 + b) * n + i;
+            for a in 0..3 {
+                for b in 0..3 {
+                    for i in 0..n {
+                        let mut fraction = 0.0;
+                        let mut full = true;
+                        let mut empty = true;
+                        for (p, &x) in nodes.iter().enumerate() {
+                            for (q, &y) in nodes.iter().enumerate() {
+                                let u = (j + a - 1) as f64 * d + (x + 1.0) * d / 2.0 - c[1];
+                                let v = (k + b - 1) as f64 * d + (y + 1.0) * d / 2.0 - c[2];
+                                let t = (r * r - u * u - v * v).sqrt();
+                                let lo = i as f64 * d;
+                                let hi = (i + 1) as f64 * d;
+                                full &= lo >= c[0] - t && hi <= c[0] + t;
+                                empty &= hi <= c[0] - t || lo >= c[0] + t;
+                                fraction += weights[p] * weights[q]
+                                    * (hi.min(c[0] + t) - lo.max(c[0] - t)).max(0.0)
+                                    / (4.0 * d);
+                            }
+                        }
+                        alpha[idx(i, a, b)] = if full {
+                            1.0
+                        } else if empty {
+                            0.0
+                        } else {
+                            fraction.clamp(0.0, 1.0)
+                        };
+                    }
+                }
+            }
+            for complement in [false, true] {
+                for side in [-1.0_f64, 1.0] {
+                    let u = (j as f64 + 0.5) * d - c[1];
+                    let v = (k as f64 + 0.5) * d - c[2];
+                    let x = side * (r * r - u * u - v * v).sqrt();
+                    let i = ((c[0] + x) / d) as usize;
+                    let sign = if complement { -1.0 } else { 1.0 };
+                    let (normal, curvature) = local_geometry(
+                        |p| {
+                            let a = alpha[idx(p[0], p[1], p[2])];
+                            if complement { 1.0 - a } else { a }
+                        },
+                        [n, 3, 3],
+                        [i, 1, 1],
+                        [Length::from_base(d); 3],
+                        0,
+                    )
+                    .expect("single local interface");
+                    let expected = Vector3::new(sign * x / r, sign * u / r, sign * v / r);
+                    let error = (curvature.into_base() + sign * 2.0 / r).abs();
+                    assert!(normal.dot(expected) > 0.9999);
+                    assert!(error < 0.1, "n={n}, sign={sign}, side={side}: {error}");
+                    if !complement && side > 0.0 {
+                        errors.push(error);
+                    }
+                }
+            }
+        }
+        for pair in errors.windows(2) {
+            assert!(pair[0] / pair[1] > 3.7, "errors: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn local_stencil_rejects_second_crossing_and_reversed_neighbor() {
+        let valid = [1.0_f64, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0];
+        for bad in [
+            [1.0, 0.5, 0.0, 0.0, 0.5, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+            [0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0],
+        ] {
+            let sample = |p: [usize; 3]| {
+                if p[1] == 0 && p[2] == 0 { bad[p[0]] } else { valid[p[0]] }
+            };
+            assert!(local_geometry_at_radius(
+                sample, [7, 3, 3], [3, 1, 1], [Length::from_base(1.0); 3], 0, 3,
+            ).is_none());
+        }
+    }
+
+    #[test]
+    fn local_stencil_expands_for_diagonal_plane() {
+        // Exact volume fractions of x = y + z + c, integrated using the
+        // positive-part cubic identity over each unit transverse cell.
+        let c = 0.05_f64;
+        let sample = |p: [usize; 3]| {
+            let a = 6.0 + c + (p[1] as f64 - 3.0) + (p[2] as f64 - 3.0) - p[0] as f64;
+            let f = |x: f64| x.max(0.0).powi(3);
+            let integ = (f(a + 2.0) - 3.0 * f(a + 1.0) + 3.0 * f(a) - f(a - 1.0)) / 6.0;
+            if a >= 1.0 { 1.0 } else if a <= -2.0 { 0.0 } else { integ.clamp(0.0, 1.0) }
+        };
+        let spacing = [Length::from_base(1.0_f64); 3];
+        let (n, k) = local_geometry(sample, [13, 7, 7], [7, 3, 3], spacing, 0)
+            .expect("expanded single crossing");
+        let target = Vector3::new(1.0, -1.0, -1.0).normalize();
+        assert!(n.dot(target) > 1.0 - 1e-12);
+        assert!(k.into_base().abs() < 1e-12);
+    }
 }
