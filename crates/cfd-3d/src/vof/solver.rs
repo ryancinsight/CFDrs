@@ -88,6 +88,7 @@
 //! - Scardovelli, R. & Zaleski, S. (1999). *Direct Numerical Simulation of Free-Surface and Interfacial Flow*
 
 use crate::scalar;
+use aequitas::systems::si::quantities::{Length, ReciprocalLength};
 use cfd_core::CfdScalar;
 use cfd_core::error::Result;
 use eunomia::FloatElement;
@@ -158,6 +159,21 @@ impl<T: CfdScalar> VofSolver<T> {
     #[inline]
     pub(crate) fn index(&self, i: usize, j: usize, k: usize) -> usize {
         k * self.ny * self.nx + j * self.nx + i
+    }
+
+    /// Uniform Cartesian spacing in canonical length units.
+    pub fn grid_spacing(&self) -> [Length<T>; 3] {
+        [self.dx, self.dy, self.dz].map(Length::from_base)
+    }
+
+    /// Signed curvature at a cell, in reciprocal length units.
+    ///
+    /// The raw SI field accessor remains available without allocating a copy.
+    pub fn curvature_at(&self, i: usize, j: usize, k: usize) -> Option<ReciprocalLength<T>> {
+        if i >= self.nx || j >= self.ny || k >= self.nz {
+            return None;
+        }
+        Some(ReciprocalLength::from_base(self.curvature[self.index(i, j, k)]))
     }
 
     /// Get volume fraction field (read-only)
