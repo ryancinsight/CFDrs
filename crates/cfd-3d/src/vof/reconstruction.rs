@@ -1186,7 +1186,7 @@ mod tests {
             solver.reconstruct_interface();
             let mut squared_error = 0.0;
             let mut max_error: f64 = 0.0;
-            let mut count = 0;
+            let mut count = 0usize;
             for (idx, &a) in solver.alpha().iter().enumerate() {
                 if a <= 0.0 || a >= 1.0 {
                     continue;
@@ -1210,7 +1210,7 @@ mod tests {
                 count += 1;
             }
             assert!(count > n * n);
-            errors[level] = (squared_error / f64::from(count)).sqrt();
+            errors[level] = (squared_error / count as f64).sqrt();
             assert!(max_error < 0.03, "n={n}, max={max_error}");
             assert!(errors[level] < 0.003, "n={n}, RMS={}", errors[level]);
             let after = solver.alpha().iter().sum::<f64>() * d.powi(3);
