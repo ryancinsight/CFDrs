@@ -33,14 +33,14 @@
 //! ```
 //!
 //! **Normal Estimation** (Youngs 1984; Cummins et al. 2005): The normal is
-//! estimated from a dominant-axis height function when a local graph exists,
+//! estimated from a validated local height function when a local graph exists,
 //! otherwise from the discrete gradient of α:
 //!
 //! ```math
 //! n̂ᵢ ≈ -∇α / |∇α|  (mixed finite-difference gradient)
 //! ```
 //!
-//! **Plane Constant** `Cᵢ`: Obtained by binary bisection of the monotone function
+//! **Plane Constant** `Cᵢ` (in swept-flux evaluation): Obtained by binary bisection of the monotone function
 //! `V(C) = ∫_{n·x≤C} dV`, using the analytical formula of Scardovelli & Zaleski
 //! (2000) (Eqs. 2.34–2.38).
 //!
@@ -61,7 +61,10 @@
 //! "A continuum method for modeling surface tension".
 //! J. Comput. Phys. 100:335–354.
 
-use super::config::{VOF_EPSILON, VOF_INTERFACE_LOWER, VOF_INTERFACE_UPPER, VofConfig, constants};
+#[cfg(test)]
+use super::config::constants;
+use super::config::{VOF_EPSILON, VOF_INTERFACE_LOWER, VOF_INTERFACE_UPPER, VofConfig};
+#[cfg(test)]
 use super::plic_geometry::volume_under_plane_3d;
 use super::solver::VofSolver;
 use crate::scalar;
@@ -72,132 +75,280 @@ use std::cmp::Ordering;
 
 // ── Height-Function Normal Estimation ────────────────────────────────────────
 
-#[derive(Debug)]
-struct DirectionalHeightCache<T> {
-    x: Vec<T>,
-    y: Vec<T>,
-    z: Vec<T>,
+use aequitas::systems::si::quantities::{Length, ReciprocalLength};
+
+const HF_RADIUS: usize = 3;
+const HF_MAX_RADIUS: usize = 6;
+
+/// Integrate one monotone full-to-empty crossing using a common physical origin.
+/// `positive` means alpha occupies the low-coordinate side of the interface.
+fn local_column<T: CfdScalar>(
+    mut sample: impl FnMut(usize) -> T,
+    lo: usize,
+    hi: usize,
+    positive: bool,
+    spacing: Length<T>,
+) -> Option<Length<T>> {
+    let zero = scalar::zero::<T>();
+    let one = scalar::one::<T>();
+    if lo >= hi {
+        return None;
+    }
+    let mut prev = one;
+    let mut sum = zero;
+    for offset in 0..=hi - lo {
+        let value = sample(if positive { lo + offset } else { hi - offset });
+        // Reject truncated, reversed, or multiple crossings; never integrate a
+        // second sheet.
+        if !scalar::is_finite(value)
+            || value < zero
+            || value > prev
+            || (offset == 0 && value != one)
+            || (offset == hi - lo && value != zero)
+        {
+            return None;
+        }
+        sum += value;
+        prev = value;
+    }
+    Some(Length::from_base(sum * spacing.into_base()))
 }
 
-#[derive(Clone, Copy, Debug)]
-struct HybridSelection<T> {
-    reference: Vector3<T>,
-    axis: Option<usize>,
+/// Central differences of the phase thickness, not of a full chord.
+/// Both orientations have -grad(H) in the transverse components; only the
+/// axial normal sign changes. Curvature is -div(outward normal).
+fn local_geometry<T: CfdScalar>(
+    mut sample: impl FnMut([usize; 3]) -> T,
+    dims: [usize; 3],
+    center: [usize; 3],
+    spacing: [Length<T>; 3],
+    axis: usize,
+) -> Option<(Vector3<T>, ReciprocalLength<T>)> {
+    // Try a seven-cell window first. Larger windows can enclose steep or
+    // anisotropic graphs; the shorter window can separate nearby sheets.
+    for radius in [HF_RADIUS, 4, 5, HF_MAX_RADIUS, 2] {
+        if let Some(result) =
+            local_geometry_at_radius(&mut sample, dims, center, spacing, axis, radius)
+        {
+            return Some(result);
+        }
+    }
+    None
 }
 
-/// Dominant-axis threshold for the hybrid VOF interface reconstruction.
-///
-/// The value is kept above 1/sqrt(3) so a genuinely non-graph-like 3D cell
-/// can still fall back to the Youngs gradient path.
-const HYBRID_AXIS_DOMINANCE: f64 = 0.70;
+fn local_geometry_at_radius<T: CfdScalar>(
+    mut sample: impl FnMut([usize; 3]) -> T,
+    dims: [usize; 3],
+    center: [usize; 3],
+    spacing: [Length<T>; 3],
+    axis: usize,
+    radius: usize,
+) -> Option<(Vector3<T>, ReciprocalLength<T>)> {
+    let [u, v] = match axis {
+        0 => [1, 2],
+        1 => [0, 2],
+        _ => [0, 1],
+    };
+    if center.iter().zip(dims).any(|(&c, n)| c >= n)
+        || center[u] == 0
+        || center[u] + 1 >= dims[u]
+        || center[v] == 0
+        || center[v] + 1 >= dims[v]
+    {
+        return None;
+    }
+    let da = spacing[axis].into_base();
+    let du = spacing[u].into_base();
+    let dv = spacing[v].into_base();
+    let zero = scalar::zero::<T>();
+    let one = scalar::one::<T>();
+    if [da, du, dv]
+        .into_iter()
+        .any(|d| !scalar::is_finite(d) || d <= zero)
+    {
+        return None;
+    }
+    let lo = center[axis].saturating_sub(radius);
+    let hi = center[axis].saturating_add(radius).min(dims[axis] - 1);
+    let mut end = center;
+    end[axis] = lo;
+    let low = sample(end);
+    end[axis] = hi;
+    let high = sample(end);
+    let positive = if low == one && high == zero {
+        true
+    } else if low == zero && high == one {
+        false
+    } else {
+        return None;
+    };
+    // All nine columns have the same axial extent and orientation. The
+    // caller anchors the center column to the requested interface cell.
+    let mut h = [[Length::from_base(zero); 3]; 3];
+    for (a, row) in h.iter_mut().enumerate() {
+        for (b, height) in row.iter_mut().enumerate() {
+            let mut p = center;
+            p[u] = center[u] - 1 + a;
+            p[v] = center[v] - 1 + b;
+            *height = local_column(
+                |s| {
+                    p[axis] = s;
+                    sample(p)
+                },
+                lo,
+                hi,
+                positive,
+                spacing[axis],
+            )?;
+        }
+    }
+    let at = |a: usize, b: usize| h[a][b].into_base();
+    let two = one + one;
+    let p = (at(2, 1) - at(0, 1)) / (two * du);
+    let q = (at(1, 2) - at(1, 0)) / (two * dv);
+    let pu = ((at(2, 1) - at(1, 1)) - (at(1, 1) - at(0, 1))) / du / du;
+    let qv = ((at(1, 2) - at(1, 1)) - (at(1, 1) - at(1, 0))) / dv / dv;
+    let pv = ((at(2, 2) - at(2, 0)) - (at(0, 2) - at(0, 0))) / (two * du) / (two * dv);
+    let base = one + p * p + q * q;
+    let curvature = ((one + q * q) * pu - two * p * q * pv + (one + p * p) * qv)
+        / (base * scalar::sqrt(base));
+    if !scalar::is_finite(curvature) || !scalar::is_finite(base) {
+        return None;
+    }
+    let mut n = [zero; 3];
+    n[axis] = if positive { one } else { -one };
+    n[u] = -p;
+    n[v] = -q;
+    Some((
+        Vector3::new(n[0], n[1], n[2]).normalize(),
+        ReciprocalLength::from_base(curvature),
+    ))
+}
 
-/// Height-function normal estimation for PLIC interface reconstruction
-/// (Cummins, Francois & Kothe 2005).
-///
-/// ## Theorem — Height-Function Normal Estimation
-///
-/// The height function H_i in column i is defined as the sum of volume
-/// fractions in the column:
-///
-/// ```text
-/// H_i = Σ_j α_{i,j} · Δy_j
-/// ```
-///
-/// The interface normal components are then:
-///
-/// ```text
-/// n_x = −(H_{i+1} − H_{i−1}) / (2Δx)
-/// n_y = 1
-/// ```
-///
-/// normalized: n = (n_x, n_y) / |n|
-///
-/// This achieves O(Δx²) accuracy in the normal direction, compared to
-/// O(Δx) for the Youngs (1982) gradient method. The improvement comes
-/// from summing volume fractions over an entire column (integrating out
-/// one spatial direction), which filters out cell-level noise.
-///
-/// For 3D, the height function extends to a 3×3 column stencil with
-/// derivatives in both x and z directions:
-///
-/// ```text
-/// n_x = −∂H/∂x,  n_z = −∂H/∂z,  n_y = 1
-/// ```
-///
-/// **Reference**: Cummins, S.J., Francois, M.M. & Kothe, D.B. (2005).
-/// "Estimating curvature from volume fractions",
-/// *Computers & Structures* 83(6-7):425-434.
+fn local_normal_2d(
+    alpha: &[Vec<f64>],
+    i: usize,
+    j: usize,
+    dx: f64,
+    dy: f64,
+) -> Option<[f64; 2]> {
+    for radius in [HF_RADIUS, 4, 5, HF_MAX_RADIUS, 2] {
+        if let Some(n) = local_normal_2d_at_radius(alpha, i, j, dx, dy, radius) {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn local_normal_2d_at_radius(
+    alpha: &[Vec<f64>],
+    i: usize,
+    j: usize,
+    dx: f64,
+    dy: f64,
+    radius: usize,
+) -> Option<[f64; 2]> {
+    let ny = alpha.get(i)?.len();
+    if i == 0
+        || i + 1 >= alpha.len()
+        || j >= ny
+        || !dx.is_finite()
+        || dx <= 0.0
+        || !dy.is_finite()
+        || dy <= 0.0
+    {
+        return None;
+    }
+    if alpha[i - 1].len() != ny || alpha[i + 1].len() != ny {
+        return None;
+    }
+    let lo = j.saturating_sub(radius);
+    let hi = j.saturating_add(radius).min(ny - 1);
+    let positive = match (alpha[i][lo], alpha[i][hi]) {
+        (1.0, 0.0) => true,
+        (0.0, 1.0) => false,
+        _ => return None,
+    };
+    // A pure target is permitted only next to a crossing (legacy helper).
+    if (alpha[i][j] == 0.0 || alpha[i][j] == 1.0)
+        && alpha[i][j.saturating_sub(1)] == alpha[i][j]
+        && alpha[i][(j + 1).min(ny - 1)] == alpha[i][j]
+    {
+        return None;
+    }
+    let spacing = Length::from_base(dy);
+    local_column(|s| alpha[i][s], lo, hi, positive, spacing)?;
+    let left = local_column(|s| alpha[i - 1][s], lo, hi, positive, spacing)?.into_base();
+    let right = local_column(|s| alpha[i + 1][s], lo, hi, positive, spacing)?.into_base();
+    let p = (right - left) / (2.0 * dx);
+    let norm = p.hypot(1.0);
+    Some([-p / norm, if positive { 1.0 / norm } else { -1.0 / norm }])
+}
+
+/// Local y-directed height-function normal; falls back to the outward Youngs
+/// gradient if the requested cell is not a resolved single crossing.
 #[must_use]
 pub fn height_function_normal_2d(
-    alpha: &[Vec<f64>], // volume fraction field [nx][ny]
+    alpha: &[Vec<f64>],
     i: usize,
-    _j: usize,
+    j: usize,
     dx: f64,
     dy: f64,
 ) -> [f64; 2] {
-    let nx = alpha.len();
-    let ny = if nx > 0 { alpha[0].len() } else { 0 };
-
-    // Height function: sum volume fractions in column i
-    let column_height = |col: usize| -> f64 { (0..ny).map(|j| alpha[col][j] * dy).sum() };
-
-    // Central difference for normal using clamped boundary indices
-    let i_left = if i > 0 { i - 1 } else { 0 };
-    let i_right = if i + 1 < nx { i + 1 } else { nx - 1 };
-
-    let h_left = column_height(i_left);
-    let h_right = column_height(i_right);
-
-    let nx_comp = -(h_right - h_left) / (2.0 * dx);
-    let ny_comp = 1.0;
-    let mag = (nx_comp * nx_comp + ny_comp * ny_comp).sqrt();
-
-    [nx_comp / mag, ny_comp / mag]
+    local_normal_2d(alpha, i, j, dx, dy).unwrap_or_else(|| youngs_normal_2d(alpha, i, j, dx, dy))
 }
 
-/// Height-function normal estimation for 3D PLIC interface reconstruction.
-///
-/// Extends the 2D height-function method to 3D by computing column sums
-/// along the y-axis and taking central differences in both x and z
-/// directions. The normal is:
-///
-/// ```text
-/// n_x = −∂H/∂x,  n_z = −∂H/∂z,  n_y = 1
-/// ```
-///
-/// normalized to unit length. This achieves O(Δx²) accuracy in 3D.
+/// Local y-directed normal for the historical x-major flat helper layout.
+/// Falls back to the outward discrete gradient when the local graph fails.
 #[must_use]
 pub fn height_function_normal_3d(
-    alpha: &[f64], // volume fraction field (flat array, indexed [i*ny*nz + j*nz + k])
+    alpha: &[f64],
     nx: usize,
     ny: usize,
     nz: usize,
     i: usize,
-    _j: usize,
+    j: usize,
     k: usize,
     dx: f64,
     dy: f64,
     dz: f64,
 ) -> [f64; 3] {
-    // Height function: sum volume fractions along y-axis for column (ci, ck)
-    let column_height = |ci: usize, ck: usize| -> f64 {
-        (0..ny)
-            .map(|cj| alpha[ci * ny * nz + cj * nz + ck] * dy)
-            .sum()
-    };
-
-    let i_left = if i > 0 { i - 1 } else { 0 };
-    let i_right = if i + 1 < nx { i + 1 } else { nx - 1 };
-    let k_left = if k > 0 { k - 1 } else { 0 };
-    let k_right = if k + 1 < nz { k + 1 } else { nz - 1 };
-
-    let dh_dx = -(column_height(i_right, k) - column_height(i_left, k)) / (2.0 * dx);
-    let dh_dz = -(column_height(i, k_right) - column_height(i, k_left)) / (2.0 * dz);
-    let ny_comp = 1.0;
-
-    let mag = (dh_dx * dh_dx + ny_comp * ny_comp + dh_dz * dh_dz).sqrt();
-
-    [dh_dx / mag, ny_comp / mag, dh_dz / mag]
+    let dims = [nx, ny, nz];
+    let center = [i, j, k];
+    let d = [dx, dy, dz];
+    if dims.into_iter().try_fold(1usize, |a, b| a.checked_mul(b)) != Some(alpha.len())
+        || center.iter().zip(dims).any(|(&c, n)| c >= n)
+        || d.iter().any(|&v| !v.is_finite() || v <= 0.0)
+    {
+        return [0.0, 0.0, 0.0];
+    }
+    let sample = |p: [usize; 3]| alpha[p[0] * ny * nz + p[1] * nz + p[2]];
+    let a = sample(center);
+    let mut low = center;
+    let mut high = center;
+    low[1] = j.saturating_sub(1);
+    high[1] = j.saturating_add(1).min(ny - 1);
+    if (a > 0.0 && a < 1.0) || sample(low) != a || sample(high) != a {
+        if let Some((n, _)) = local_geometry(sample, dims, center, d.map(Length::from_base), 1) {
+            return [n.x, n.y, n.z];
+        }
+    }
+    let mut g = [0.0; 3];
+    for axis in 0..3 {
+        let mut lo = center;
+        let mut hi = center;
+        lo[axis] = center[axis].saturating_sub(1);
+        hi[axis] = center[axis].saturating_add(1).min(dims[axis] - 1);
+        if hi[axis] > lo[axis] {
+            g[axis] = (sample(lo) - sample(hi)) / ((hi[axis] - lo[axis]) as f64 * d[axis]);
+        }
+    }
+    let norm = g[0].hypot(g[1]).hypot(g[2]);
+    if norm > 0.0 && norm.is_finite() {
+        g.map(|v| v / norm)
+    } else {
+        [0.0, 0.0, 0.0]
+    }
 }
 
 /// Compute the Youngs (1982) gradient-based normal for a 2D volume fraction
@@ -226,50 +377,6 @@ pub fn youngs_normal_2d(alpha: &[Vec<f64>], i: usize, j: usize, dx: f64, dy: f64
     [-da_dx / mag, -da_dy / mag]
 }
 
-impl<T: CfdScalar> DirectionalHeightCache<T> {
-    fn build(solver: &VofSolver<T>) -> Self {
-        let mut x_heights = vec![scalar::zero(); solver.ny * solver.nz];
-        let mut y_heights = vec![scalar::zero(); solver.nx * solver.nz];
-        let mut z_heights = vec![scalar::zero(); solver.nx * solver.ny];
-
-        for k in 0..solver.nz {
-            for j in 0..solver.ny {
-                let mut height = scalar::zero();
-                for i in 0..solver.nx {
-                    height += solver.alpha[solver.index(i, j, k)] * solver.dx;
-                }
-                x_heights[k * solver.ny + j] = height;
-            }
-        }
-
-        for k in 0..solver.nz {
-            for i in 0..solver.nx {
-                let mut height = scalar::zero();
-                for j in 0..solver.ny {
-                    height += solver.alpha[solver.index(i, j, k)] * solver.dy;
-                }
-                y_heights[k * solver.nx + i] = height;
-            }
-        }
-
-        for j in 0..solver.ny {
-            for i in 0..solver.nx {
-                let mut height = scalar::zero();
-                for k in 0..solver.nz {
-                    height += solver.alpha[solver.index(i, j, k)] * solver.dz;
-                }
-                z_heights[j * solver.nx + i] = height;
-            }
-        }
-
-        Self {
-            x: x_heights,
-            y: y_heights,
-            z: z_heights,
-        }
-    }
-}
-
 /// Cache blocking parameters for optimized 3D traversal
 const CACHE_BLOCK_SIZE_I: usize = 8;
 const CACHE_BLOCK_SIZE_J: usize = 8;
@@ -282,83 +389,52 @@ use serde::{Deserialize, Serialize};
 pub enum InterfaceReconstruction {
     /// Piecewise Linear Interface Calculation (PLIC)
     ///
-    /// Uses Youngs' gradient-based normal estimation and the Scardovelli-Zaleski
-    /// analytical volume formula for the plane constant.
+    /// Uses local height functions for normal and curvature with a gradient
+    /// fallback. Swept flux performs the volume-matching plane inversion.
     PLIC,
     /// Simple gradient-based reconstruction (fastest, least accurate)
     Gradient,
 }
 
 impl InterfaceReconstruction {
-    /// Create reconstruction method based on configuration
+    /// Create reconstruction method based on configuration.
     #[must_use]
     pub fn create(config: &VofConfig) -> Self {
         config.reconstruction_method
     }
 
-    /// Reconstruct interface normals and curvature
+    /// Reconstruct using one validated stencil for both PLIC normal and curvature.
+    /// Retains the existing interior-only boundary contract.
     pub fn reconstruct<T: CfdScalar>(self, solver: &mut VofSolver<T>) {
-        let height_cache = if matches!(self, Self::PLIC) {
-            Some(DirectionalHeightCache::build(solver))
-        } else {
-            None
-        };
-
-        self.calculate_normals(solver, height_cache.as_ref());
-        self.calculate_curvature(solver, height_cache.as_ref());
-    }
-
-    /// Calculate interface normal vectors using gradient of volume fraction.
-    ///
-    /// Uses cache blocking for improved memory access patterns on 3D grids.
-    fn calculate_normals<T: CfdScalar>(
-        self,
-        solver: &mut VofSolver<T>,
-        height_cache: Option<&DirectionalHeightCache<T>>,
-    ) {
-        let interface_lower = <T as FloatElement>::from_f64(VOF_INTERFACE_LOWER);
-        let interface_upper = <T as FloatElement>::from_f64(VOF_INTERFACE_UPPER);
-
-        for k_block in (1..solver.nz - 1).step_by(CACHE_BLOCK_SIZE_K) {
-            for j_block in (1..solver.ny - 1).step_by(CACHE_BLOCK_SIZE_J) {
-                for i_block in (1..solver.nx - 1).step_by(CACHE_BLOCK_SIZE_I) {
-                    let k_end = (k_block + CACHE_BLOCK_SIZE_K).min(solver.nz - 1);
-                    let j_end = (j_block + CACHE_BLOCK_SIZE_J).min(solver.ny - 1);
-                    let i_end = (i_block + CACHE_BLOCK_SIZE_I).min(solver.nx - 1);
-
-                    for k in k_block..k_end {
-                        for j in j_block..j_end {
-                            for i in i_block..i_end {
+        let lower = <T as FloatElement>::from_f64(VOF_INTERFACE_LOWER);
+        let upper = <T as FloatElement>::from_f64(VOF_INTERFACE_UPPER);
+        for kb in (1..solver.nz.saturating_sub(1)).step_by(CACHE_BLOCK_SIZE_K) {
+            for jb in (1..solver.ny.saturating_sub(1)).step_by(CACHE_BLOCK_SIZE_J) {
+                for ib in (1..solver.nx.saturating_sub(1)).step_by(CACHE_BLOCK_SIZE_I) {
+                    for k in kb..(kb + CACHE_BLOCK_SIZE_K).min(solver.nz - 1) {
+                        for j in jb..(jb + CACHE_BLOCK_SIZE_J).min(solver.ny - 1) {
+                            for i in ib..(ib + CACHE_BLOCK_SIZE_I).min(solver.nx - 1) {
                                 let idx = solver.index(i, j, k);
-                                let alpha = solver.alpha[idx];
-
-                                if alpha > interface_lower && alpha < interface_upper {
-                                    match self {
-                                        Self::PLIC => {
-                                            let cache = height_cache.expect(
-                                                "directional height cache must exist for PLIC",
-                                            );
-                                            let (normal, _) =
-                                                self.plic_reconstruction(solver, cache, i, j, k);
-                                            solver.normals[idx] = normal;
-                                        }
-                                        Self::Gradient => {
-                                            let normal = self.calculate_gradient(solver, i, j, k);
-                                            let epsilon =
-                                                <T as FloatElement>::from_f64(VOF_EPSILON);
-                                            if normal.norm() > epsilon {
-                                                solver.normals[idx] = normal.normalize();
-                                            } else {
-                                                solver.normals[idx] = Vector3::new(
-                                                    scalar::zero(),
-                                                    scalar::zero(),
-                                                    scalar::one(),
-                                                );
-                                            }
-                                        }
-                                    }
+                                if solver.alpha[idx] > lower && solver.alpha[idx] < upper {
+                                    let center = [i, j, k];
+                                    let gradient = Self::gradient(solver, center);
+                                    let geometry = if self == Self::PLIC {
+                                        Self::local_plic(solver, center, gradient)
+                                    } else {
+                                        None
+                                    };
+                                    let (normal, curvature) = geometry.unwrap_or_else(|| {
+                                        let fallback = Self::unit_or(
+                                            gradient,
+                                            Vector3::new(scalar::zero(), scalar::zero(), scalar::one()),
+                                        );
+                                        (fallback, Self::fallback_curvature(solver, center, fallback))
+                                    });
+                                    solver.normals[idx] = normal;
+                                    solver.curvature[idx] = curvature.into_base();
                                 } else {
                                     solver.normals[idx] = Vector3::zeros();
+                                    solver.curvature[idx] = scalar::zero();
                                 }
                             }
                         }
@@ -368,283 +444,88 @@ impl InterfaceReconstruction {
         }
     }
 
-    /// Determine whether the local interface is graph-like enough to justify
-    /// a directional height function.
-    fn hybrid_selection<T: CfdScalar>(
-        self,
-        solver: &VofSolver<T>,
-        i: usize,
-        j: usize,
-        k: usize,
-    ) -> HybridSelection<T> {
-        let reference = self.calculate_gradient(solver, i, j, k);
-        let epsilon = <T as FloatElement>::from_f64(VOF_EPSILON);
-        let reference_norm = reference.norm();
-
-        if reference_norm <= epsilon {
-            return HybridSelection {
-                reference,
-                axis: None,
-            };
+    fn unit_or<T: CfdScalar>(v: Vector3<T>, default: Vector3<T>) -> Vector3<T> {
+        let norm = v.norm();
+        if scalar::is_finite(norm) && norm > <T as FloatElement>::from_f64(VOF_EPSILON) {
+            v.normalize()
+        } else {
+            default
         }
+    }
 
-        let abs_components = [
-            scalar::abs(reference.x),
-            scalar::abs(reference.y),
-            scalar::abs(reference.z),
-        ];
-        let mut axes = [1usize, 0, 2];
-        axes.sort_by(|lhs, rhs| {
-            abs_components[*rhs]
-                .partial_cmp(&abs_components[*lhs])
+    /// Rank all axes by outward gradient, without excluding diagonal interfaces.
+    fn local_plic<T: CfdScalar>(
+        solver: &VofSolver<T>,
+        center: [usize; 3],
+        gradient: Vector3<T>,
+    ) -> Option<(Vector3<T>, ReciprocalLength<T>)> {
+        let components = [gradient.x, gradient.y, gradient.z];
+        let mut axes = [0, 1, 2];
+        axes.sort_unstable_by(|&a, &b| {
+            scalar::abs(components[b])
+                .partial_cmp(&scalar::abs(components[a]))
                 .unwrap_or(Ordering::Equal)
+                .then(a.cmp(&b))
         });
-
-        let axis_dominance = <T as FloatElement>::from_f64(HYBRID_AXIS_DOMINANCE);
-        let axis = if abs_components[axes[0]] / reference_norm >= axis_dominance {
-            Some(axes[0])
-        } else {
-            None
-        };
-
-        HybridSelection { reference, axis }
+        let dims = [solver.nx, solver.ny, solver.nz];
+        let spacing = solver.grid_spacing();
+        for axis in axes {
+            if let Some(geometry) = local_geometry(
+                |p| solver.alpha[solver.index(p[0], p[1], p[2])],
+                dims,
+                center,
+                spacing,
+                axis,
+            ) {
+                // Phase endpoints determine orientation, not a dot-product flip.
+                return Some(geometry);
+            }
+        }
+        None
     }
 
-    /// Calculate interface normal from the volume-fraction gradient using
-    /// Youngs' mixed finite-difference stencil.
-    fn calculate_gradient<T: CfdScalar>(
-        self,
+    /// Outward gradient using existing solver layout. One-sided differences at
+    /// domain edges; no fabricated full/empty ghost values.
+    fn gradient<T: CfdScalar>(solver: &VofSolver<T>, center: [usize; 3]) -> Vector3<T> {
+        let dims = [solver.nx, solver.ny, solver.nz];
+        let spacing = [solver.dx, solver.dy, solver.dz];
+        let mut g = [scalar::zero::<T>(); 3];
+        for axis in 0..3 {
+            let mut lo = center;
+            let mut hi = center;
+            lo[axis] = center[axis].saturating_sub(1);
+            hi[axis] = center[axis].saturating_add(1).min(dims[axis] - 1);
+            if hi[axis] > lo[axis] {
+                let a = solver.alpha[solver.index(lo[0], lo[1], lo[2])];
+                let b = solver.alpha[solver.index(hi[0], hi[1], hi[2])];
+                g[axis] = (a - b) / (scalar::from_usize::<T>(hi[axis] - lo[axis]) * spacing[axis]);
+            }
+        }
+        Vector3::new(g[0], g[1], g[2])
+    }
+
+    /// Lower-order fallback; use extended gradient normals instead of the zero
+    /// normals stored in pure cells. No global second-order guarantee is implied.
+    fn fallback_curvature<T: CfdScalar>(
         solver: &VofSolver<T>,
-        i: usize,
-        j: usize,
-        k: usize,
-    ) -> Vector3<T> {
+        center: [usize; 3],
+        normal: Vector3<T>,
+    ) -> ReciprocalLength<T> {
+        let spacing = [solver.dx, solver.dy, solver.dz];
         let two = <T as FloatElement>::from_f64(2.0);
-
-        let dx = (solver.alpha[solver.index(i + 1, j, k)]
-            - solver.alpha[solver.index(i - 1, j, k)])
-            / (two * solver.dx);
-        let dy = (solver.alpha[solver.index(i, j + 1, k)]
-            - solver.alpha[solver.index(i, j - 1, k)])
-            / (two * solver.dy);
-        let dz = (solver.alpha[solver.index(i, j, k + 1)]
-            - solver.alpha[solver.index(i, j, k - 1)])
-            / (two * solver.dz);
-
-        // The interface normal points from fluid 1 to fluid 0, which is the
-        // negative volume-fraction gradient for the convention used here.
-        Vector3::new(-dx, -dy, -dz)
-    }
-
-    /// Hybrid normal reconstruction: prefer a directional height function when
-    /// the local gradient is graph-like, otherwise fall back to Youngs.
-    fn hybrid_normal<T: CfdScalar>(
-        self,
-        solver: &VofSolver<T>,
-        cache: &DirectionalHeightCache<T>,
-        i: usize,
-        j: usize,
-        k: usize,
-    ) -> Vector3<T> {
-        let selection = self.hybrid_selection(solver, i, j, k);
-        let Some(axis) = selection.axis else {
-            return selection.reference;
-        };
-
-        let epsilon = <T as FloatElement>::from_f64(VOF_EPSILON);
-        let candidate = Self::directional_height_normal(solver, cache, axis, i, j, k);
-        if candidate.norm() <= epsilon {
-            return selection.reference;
+        let mut div = scalar::zero::<T>();
+        for axis in 0..3 {
+            let mut lo = center;
+            let mut hi = center;
+            lo[axis] -= 1;
+            hi[axis] += 1;
+            let a = Self::unit_or(Self::gradient(solver, lo), normal);
+            let b = Self::unit_or(Self::gradient(solver, hi), normal);
+            let aa = [a.x, a.y, a.z];
+            let bb = [b.x, b.y, b.z];
+            div += (bb[axis] - aa[axis]) / (two * spacing[axis]);
         }
-
-        if candidate.dot(selection.reference) < scalar::zero() {
-            -candidate
-        } else {
-            candidate
-        }
-    }
-
-    /// Directional height-function normal using a cached column integral.
-    fn directional_height_normal<T: CfdScalar>(
-        solver: &VofSolver<T>,
-        cache: &DirectionalHeightCache<T>,
-        axis: usize,
-        i: usize,
-        j: usize,
-        k: usize,
-    ) -> Vector3<T> {
-        let two = <T as FloatElement>::from_f64(2.0);
-
-        match axis {
-            0 => {
-                let jm = j - 1;
-                let jp = j + 1;
-                let km = k - 1;
-                let kp = k + 1;
-                let h_jm = cache.x[k * solver.ny + jm];
-                let h_jp = cache.x[k * solver.ny + jp];
-                let h_km = cache.x[km * solver.ny + j];
-                let h_kp = cache.x[kp * solver.ny + j];
-                let dh_dy = -(h_jp - h_jm) / (two * solver.dy);
-                let dh_dz = -(h_kp - h_km) / (two * solver.dz);
-                Vector3::new(scalar::one(), dh_dy, dh_dz)
-            }
-            1 => {
-                let im = i - 1;
-                let ip = i + 1;
-                let km = k - 1;
-                let kp = k + 1;
-                let h_im = cache.y[k * solver.nx + im];
-                let h_ip = cache.y[k * solver.nx + ip];
-                let h_km = cache.y[km * solver.nx + i];
-                let h_kp = cache.y[kp * solver.nx + i];
-                let dh_dx = -(h_ip - h_im) / (two * solver.dx);
-                let dh_dz = -(h_kp - h_km) / (two * solver.dz);
-                Vector3::new(dh_dx, scalar::one(), dh_dz)
-            }
-            _ => {
-                let im = i - 1;
-                let ip = i + 1;
-                let jm = j - 1;
-                let jp = j + 1;
-                let h_im = cache.z[j * solver.nx + im];
-                let h_ip = cache.z[j * solver.nx + ip];
-                let h_jm = cache.z[jm * solver.nx + i];
-                let h_jp = cache.z[jp * solver.nx + i];
-                let dh_dx = -(h_ip - h_im) / (two * solver.dx);
-                let dh_dy = -(h_jp - h_jm) / (two * solver.dy);
-                Vector3::new(dh_dx, dh_dy, scalar::one())
-            }
-        }
-    }
-
-    /// PLIC reconstruction using Youngs' gradient normal and the Scardovelli-Zaleski
-    /// analytical volume formula.
-    ///
-    /// ## Algorithm
-    ///
-    /// 1. Estimate interface normal from the mixed-difference gradient of α.
-    /// 2. Bisect the monotone function `V(C)` to find `C` such that
-    ///    `V(n̂, C, dx, dy, dz) = α_i dx dy dz`.
-    ///
-    /// **Volume formula**: The exact formula of Scardovelli & Zaleski (2000)
-    /// Eqs. 2.34–2.38 is used, implemented in `volume_under_plane_3d`.
-    fn plic_reconstruction<T: CfdScalar>(
-        self,
-        solver: &VofSolver<T>,
-        cache: &DirectionalHeightCache<T>,
-        i: usize,
-        j: usize,
-        k: usize,
-    ) -> (Vector3<T>, T) {
-        // 1. Interface normal from a dominant-axis height function when it is
-        // graph-like, otherwise use the Youngs gradient fallback.
-        let mut normal = self.hybrid_normal(solver, cache, i, j, k);
-        let epsilon = <T as FloatElement>::from_f64(VOF_EPSILON);
-
-        if normal.norm() > epsilon {
-            normal = normal.normalize();
-        } else {
-            normal = Vector3::new(scalar::zero(), scalar::zero(), scalar::one());
-        }
-
-        // 2. Find plane constant that conserves volume
-        let target = solver.alpha[solver.index(i, j, k)];
-        let plane_constant =
-            self.find_plane_constant(normal, target, solver.dx, solver.dy, solver.dz);
-
-        (normal, plane_constant)
-    }
-
-    /// Directional height-function curvature reconstruction.
-    ///
-    /// Returns the curvature together with the unnormalised directional
-    /// height normal so the caller can preserve the outward orientation.
-    fn directional_height_curvature<T: CfdScalar>(
-        solver: &VofSolver<T>,
-        cache: &DirectionalHeightCache<T>,
-        axis: usize,
-        i: usize,
-        j: usize,
-        k: usize,
-    ) -> (Vector3<T>, T) {
-        let two = <T as FloatElement>::from_f64(2.0);
-        let four = <T as FloatElement>::from_f64(4.0);
-
-        match axis {
-            0 => {
-                let h = cache.x[k * solver.ny + j];
-                let h_jm = cache.x[k * solver.ny + (j - 1)];
-                let h_jp = cache.x[k * solver.ny + (j + 1)];
-                let h_km = cache.x[(k - 1) * solver.ny + j];
-                let h_kp = cache.x[(k + 1) * solver.ny + j];
-                let h_jm_km = cache.x[(k - 1) * solver.ny + (j - 1)];
-                let h_jm_kp = cache.x[(k + 1) * solver.ny + (j - 1)];
-                let h_jp_km = cache.x[(k - 1) * solver.ny + (j + 1)];
-                let h_jp_kp = cache.x[(k + 1) * solver.ny + (j + 1)];
-
-                let p = (h_jp - h_jm) / (two * solver.dy);
-                let q = (h_kp - h_km) / (two * solver.dz);
-                let p_yy = (h_jp - two * h + h_jm) / (solver.dy * solver.dy);
-                let q_zz = (h_kp - two * h + h_km) / (solver.dz * solver.dz);
-                let p_yz = (h_jp_kp - h_jp_km - h_jm_kp + h_jm_km) / (four * solver.dy * solver.dz);
-                let base = scalar::one::<T>() + p * p + q * q;
-                let denom = base * scalar::sqrt(base);
-                let curvature = ((scalar::one::<T>() + q * q) * p_yy - two * p * q * p_yz
-                    + (scalar::one::<T>() + p * p) * q_zz)
-                    / denom;
-
-                (Vector3::new(scalar::one(), -p, -q), curvature)
-            }
-            1 => {
-                let h = cache.y[k * solver.nx + i];
-                let h_im = cache.y[k * solver.nx + (i - 1)];
-                let h_ip = cache.y[k * solver.nx + (i + 1)];
-                let h_km = cache.y[(k - 1) * solver.nx + i];
-                let h_kp = cache.y[(k + 1) * solver.nx + i];
-                let h_im_km = cache.y[(k - 1) * solver.nx + (i - 1)];
-                let h_im_kp = cache.y[(k + 1) * solver.nx + (i - 1)];
-                let h_ip_km = cache.y[(k - 1) * solver.nx + (i + 1)];
-                let h_ip_kp = cache.y[(k + 1) * solver.nx + (i + 1)];
-
-                let p = (h_ip - h_im) / (two * solver.dx);
-                let q = (h_kp - h_km) / (two * solver.dz);
-                let p_xx = (h_ip - two * h + h_im) / (solver.dx * solver.dx);
-                let q_zz = (h_kp - two * h + h_km) / (solver.dz * solver.dz);
-                let p_xz = (h_ip_kp - h_ip_km - h_im_kp + h_im_km) / (four * solver.dx * solver.dz);
-                let base = scalar::one::<T>() + p * p + q * q;
-                let denom = base * scalar::sqrt(base);
-                let curvature = ((scalar::one::<T>() + q * q) * p_xx - two * p * q * p_xz
-                    + (scalar::one::<T>() + p * p) * q_zz)
-                    / denom;
-
-                (Vector3::new(-p, scalar::one(), -q), curvature)
-            }
-            _ => {
-                let h = cache.z[j * solver.nx + i];
-                let h_im = cache.z[j * solver.nx + (i - 1)];
-                let h_ip = cache.z[j * solver.nx + (i + 1)];
-                let h_jm = cache.z[(j - 1) * solver.nx + i];
-                let h_jp = cache.z[(j + 1) * solver.nx + i];
-                let h_im_jm = cache.z[(j - 1) * solver.nx + (i - 1)];
-                let h_im_jp = cache.z[(j + 1) * solver.nx + (i - 1)];
-                let h_ip_jm = cache.z[(j - 1) * solver.nx + (i + 1)];
-                let h_ip_jp = cache.z[(j + 1) * solver.nx + (i + 1)];
-
-                let p = (h_ip - h_im) / (two * solver.dx);
-                let q = (h_jp - h_jm) / (two * solver.dy);
-                let p_xx = (h_ip - two * h + h_im) / (solver.dx * solver.dx);
-                let q_yy = (h_jp - two * h + h_jm) / (solver.dy * solver.dy);
-                let p_xy = (h_ip_jp - h_ip_jm - h_im_jp + h_im_jm) / (four * solver.dx * solver.dy);
-                let base = scalar::one::<T>() + p * p + q * q;
-                let denom = base * scalar::sqrt(base);
-                let curvature = ((scalar::one::<T>() + q * q) * p_xx - two * p * q * p_xy
-                    + (scalar::one::<T>() + p * p) * q_yy)
-                    / denom;
-
-                (Vector3::new(-p, -q, scalar::one()), curvature)
-            }
-        }
+        ReciprocalLength::from_base(-div)
     }
 
     /// Find the PLIC plane constant C by bisection such that
@@ -653,6 +534,7 @@ impl InterfaceReconstruction {
     /// The bisection terminates when the volume residual is smaller than
     /// `PLIC_TOLERANCE * dx * dy * dz`, with a finite-precision guard that
     /// returns the last midpoint if the interval stops shrinking.
+    #[cfg(test)]
     fn find_plane_constant<T: CfdScalar>(
         self,
         normal: Vector3<T>,
@@ -690,105 +572,6 @@ impl InterfaceReconstruction {
         }
     }
 
-    /// Calculate interface curvature from the hybrid normal field.
-    ///
-    /// Graph-like interface cells reuse the precomputed outward normal field
-    /// to select the dominant height-function axis; steep or ambiguous cells
-    /// fall back to the divergence of the pre-computed normal field:
-    ///
-    /// `κ = −∇·n̂ = −(∂n̂_x/∂x + ∂n̂_y/∂y + ∂n̂_z/∂z)`
-    fn calculate_curvature<T: CfdScalar>(
-        self,
-        solver: &mut VofSolver<T>,
-        height_cache: Option<&DirectionalHeightCache<T>>,
-    ) {
-        let two = <T as FloatElement>::from_f64(2.0);
-        let interface_lower = <T as FloatElement>::from_f64(VOF_INTERFACE_LOWER);
-        let interface_upper = <T as FloatElement>::from_f64(VOF_INTERFACE_UPPER);
-
-        for k_block in (1..solver.nz - 1).step_by(CACHE_BLOCK_SIZE_K) {
-            for j_block in (1..solver.ny - 1).step_by(CACHE_BLOCK_SIZE_J) {
-                for i_block in (1..solver.nx - 1).step_by(CACHE_BLOCK_SIZE_I) {
-                    let k_end = (k_block + CACHE_BLOCK_SIZE_K).min(solver.nz - 1);
-                    let j_end = (j_block + CACHE_BLOCK_SIZE_J).min(solver.ny - 1);
-                    let i_end = (i_block + CACHE_BLOCK_SIZE_I).min(solver.nx - 1);
-
-                    for k in k_block..k_end {
-                        for j in j_block..j_end {
-                            for i in i_block..i_end {
-                                let idx = solver.index(i, j, k);
-                                let alpha = solver.alpha[idx];
-
-                                if alpha > interface_lower && alpha < interface_upper {
-                                    if let Some(cache) = height_cache {
-                                        let normal = solver.normals[idx];
-                                        if let Some(axis) = Self::dominant_axis_from_normal(&normal)
-                                        {
-                                            let (candidate, curvature) =
-                                                Self::directional_height_curvature(
-                                                    solver, cache, axis, i, j, k,
-                                                );
-                                            solver.curvature[idx] =
-                                                if candidate.dot(normal) < scalar::zero() {
-                                                    -curvature
-                                                } else {
-                                                    curvature
-                                                };
-                                            continue;
-                                        }
-                                    }
-
-                                    let idx_xm = solver.index(i - 1, j, k);
-                                    let idx_xp = solver.index(i + 1, j, k);
-                                    let idx_ym = solver.index(i, j - 1, k);
-                                    let idx_yp = solver.index(i, j + 1, k);
-                                    let idx_zm = solver.index(i, j, k - 1);
-                                    let idx_zp = solver.index(i, j, k + 1);
-
-                                    let dnx_dx = (solver.normals[idx_xp].x
-                                        - solver.normals[idx_xm].x)
-                                        / (two * solver.dx);
-                                    let dny_dy = (solver.normals[idx_yp].y
-                                        - solver.normals[idx_ym].y)
-                                        / (two * solver.dy);
-                                    let dnz_dz = (solver.normals[idx_zp].z
-                                        - solver.normals[idx_zm].z)
-                                        / (two * solver.dz);
-
-                                    solver.curvature[idx] = -(dnx_dx + dny_dy + dnz_dz);
-                                } else {
-                                    solver.curvature[idx] = scalar::zero();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Determine whether a precomputed normal is graph-like enough to justify
-    /// a directional height-function curvature estimate.
-    fn dominant_axis_from_normal<T: CfdScalar>(normal: &Vector3<T>) -> Option<usize> {
-        let abs_components = [
-            scalar::abs(normal.x),
-            scalar::abs(normal.y),
-            scalar::abs(normal.z),
-        ];
-        let mut axes = [1usize, 0, 2];
-        axes.sort_by(|lhs, rhs| {
-            abs_components[*rhs]
-                .partial_cmp(&abs_components[*lhs])
-                .unwrap_or(Ordering::Equal)
-        });
-
-        let axis_dominance = <T as FloatElement>::from_f64(HYBRID_AXIS_DOMINANCE);
-        if abs_components[axes[0]] >= axis_dominance {
-            Some(axes[0])
-        } else {
-            None
-        }
-    }
 }
 
 #[cfg(test)]
@@ -965,10 +748,9 @@ mod tests {
         );
     }
 
-    /// A diagonal 3D interface should fail the dominant-axis test and fall
-    /// back to the Youngs gradient path.
+    /// A diagonal 3D interface should retain the correct outward normal.
     #[test]
-    fn test_plic_reconstruction_diagonal_interface_uses_gradient_fallback() {
+    fn test_plic_reconstruction_diagonal_interface() {
         let nx = 6;
         let ny = 6;
         let nz = 6;
@@ -1005,11 +787,7 @@ mod tests {
         solver.reconstruct_interface();
 
         let idx = solver.linear_index(3, 3, 3);
-        let selection = InterfaceReconstruction::PLIC.hybrid_selection(&solver, 3, 3, 3);
-        assert!(
-            selection.axis.is_none(),
-            "diagonal interface should not be treated as graph-like"
-        );
+        // Validate the physical normal, not an obsolete dominance threshold.
 
         let normal: Vector3<f64> = solver.normals()[idx];
         let expected = Vector3::new(1.0, 1.0, 1.0).normalize();
