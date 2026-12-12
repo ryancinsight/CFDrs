@@ -29,25 +29,10 @@ use leto::geometry::Vector3;
 /// 5-region piecewise polynomial of Eq. (2.34)–(2.38) of Scardovelli & Zaleski
 /// (2000), implemented in [`volume_under_plane_3d`].
 ///
-/// The donor-flux evaluation in [`plic_volume_fraction_in_prism`] treats the
-/// gas as the corner cut (the interface normal points into the fluid) and
-/// intersects that cut with the swept slab adjacent to the outflow face.
-/// Fluid-volume fraction of the swept PLIC prism in a donor cell.
-///
-/// # Convention
-///
-/// The interface normal points **into the fluid** (negative α-gradient), so
-/// the gas occupies the origin corner cut `{x : Σ|nᵢ|xᵢ ≤ C}` of the donor
-/// cell. `C` is bisected so this cut holds exactly `(1 − α)` of the cell.
-///
-/// The swept prism is the slab of thickness `depth` adjacent to the donor's
-/// **outflow** face along `axis`: `[Δₐ − depth, Δₐ]` when `flow_sign > 0`
-/// (outflow through the high-coordinate face) and `[0, depth]` otherwise.
-///
-/// Prior to 2026-08-20 this function matched the corner cut to `α` itself
-/// (mirroring fluid and gas) and evaluated the slab at the donor-cell origin
-/// regardless of flow direction, so partially filled donor cells donated
-/// wrong fluxes in both directions.
+/// The outward normal points out of the alpha phase (negative alpha gradient).
+/// The alpha phase occupies the origin corner cut in mirrored coordinates.
+/// Invert that cut for alpha, then intersect it with the slab at the outflow face.
+/// Positive flow selects the high-coordinate slab; negative flow the low slab.
 pub(crate) fn plic_volume_fraction_in_prism<T: CfdScalar>(
     normal: Vector3<T>,
     alpha_donor: T,
@@ -87,22 +72,19 @@ pub(crate) fn plic_volume_fraction_in_prism<T: CfdScalar>(
     ];
     let n_a = scalar::abs(n_a_signed);
 
-    // The interface normal points into the fluid, so the GAS occupies the
-    // origin corner cut {Σ|nᵢ|xᵢ ≤ C} of the donor cell. Bisect C so the cut
-    // holds exactly (1 − α) of the cell. Prior to 2026-08-20 the bisection
-    // targeted α itself, mirroring fluid and gas.
-    let gas_target = one - alpha_donor;
+    // The alpha phase occupies the corner cut, consistently with reconstruction.
+    let fluid_target = alpha_donor;
     let mut c_lo = zero;
     let mut c_hi = m_full[0] + m_full[1] + m_full[2];
     for _ in 0..64 {
         let c_mid = c_lo + (c_hi - c_lo) * <T as FloatElement>::from_f64(0.5);
-        if corner_cut_volume_fraction(m_full, c_mid) < gas_target {
+        if corner_cut_volume_fraction(m_full, c_mid) < fluid_target {
             c_lo = c_mid;
         } else {
             c_hi = c_mid;
         }
     }
-    let c_gas = c_lo + (c_hi - c_lo) * <T as FloatElement>::from_f64(0.5);
+    let c_fluid = c_lo + (c_hi - c_lo) * <T as FloatElement>::from_f64(0.5);
 
     // Distance from the donor-cell origin to the near edge of the swept slab
     // along the axis. Outflow through the high-coordinate face (flow_sign > 0)
@@ -114,29 +96,27 @@ pub(crate) fn plic_volume_fraction_in_prism<T: CfdScalar>(
     };
 
     // Convert the corner constant into the signed plane position d* (with
-    // n·x ≤ d* describing the gas), shift by the slab offset using the SIGNED
+    // n·x ≤ d* describing the alpha phase), shift by the slab offset using the SIGNED
     // axis component, then convert back with the slab's own mirror offset:
     //
-    //   d*          = C_gas + Σ_{nᵢ<0} nᵢΔᵢ
+    //   d*          = C_fluid + Σ_{nᵢ<0} nᵢΔᵢ
     //   C_slab      = d* − n_a·t − Σ_{nᵢ<0} nᵢΔᵢ^slab
-    //               = C_gas + min(n_a, 0)·(Δ_a − depth) − n_a·slab_offset
+    //               = C_fluid + min(n_a, 0)·(Δ_a − depth) − n_a·slab_offset
     //
     // with n_a the SIGNED axis component throughout. Evaluating this
     // expression for a mirrored normal flips which slab is fluid — the
     // orientation-blind absolute-value form cannot.
     let negative_axis = scalar::min(n_a_signed, zero);
-    let c_gas_slab = c_gas + negative_axis * (delta_a - depth) - n_a_signed * slab_offset;
+    let c_fluid_slab = c_fluid + negative_axis * (delta_a - depth) - n_a_signed * slab_offset;
 
-    // Gas fraction inside the slab prism (extent `depth` along the axis, full
+    // Alpha fraction inside the slab prism (extent `depth` along the axis, full
     // cell dimensions perpendicular).
     let m_slab = match axis {
         0 => [n_a * depth, m_full[1], m_full[2]],
         1 => [m_full[0], n_a * depth, m_full[2]],
         _ => [m_full[0], m_full[1], n_a * depth],
     };
-    let gas_frac = corner_cut_volume_fraction(m_slab, c_gas_slab);
-
-    let fluid_frac = one - gas_frac;
+    let fluid_frac = corner_cut_volume_fraction(m_slab, c_fluid_slab);
     scalar::min(scalar::max(fluid_frac, zero), one)
 }
 
@@ -303,10 +283,10 @@ mod tests {
 
     #[test]
     fn swept_slab_follows_flow_direction() {
-        // Half-full cell, normal (1, 0, 0) points into the fluid ⇒ fluid at
+        // Half-full cell, outward normal (-1, 0, 0) ⇒ fluid at
         // high x. Outflow through the +x face sweeps an all-fluid slab;
         // outflow through the −x face sweeps an all-gas slab.
-        let normal = Vector3::new(1.0, 0.0, 0.0);
+        let normal = Vector3::new(-1.0, 0.0, 0.0);
         let alpha = 0.5_f64;
         let (dx, dy, dz) = (1.0_f64, 1.0_f64, 1.0_f64);
         let depth = 0.2_f64;
@@ -326,7 +306,7 @@ mod tests {
         );
 
         // Mirrored normal puts the fluid at low x; fractions swap.
-        let mirrored = Vector3::new(-1.0, 0.0, 0.0);
+        let mirrored = Vector3::new(1.0, 0.0, 0.0);
         let f_mirrored_high: f64 =
             plic_volume_fraction_in_prism(mirrored, alpha, depth, dx, dy, dz, 0, 1.0);
         let f_mirrored_low: f64 =
@@ -338,9 +318,9 @@ mod tests {
 
     #[test]
     fn swept_slab_partial_coverage_is_exact() {
-        // α = 0.75 with normal (1, 0, 0): gas fills x ≤ 0.25. A slab of
+        // α = 0.75 with outward normal (-1, 0, 0): gas fills x ≤ 0.25. A slab of
         // depth 0.5 on the low side ([0, 0.5]) is half gas, half fluid.
-        let normal = Vector3::new(1.0, 0.0, 0.0);
+        let normal = Vector3::new(-1.0, 0.0, 0.0);
         let f_low: f64 = plic_volume_fraction_in_prism(normal, 0.75, 0.5, 1.0, 1.0, 1.0, 0, -1.0);
         assert!((f_low - 0.5).abs() < 1e-9, "partial slab f={f_low}");
 
@@ -352,7 +332,7 @@ mod tests {
     #[test]
     fn swept_slab_handles_all_axes_and_degenerate_fill() {
         // y-axis analogue of the directional test.
-        let normal_y = Vector3::new(0.0, 1.0, 0.0);
+        let normal_y = Vector3::new(0.0, -1.0, 0.0);
         let f_y_high: f64 =
             plic_volume_fraction_in_prism(normal_y, 0.5, 0.2, 1.0, 1.0, 1.0, 1, 1.0);
         let f_y_low: f64 =
@@ -361,7 +341,7 @@ mod tests {
         assert!((f_y_low - 0.0).abs() < 1e-9);
 
         // z-axis analogue.
-        let normal_z = Vector3::new(0.0, 0.0, 1.0);
+        let normal_z = Vector3::new(0.0, 0.0, -1.0);
         let f_z_high: f64 =
             plic_volume_fraction_in_prism(normal_z, 0.5, 0.2, 1.0, 1.0, 1.0, 2, 1.0);
         let f_z_low: f64 =

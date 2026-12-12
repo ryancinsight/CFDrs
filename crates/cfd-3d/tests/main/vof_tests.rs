@@ -213,36 +213,28 @@ fn test_weakly_mixed_interface_cells_participate_in_compression() {
 
 /// **Positive**: Planar interface — PLIC normal should align with x-axis.
 ///
-/// A sharp planar interface at x = L/2 has ∇α ∝ x̂.  The reconstructed
-/// normal must point in the x-direction to within 5°.
+/// A partially filled planar interface has an outward normal in the +x direction.
 #[test]
 fn test_plic_normal_planar_interface() {
     let nx = 20usize;
     let mut solver = make_solver(nx, 6, 6, default_config());
-
-    {
-        let alpha = solver.alpha_mut();
-        for (idx, a) in alpha.iter_mut().enumerate() {
-            let i = idx % nx;
-            *a = if i < nx / 2 { 1.0 } else { 0.0 };
-        }
+    for (idx, a) in solver.alpha_mut().iter_mut().enumerate() {
+        let i = idx % nx;
+        *a = if i < nx / 2 {
+            1.0
+        } else if i == nx / 2 {
+            0.4
+        } else {
+            0.0
+        };
     }
-
     solver.reconstruct_interface();
-
-    // Interior interface cells: i ∈ {nx/2 - 1, nx/2}
-    let ix = nx / 2 - 1;
-    for k in 1..5usize {
-        for j in 1..5usize {
-            let idx = solver.linear_index(ix, j, k);
+    for k in 1..5 {
+        for j in 1..5 {
+            let idx = solver.linear_index(nx / 2, j, k);
             let n = solver.normals()[idx];
-            if n.norm() > 0.1 {
-                let cos_angle = n.x.abs() / n.norm();
-                assert!(
-                    cos_angle > 0.9, // within ~26° of x-axis (Youngs accuracy)
-                    "PLIC normal should align with x-axis, cos_angle = {cos_angle:.3}"
-                );
-            }
+            assert!(n.x > 0.9999 && n.y.abs() < 1e-8 && n.z.abs() < 1e-8);
+            assert!((n.norm() - 1.0).abs() < 1e-8);
         }
     }
 }
@@ -502,6 +494,48 @@ fn test_reconstructed_normal_unit_magnitude() {
                 (mag - 1.0).abs() < 1e-10,
                 "Normal magnitude must be 1.0, got {mag:.6} at idx {idx}"
             );
+        }
+    }
+}
+
+/// A finite slab with both outward orientations must translate exactly in either
+/// direction. Boundary columns are held fixed by the solver; qualify the interior.
+#[test]
+fn plic_translates_finite_slab_in_both_directions() {
+    let nx = 96;
+    let ny = 6;
+    let nz = 6;
+    for sign in [-1.0_f64, 1.0] {
+        let mut solver = VofSolver::create(default_config(), nx, ny, nz, 1.0, 1.0, 1.0);
+        let fraction = |i: usize, shift: f64| {
+            ((i as f64 + 1.0).min(52.7 + shift) - (i as f64).max(20.4 + shift)).max(0.0)
+        };
+        for (idx, a) in solver.alpha_mut().iter_mut().enumerate() {
+            *a = fraction(idx % nx, 0.0);
+        }
+        solver
+            .set_velocity_field(vec![Vector3::new(sign, 0.0, 0.0); nx * ny * nz])
+            .expect("velocity field matches grid dimensions");
+        let mass0 = solver.alpha().iter().sum::<f64>();
+        for _ in 0..50 {
+            solver.advance(0.2).expect("CFL is below one");
+        }
+        let mass = solver.alpha().iter().sum::<f64>();
+        assert!((mass - mass0).abs() < 1e-9, "mass error {}", mass - mass0);
+        for k in 1..nz - 1 {
+            for j in 1..ny - 1 {
+                let mut l1 = 0.0;
+                let mut mixed = 0;
+                for i in 1..nx - 1 {
+                    let a = solver.alpha()[solver.linear_index(i, j, k)];
+                    l1 += (a - fraction(i, sign * 10.0)).abs();
+                    if a > 1e-10 && a < 1.0 - 1e-10 {
+                        mixed += 1;
+                    }
+                }
+                assert!(l1 < 1e-9, "sign {sign}, L1 {l1}");
+                assert_eq!(mixed, 2);
+            }
         }
     }
 }
