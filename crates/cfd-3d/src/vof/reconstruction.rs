@@ -328,10 +328,10 @@ pub fn height_function_normal_3d(
     let mut high = center;
     low[1] = j.saturating_sub(1);
     high[1] = j.saturating_add(1).min(ny - 1);
-    if (a > 0.0 && a < 1.0) || sample(low) != a || sample(high) != a {
-        if let Some((n, _)) = local_geometry(sample, dims, center, d.map(Length::from_base), 1) {
-            return [n.x, n.y, n.z];
-        }
+    if ((a > 0.0 && a < 1.0) || sample(low) != a || sample(high) != a)
+        && let Some((n, _)) = local_geometry(sample, dims, center, d.map(Length::from_base), 1)
+    {
+        return [n.x, n.y, n.z];
     }
     let mut g = [0.0; 3];
     for axis in 0..3 {
@@ -1067,5 +1067,176 @@ mod tests {
         let target = Vector3::new(1.0, -1.0, -1.0).normalize();
         assert!(n.dot(target) > 1.0 - 1e-12);
         assert!(k.into_base().abs() < 1e-12);
+    }
+
+    // Independent sphere-cell volume reference: exact disk/rectangle
+    // intersection in the transverse plane, then split Gauss integration in x.
+    // Pure cells are classified by min/max distance before quadrature.
+    fn sphere_cell_fraction(lo: [f64; 3], hi: [f64; 3], radius: f64, d: f64) -> f64 {
+        let mut min2 = 0.0;
+        let mut max2 = 0.0;
+        for axis in 0..3 {
+            let a = lo[axis].abs();
+            let b = hi[axis].abs();
+            if lo[axis] * hi[axis] > 0.0 {
+                min2 += a.min(b).powi(2);
+            }
+            max2 += a.max(b).powi(2);
+        }
+        let r2 = radius * radius;
+        if min2 >= r2 {
+            return 0.0;
+        }
+        if max2 <= r2 {
+            return 1.0;
+        }
+
+        // Split at every axial location at which the disk crosses a
+        // transverse rectangle edge or corner. No subvoxel thresholding.
+        let mut breaks = [0.0; 20];
+        breaks[0] = lo[0];
+        breaks[1] = hi[0];
+        let mut count = 2;
+        for y in [0.0, lo[1], hi[1]] {
+            for z in [0.0, lo[2], hi[2]] {
+                let t2 = r2 - y * y - z * z;
+                if t2 > 0.0 {
+                    let t = t2.sqrt();
+                    for x in [-t, t] {
+                        if x > lo[0] && x < hi[0] {
+                            breaks[count] = x;
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        breaks[..count].sort_unstable_by(f64::total_cmp);
+        const GAUSS: [(f64, f64); 12] = [
+            (0.06405689286260563, 0.12793819534675202),
+            (0.1911188674736163, 0.12583745634682825),
+            (0.3150426796961634, 0.12167047292780329),
+            (0.43379350762604513, 0.11550566805372552),
+            (0.5454214713888396, 0.10744427011596556),
+            (0.6480936519369756, 0.09761865210411393),
+            (0.7401241915785544, 0.0861901615319532),
+            (0.820001985973903, 0.07334648141108016),
+            (0.8864155270044011, 0.05929858491543636),
+            (0.9382745520027328, 0.04427743881741941),
+            (0.9747285559713095, 0.02853138862893356),
+            (0.9951872199970213, 0.01234122979998869),
+        ];
+        let mut volume = 0.0;
+        for interval in breaks[..count].windows(2) {
+            let mid = (interval[0] + interval[1]) / 2.0;
+            let half = (interval[1] - interval[0]) / 2.0;
+            for (node, weight) in GAUSS {
+                for x in [mid - half * node, mid + half * node] {
+                    let r = (r2 - x * x).max(0.0).sqrt();
+                    volume += half
+                        * weight
+                        * (disk_quadrant(hi[1], hi[2], r)
+                            - disk_quadrant(lo[1], hi[2], r)
+                            - disk_quadrant(hi[1], lo[2], r)
+                            + disk_quadrant(lo[1], lo[2], r));
+                }
+            }
+        }
+        (volume / d.powi(3)).clamp(0.0, 1.0)
+    }
+
+    fn disk_quadrant(x: f64, y: f64, r: f64) -> f64 {
+        if r <= 0.0 {
+            return 0.0;
+        }
+        let a = x.abs().min(r);
+        let b = y.abs().min(r);
+        let integral = if a * a + b * b <= r * r {
+            a * b
+        } else {
+            let t = (r * r - b * b).max(0.0).sqrt();
+            let primitive = |q: f64| {
+                0.5 * (q * (r * r - q * q).max(0.0).sqrt()
+                    + r * r * (q / r).min(1.0).asin())
+            };
+            b * t + primitive(a) - primitive(t)
+        };
+        if x * y >= 0.0 { integral } else { -integral }
+    }
+
+    #[test]
+    fn solver_sphere_curvature_converges_over_every_mixed_cell() {
+        let radius = 0.3_f64;
+        let center = [0.513, 0.487, 0.504];
+        let exact_volume = 4.0 * std::f64::consts::PI * radius.powi(3) / 3.0;
+        let mut errors = [0.0; 2];
+        // Coarse grids with unresolved geometry are intentionally not claimed
+        // to be second order. Both resolutions below resolve the full sphere.
+        for (level, n) in [80usize, 160].into_iter().enumerate() {
+            let d = 1.0 / n as f64;
+            let mut solver = VofSolver::create(VofConfig::default(), n, n, n, d, d, d);
+            for (idx, alpha) in solver.alpha_mut().iter_mut().enumerate() {
+                let p = [idx % n, (idx / n) % n, idx / (n * n)];
+                let lo = std::array::from_fn(|axis| p[axis] as f64 * d - center[axis]);
+                let hi = lo.map(|v| v + d);
+                *alpha = sphere_cell_fraction(lo, hi, radius, d);
+            }
+            let volume = solver.alpha().iter().sum::<f64>() * d.powi(3);
+            assert!((volume / exact_volume - 1.0).abs() < 1e-9);
+            solver.reconstruct_interface();
+            let mut squared_error = 0.0;
+            let mut max_error: f64 = 0.0;
+            let mut count = 0;
+            for (idx, &a) in solver.alpha().iter().enumerate() {
+                if a <= 0.0 || a >= 1.0 {
+                    continue;
+                }
+                let p = [idx % n, (idx / n) % n, idx / (n * n)];
+                let curvature = solver.curvature_at(p[0], p[1], p[2])
+                    .expect("fixture index is valid")
+                    .into_base();
+                let error = (curvature * radius / 2.0 + 1.0).abs();
+                assert!(error.is_finite());
+                squared_error += error * error;
+                max_error = max_error.max(error);
+                let radial = Vector3::new(
+                    (p[0] as f64 + 0.5) * d - center[0],
+                    (p[1] as f64 + 0.5) * d - center[1],
+                    (p[2] as f64 + 0.5) * d - center[2],
+                ).normalize();
+                let normal = solver.normals()[idx];
+                assert!(normal.dot(radial) > 0.98, "invalid normal at {p:?}");
+                assert!((normal.norm() - 1.0).abs() < 1e-10);
+                count += 1;
+            }
+            assert!(count > n * n);
+            errors[level] = (squared_error / f64::from(count)).sqrt();
+            assert!(max_error < 0.03, "n={n}, max={max_error}");
+            assert!(errors[level] < 0.003, "n={n}, RMS={}", errors[level]);
+            let after = solver.alpha().iter().sum::<f64>() * d.powi(3);
+            assert_eq!(after, volume, "reconstruction must not change phase volume");
+        }
+        assert!(errors[0] / errors[1] > 3.0, "full-interface errors: {errors:?}");
+    }
+
+    #[test]
+    fn local_planar_geometry_supports_binary32_and_typed_curvature() {
+        let mut solver = VofSolver::create(
+            VofConfig::default(), 12, 8, 8, 0.1_f32, 0.2_f32, 0.3_f32,
+        );
+        for (idx, a) in solver.alpha_mut().iter_mut().enumerate() {
+            *a = match idx % 12 {
+                0..=5 => 1.0,
+                6 => 0.4,
+                _ => 0.0,
+            };
+        }
+        solver.reconstruct_interface();
+        let normal = solver.normals()[solver.linear_index(6, 4, 4)];
+        let curvature: ReciprocalLength<f32> = solver.curvature_at(6, 4, 4)
+            .expect("valid index");
+        assert!(normal.x > 0.99999);
+        assert!(curvature.into_base().abs() < 1e-5);
+        assert_eq!(solver.grid_spacing()[0].into_base(), 0.1_f32);
     }
 }
