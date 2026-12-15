@@ -72,7 +72,17 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa1c7df9ce6ddf18b2f205cc24a2d9ce665434362dd015453b63f02283c3f619"
 dependencies = [
- "eunomia",
+ "eunomia 0.12.1",
+ "typenum",
+]
+
+[[package]]
+name = "aequitas"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6e3faed630fb2e7b938e5aea5164ac71cfb2a562ee6935e810d930ac2e18c7a"
+dependencies = [
+ "eunomia 0.13.5",
  "serde",
  "typenum",
 ]
@@ -170,12 +180,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "292666f08c04f9d4b647f33e80ba2364f853f39125d7ad9726f2737971bbeb6c"
 dependencies = [
  "apollo-fft-macros",
- "apollo-leto-interop",
- "eunomia",
- "hermes-simd",
- "leto",
- "leto-ops",
- "mnemosyne-memory",
+ "apollo-leto-interop 0.22.0",
+ "eunomia 0.12.1",
+ "hermes-simd 0.10.0",
+ "leto 0.52.0",
+ "leto-ops 0.52.0",
+ "mnemosyne-memory 0.10.2",
+ "moirai-runtime",
+ "once_cell",
+ "parking_lot",
+ "rustc-hash 2.1.3",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "apollo-fft"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a84f040d9d2f74b7a1e29569c7a5c2332334b6726a6742dee1fc1b496da74e5f"
+dependencies = [
+ "apollo-fft-macros",
+ "apollo-leto-interop 0.23.0",
+ "eunomia 0.13.5",
+ "hermes-simd 0.12.0",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
+ "mnemosyne-memory 0.11.0",
  "moirai-runtime",
  "once_cell",
  "parking_lot",
@@ -201,21 +232,32 @@ version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e62abff161f1696edab00c5a13d6a8472eec4599e46a97f99e35b1376d178ad4"
 dependencies = [
- "leto",
+ "leto 0.52.0",
+]
+
+[[package]]
+name = "apollo-leto-interop"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8de7563898fb839aca9cab3a51196d5fded2242461cea380fc81af326e9e0bef"
+dependencies = [
+ "leto 0.53.0",
 ]
 
 [[package]]
 name = "apollo-nufft"
-version = "0.12.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd138929c35ecb41ba7d1453fa02da7f80ddf566eb8a54f7f31f18dc346b8b40"
+checksum = "ac94f9f2f50d8bfaf63c437d629a3076de058eaca9b561b92f0d050db1197a81"
 dependencies = [
- "apollo-fft",
- "apollo-leto-interop",
- "eunomia",
- "hermes-simd",
- "leto",
- "mnemosyne-memory",
+ "aequitas 0.11.0",
+ "apollo-fft 0.33.0",
+ "apollo-leto-interop 0.23.0",
+ "eunomia 0.13.5",
+ "gaia-cartesian",
+ "hermes-simd 0.12.0",
+ "leto 0.53.0",
+ "mnemosyne-memory 0.11.0",
  "moirai-runtime",
  "serde",
  "thiserror 2.0.21",
@@ -242,19 +284,28 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f4010fb6b71e1c733e80749846f352e68ee1c5d2b6460194bca735eb2418658"
 dependencies = [
- "eunomia",
+ "eunomia 0.12.1",
+]
+
+[[package]]
+name = "athena-core"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fd660f15c05c6880ce8c858a4419888b97ca410546c4a3159e28626b8b738b9"
+dependencies = [
+ "eunomia 0.13.5",
 ]
 
 [[package]]
 name = "athena-leto"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b077e25ec41078692ecdd3e2677c181b3d014ec1c4c39ce3b4d47d8f5efb10a2"
+checksum = "a80af4252d2502f496aae07a1edde5bad424b0156bc305f8dbe1724ecd11a034"
 dependencies = [
- "athena-core",
- "eunomia",
- "leto",
- "leto-ops",
+ "athena-core 0.5.0",
+ "eunomia 0.13.5",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "tracing",
 ]
 
@@ -468,21 +519,21 @@ dependencies = [
 
 [[package]]
 name = "cfd-1d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "anyhow",
- "athena-core",
+ "athena-core 0.5.0",
  "athena-leto",
  "cfd-core",
  "cfd-math",
  "cfd-schematics",
  "criterion",
  "electra-network",
- "eunomia",
+ "eunomia 0.13.5",
  "iris-viz",
- "leto",
- "leto-ops",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "petgraph",
  "proptest",
  "rand 0.8.8",
@@ -495,9 +546,9 @@ dependencies = [
 
 [[package]]
 name = "cfd-2d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "anyhow",
  "athena-leto",
  "cfd-1d",
@@ -506,15 +557,15 @@ dependencies = [
  "cfd-math",
  "cfd-schematics",
  "cfd-validation",
- "coeus-optim",
+ "coeus-optim 0.16.0",
  "criterion",
- "eunomia",
+ "eunomia 0.13.5",
  "gaia-cartesian",
- "gaia-mesh",
+ "gaia-mesh 0.9.0",
  "harmonia-coupling",
  "iris-viz",
- "leto",
- "leto-ops",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "moirai-runtime",
  "petgraph",
  "proptest",
@@ -527,11 +578,11 @@ dependencies = [
 
 [[package]]
 name = "cfd-3d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "anyhow",
- "apollo-fft",
+ "apollo-fft 0.33.0",
  "apollo-nufft",
  "athena-leto",
  "cfd-1d",
@@ -543,10 +594,10 @@ dependencies = [
  "cfd-schematics",
  "cfd-validation",
  "criterion",
- "eunomia",
- "gaia-mesh",
- "leto",
- "leto-ops",
+ "eunomia 0.13.5",
+ "gaia-mesh 0.9.0",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "moirai-runtime",
  "proptest",
  "serde",
@@ -556,21 +607,21 @@ dependencies = [
 
 [[package]]
 name = "cfd-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "anyhow",
  "bytemuck",
  "criterion",
- "eunomia",
+ "eunomia 0.13.5",
  "futures",
  "gaia-cartesian",
- "gaia-mesh",
+ "gaia-mesh 0.9.0",
  "hephaestus-wgpu",
  "horae-civil-time",
  "indexmap",
- "leto",
- "leto-ops",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "melinoe",
  "moirai-runtime",
  "num_cpus",
@@ -586,15 +637,15 @@ dependencies = [
 
 [[package]]
 name = "cfd-io"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bincode",
  "consus-core",
  "consus-hdf5",
  "consus-io",
  "csv",
- "eunomia",
- "leto",
+ "eunomia 0.13.5",
+ "leto 0.53.0",
  "proptest",
  "ritk-vtk",
  "serde",
@@ -606,19 +657,19 @@ dependencies = [
 
 [[package]]
 name = "cfd-math"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
- "athena-core",
+ "aequitas 0.11.0",
+ "athena-core 0.5.0",
  "athena-leto",
  "bytemuck",
  "cfd-core",
  "criterion",
- "eunomia",
+ "eunomia 0.13.5",
  "futures",
- "hermes-simd",
- "leto",
- "leto-ops",
+ "hermes-simd 0.12.0",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "moirai-runtime",
  "proptest",
  "rand 0.8.8",
@@ -629,9 +680,9 @@ dependencies = [
 
 [[package]]
 name = "cfd-optim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "anyhow",
  "bincode",
  "cfd-1d",
@@ -641,8 +692,8 @@ dependencies = [
  "cfd-math",
  "cfd-schematics",
  "cfd-validation",
- "eunomia",
- "gaia-mesh",
+ "eunomia 0.13.5",
+ "gaia-mesh 0.9.0",
  "horae-civil-time",
  "hyperion-transport",
  "moirai-runtime",
@@ -659,17 +710,17 @@ dependencies = [
 
 [[package]]
 name = "cfd-python"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "cfd-1d",
  "cfd-2d",
  "cfd-3d",
  "cfd-core",
  "cfd-validation",
- "eunomia",
- "gaia-mesh",
- "leto",
+ "eunomia 0.13.5",
+ "gaia-mesh 0.9.0",
+ "leto 0.53.0",
  "numpy",
  "pyo3",
  "pyo3-build-config",
@@ -679,12 +730,12 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematic-mesh"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "cfd-io",
  "cfd-schematics",
- "gaia-mesh",
+ "gaia-mesh 0.9.0",
  "hashbrown 0.15.5",
  "serde",
  "serde_json",
@@ -693,9 +744,9 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "cfd-core",
  "iris-viz",
  "petgraph",
@@ -708,9 +759,9 @@ dependencies = [
 
 [[package]]
 name = "cfd-validation"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
  "anyhow",
  "athena-leto",
  "cfd-1d",
@@ -722,11 +773,11 @@ dependencies = [
  "cfd-schematic-mesh",
  "cfd-schematics",
  "criterion",
- "eunomia",
- "gaia-mesh",
+ "eunomia 0.13.5",
+ "gaia-mesh 0.9.0",
  "horae-civil-time",
- "leto",
- "leto-ops",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "moirai-runtime",
  "num_cpus",
  "petgraph",
@@ -842,13 +893,31 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c5b044b0b9f46c1f802df0ca7a40f28f12c00cdae9c33267c59fd9aab68e315d"
 dependencies = [
- "apollo-fft",
- "coeus-core",
- "coeus-ops",
- "coeus-sparse",
- "coeus-tensor",
- "leto-ops",
- "mnemosyne-memory",
+ "apollo-fft 0.31.0",
+ "coeus-core 0.14.0",
+ "coeus-ops 0.14.0",
+ "coeus-sparse 0.14.0",
+ "coeus-tensor 0.14.0",
+ "leto-ops 0.52.0",
+ "mnemosyne-memory 0.10.2",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "coeus-autograd"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57ebb6057f38e9da3b077369269c000bbb40d373a4c5dd80ef9fc7007fdec717"
+dependencies = [
+ "apollo-fft 0.33.0",
+ "coeus-core 0.16.0",
+ "coeus-ops 0.16.0",
+ "coeus-sparse 0.16.0",
+ "coeus-tensor 0.16.0",
+ "eunomia 0.13.5",
+ "leto-ops 0.53.1",
+ "mnemosyne-memory 0.11.0",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -860,9 +929,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc0e67a532c9f56ba56852c9733293574b93100bcc2ee8e37cff00e4fdb2b4ad"
 dependencies = [
  "bytemuck",
- "eunomia",
- "hermes-simd",
- "mnemosyne-memory",
+ "eunomia 0.12.1",
+ "hermes-simd 0.10.0",
+ "mnemosyne-memory 0.10.2",
+ "moirai-runtime",
+ "smallvec",
+ "themis-topology",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "coeus-core"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfe2a51d147c8c6ca7a07ba7dba1667f58eea408d2b78fb4820324228b5f54a0"
+dependencies = [
+ "eunomia 0.13.5",
+ "hermes-simd 0.12.0",
+ "mnemosyne-memory 0.11.0",
  "moirai-runtime",
  "smallvec",
  "themis-topology",
@@ -875,9 +959,20 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "44a9c725ae7340f94e54acf8d84ced0a6fb9ae486a3a5a4a4f5f8655c6ebe2fc"
 dependencies = [
- "coeus-core",
- "leto",
- "leto-ops",
+ "coeus-core 0.14.0",
+ "leto 0.52.0",
+ "leto-ops 0.52.0",
+]
+
+[[package]]
+name = "coeus-cpu"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74879ccc26e8c9b0e20b62158116715230451826f4d6f03df67fee84e0187af6"
+dependencies = [
+ "coeus-core 0.16.0",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
 ]
 
 [[package]]
@@ -886,12 +981,12 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1b7264470d4553ac96b43548f3053e1af1e9fcff84f26c705c4afbb31ce9dad5"
 dependencies = [
- "coeus-autograd",
- "coeus-core",
- "coeus-cpu",
- "coeus-ops",
- "coeus-tensor",
- "leto-ops",
+ "coeus-autograd 0.14.0",
+ "coeus-core 0.14.0",
+ "coeus-cpu 0.14.0",
+ "coeus-ops 0.14.0",
+ "coeus-tensor 0.14.0",
+ "leto-ops 0.52.0",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -903,13 +998,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c133a23161419123fc90ed908b0aa2291a23baa403af6cc39d94ea91a793abe0"
 dependencies = [
  "bytemuck",
- "coeus-core",
- "coeus-cpu",
- "coeus-sparse",
- "coeus-tensor",
- "eunomia",
- "leto",
- "leto-ops",
+ "coeus-core 0.14.0",
+ "coeus-cpu 0.14.0",
+ "coeus-sparse 0.14.0",
+ "coeus-tensor 0.14.0",
+ "eunomia 0.12.1",
+ "leto 0.52.0",
+ "leto-ops 0.52.0",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "coeus-ops"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62eb25a3715d37ef2467576653f41fd009cc27ad82c4835d1d6e8925b02b45c9"
+dependencies = [
+ "coeus-core 0.16.0",
+ "coeus-cpu 0.16.0",
+ "coeus-sparse 0.16.0",
+ "coeus-tensor 0.16.0",
+ "eunomia 0.13.5",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -920,12 +1032,27 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4cc08e142e6c2bf5d5d08b5ec3f133476996dcf3c0843814586eee9d5aa671b"
 dependencies = [
- "coeus-autograd",
- "coeus-core",
- "coeus-ops",
- "coeus-tensor",
- "leto",
- "leto-ops",
+ "coeus-autograd 0.14.0",
+ "coeus-core 0.14.0",
+ "coeus-ops 0.14.0",
+ "coeus-tensor 0.14.0",
+ "leto 0.52.0",
+ "leto-ops 0.52.0",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "coeus-optim"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc2d50b7ebfff48d1c7a7195447eff53e87ac53cf2d8ffd25c7308368732f956"
+dependencies = [
+ "coeus-autograd 0.16.0",
+ "coeus-core 0.16.0",
+ "coeus-ops 0.16.0",
+ "coeus-tensor 0.16.0",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
  "thiserror 2.0.21",
 ]
 
@@ -935,8 +1062,20 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c26c5f94e6f942603305f7d32a3471fb0ce45760bdc8606b28752f651046d7c"
 dependencies = [
- "coeus-core",
- "coeus-tensor",
+ "coeus-core 0.14.0",
+ "coeus-tensor 0.14.0",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "coeus-sparse"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7ababac674f5d6033b42272de6da65ed20b8633340ec0cf0a3e70eff54b6552"
+dependencies = [
+ "coeus-core 0.16.0",
+ "coeus-tensor 0.16.0",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -948,8 +1087,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fbad2c88918f208c5e4a97818d0696247f640e22ce81b81c98cf45db1b5579d0"
 dependencies = [
  "bytemuck",
- "coeus-core",
- "coeus-cpu",
+ "coeus-core 0.14.0",
+ "coeus-cpu 0.14.0",
+ "rkyv",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "coeus-tensor"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94c404ef466ba8348224f76655f156e1c61dd5372336de41299f6f0b65776658"
+dependencies = [
+ "coeus-core 0.16.0",
+ "coeus-cpu 0.16.0",
+ "eunomia 0.13.5",
  "rkyv",
  "smallvec",
  "thiserror 2.0.21",
@@ -1189,11 +1342,11 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-network"
-version = "0.9.5"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "369cfd4d2322c8589c3fdd85bcf1254d71515b1ba4f434f844d5dda7f455e3db"
+checksum = "f420effae66045e2d4ff9a54a5391e3d36c895b058ede7a2e68f1f2980e6982d"
 dependencies = [
- "aequitas",
+ "aequitas 0.11.0",
 ]
 
 [[package]]
@@ -1209,7 +1362,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1219,7 +1372,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3555339ae7116eb610fafe44da23aedf0389b58d725d75a959fed659d010f0a7"
 dependencies = [
  "bytemuck",
- "eunomia-derive",
+ "eunomia-derive 0.12.1",
+ "libm",
+ "rkyv",
+]
+
+[[package]]
+name = "eunomia"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72709d9d054992f0348a97588bcf3e0f9ca0e9f6113a1217dc07e9826651551a"
+dependencies = [
+ "bytemuck",
+ "eunomia-derive 0.13.0",
  "libm",
  "rkyv",
  "serde",
@@ -1230,6 +1395,17 @@ name = "eunomia-derive"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e01e52c26273b3cbd8f11b01c6220bb643c576943052fe48daf16ff4a69ca10"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "eunomia-derive"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c0baccb8bedf25deccfd8c2a51f6f87ec266f5e055d37d151c23507d9f0f963"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1382,12 +1558,12 @@ dependencies = [
 
 [[package]]
 name = "gaia-cartesian"
-version = "0.1.6"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23e476123e4f0dde7212b1e6e7722e4ce4776e0f51fd72324d67feed1ef4f31b"
+checksum = "fb51ee7542a0d79e7c90ce6799d5daa3fbd0819f1f69cb50217c2eb63db2d5cf"
 dependencies = [
- "aequitas",
- "eunomia",
+ "aequitas 0.11.0",
+ "eunomia 0.13.5",
 ]
 
 [[package]]
@@ -1396,14 +1572,38 @@ version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a019f2064fac046fa7412495ef27273daffd2e719c9f8aca7e5297fb10c6baa"
 dependencies = [
- "aequitas",
+ "aequitas 0.5.0",
  "consus-zip",
- "eunomia",
+ "eunomia 0.12.1",
  "geometry-predicates",
  "hashbrown 0.17.1",
- "leto",
+ "leto 0.52.0",
  "melinoe",
- "mnemosyne-memory",
+ "mnemosyne-memory 0.10.2",
+ "moirai-runtime",
+ "num-bigint",
+ "rand 0.10.3",
+ "serde",
+ "serde_json",
+ "slotmap",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "gaia-mesh"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a5e94d7df787c9a4422b06ac062e72bedb95df5c2251e56259b65751487d4cf"
+dependencies = [
+ "aequitas 0.11.0",
+ "consus-zip",
+ "eunomia 0.13.5",
+ "geometry-predicates",
+ "hashbrown 0.17.1",
+ "leto 0.53.0",
+ "melinoe",
+ "mnemosyne-memory 0.11.0",
  "moirai-runtime",
  "num-bigint",
  "rand 0.10.3",
@@ -1521,9 +1721,9 @@ version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc616284b997e0b6d275800d20249c15d579cae1989f33293e22ffb2775ec647"
 dependencies = [
- "aequitas",
- "athena-core",
- "eunomia",
+ "aequitas 0.5.0",
+ "athena-core 0.4.0",
+ "eunomia 0.12.1",
  "horae-time",
 ]
 
@@ -1568,28 +1768,28 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hephaestus-core"
-version = "0.32.0"
+version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f677bdf080c40a9bf8b85c0f0b5efee81a6f8dc957b7eb6134a5e906a97dc1f0"
+checksum = "897b49147dc4061ada78adbfb0dfb76ffdd3a1eea91e7653f70a8ce6da76c29e"
 dependencies = [
- "aequitas",
- "eunomia",
- "leto",
+ "aequitas 0.11.0",
+ "eunomia 0.13.5",
+ "leto 0.53.0",
  "themis-topology",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "hephaestus-wgpu"
-version = "0.32.0"
+version = "0.35.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9dfe9ab69e923ce8afbd3ea35504e551313239843d442954e0dffd510c43e585"
+checksum = "ed5807270d998f74f8377d712290f78b2a471e0213cdabbb4a1eb489c2e1aeb2"
 dependencies = [
- "eunomia",
- "futures",
+ "eunomia 0.13.5",
  "hephaestus-core",
- "leto",
- "leto-ops",
+ "leto 0.53.0",
+ "leto-ops 0.53.1",
+ "moirai-executor",
  "moirai-sync",
  "smallvec",
  "themis-topology",
@@ -1603,13 +1803,28 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd1feb445f55967cbf6bc3537a151409934dbf7a593f06a443d9672dc7991c11"
 dependencies = [
- "eunomia",
- "hermes-simd-core",
- "hermes-simd-intrinsics",
+ "eunomia 0.12.1",
+ "hermes-simd-core 0.10.0",
+ "hermes-simd-intrinsics 0.10.0",
  "hermes-simd-macros",
- "hermes-simd-types",
+ "hermes-simd-types 0.10.0",
  "themis-topology",
  "tracing",
+]
+
+[[package]]
+name = "hermes-simd"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d2025387b63c20c3a016cee511ad792564178169ab5868d4e46dc0a09c10218"
+dependencies = [
+ "eunomia 0.13.5",
+ "hermes-simd-core 0.12.0",
+ "hermes-simd-intrinsics 0.12.0",
+ "hermes-simd-macros",
+ "hermes-simd-types 0.12.0",
+ "themis-topology",
+ "tracing-core",
 ]
 
 [[package]]
@@ -1618,8 +1833,20 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b5161b72190051bfdfd03352a92770023d1e7f84e1502fcfc1b25c657f2b1d2d"
 dependencies = [
- "eunomia",
- "mnemosyne-memory",
+ "eunomia 0.12.1",
+ "mnemosyne-memory 0.10.2",
+ "rkyv",
+ "themis-topology",
+]
+
+[[package]]
+name = "hermes-simd-core"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f505e794c360826914feec99e47cf907dbf5c45dfebb2e65bd23f39070d8051"
+dependencies = [
+ "eunomia 0.13.5",
+ "mnemosyne-memory 0.11.0",
  "rkyv",
  "themis-topology",
 ]
@@ -1630,8 +1857,19 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73ee40db3eb820402b7bcfa2999e355488766a4fd35b45865d7907cbde0f1c2a"
 dependencies = [
- "eunomia",
- "hermes-simd-core",
+ "eunomia 0.12.1",
+ "hermes-simd-core 0.10.0",
+ "hermes-simd-macros",
+]
+
+[[package]]
+name = "hermes-simd-intrinsics"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2aa12f77b4fd3e1646c2ca013c359c10057c66eee422b972b509bdb16a34cb6"
+dependencies = [
+ "eunomia 0.13.5",
+ "hermes-simd-core 0.12.0",
  "hermes-simd-macros",
 ]
 
@@ -1652,8 +1890,18 @@ version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4c2438460f32abacfe98ef1687c8f97906aa81adb98476f9e367c9ce8a5a7f"
 dependencies = [
- "hermes-simd-core",
- "hermes-simd-intrinsics",
+ "hermes-simd-core 0.10.0",
+ "hermes-simd-intrinsics 0.10.0",
+]
+
+[[package]]
+name = "hermes-simd-types"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8f32e17a888a2a9a407ef5260d5157982aaccf0226eb178889810150f150965"
+dependencies = [
+ "hermes-simd-core 0.12.0",
+ "hermes-simd-intrinsics 0.12.0",
 ]
 
 [[package]]
@@ -1677,18 +1925,18 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fbe6cf53dba3b6524581c792ef625e83960986af6a532cee2242da2764e8e32f"
 dependencies = [
- "aequitas",
- "eunomia",
+ "aequitas 0.5.0",
+ "eunomia 0.12.1",
 ]
 
 [[package]]
 name = "hyperion-transport"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e388fba851d5719c9acb7d78cf52b0781c58896292d6808ca5b51e543010d5a2"
+checksum = "1039d7699d490ace6cb598e7d9152fcc9802c6ddb9e692b34b459b73b5be058a"
 dependencies = [
- "aequitas",
- "eunomia",
+ "aequitas 0.11.0",
+ "eunomia 0.13.5",
  "proteus-mat",
 ]
 
@@ -1730,7 +1978,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1793,9 +2041,22 @@ version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc2dcc1b2fb90e6f8f3c53de0ca975914b26219cacb10dea87a59c3fa8e0d1a"
 dependencies = [
- "aequitas",
- "eunomia",
- "mnemosyne-memory",
+ "aequitas 0.5.0",
+ "eunomia 0.12.1",
+ "mnemosyne-memory 0.10.2",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "leto"
+version = "0.53.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "241e56733b7e11d1db6d7aeecd1e9bb7ace2907e64ac605b128714ae237a0a57"
+dependencies = [
+ "aequitas 0.11.0",
+ "eunomia 0.13.5",
+ "mnemosyne-memory 0.11.0",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -1806,9 +2067,24 @@ version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9a00c590edea971a5c6130fee3d3a9c9e03b2cd7c6b3606f5b5fe81984105525"
 dependencies = [
- "eunomia",
- "hermes-simd",
- "leto",
+ "eunomia 0.12.1",
+ "hermes-simd 0.10.0",
+ "leto 0.52.0",
+ "moirai-runtime",
+ "serde",
+ "themis-topology",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "leto-ops"
+version = "0.53.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ffe2efcb91c11ed3202d546616ad1104d906d3356e9255a74bffedd865c2c31"
+dependencies = [
+ "eunomia 0.13.5",
+ "hermes-simd 0.12.0",
+ "leto 0.53.0",
  "moirai-runtime",
  "serde",
  "themis-topology",
@@ -1940,9 +2216,22 @@ version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "713caef28430481ed55d99942e341084f00b9eeaf59b3bece4d124ac13979ce5"
 dependencies = [
- "eunomia",
+ "eunomia 0.12.1",
  "libc",
  "loom",
+ "mnemosyne-backend",
+ "mnemosyne-memory-core",
+ "themis-topology",
+]
+
+[[package]]
+name = "mnemosyne-arena"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77fe5ccbedd82699dc23179963245d2d979bbca5dcdcb9817c9c25117e1668a7"
+dependencies = [
+ "eunomia 0.13.5",
+ "libc",
  "mnemosyne-backend",
  "mnemosyne-memory-core",
  "themis-topology",
@@ -1969,7 +2258,18 @@ version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5123cfd9231741d692b3860f0498577962a81aac8b33018a431587ab5c6e9b2c"
 dependencies = [
- "mnemosyne-arena",
+ "mnemosyne-arena 0.7.2",
+ "mnemosyne-backend",
+ "mnemosyne-memory-core",
+]
+
+[[package]]
+name = "mnemosyne-decay"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e31763f1f20b8f158b86f111e3eb0a12df13802afe4e3fc5990f394ef194a40d"
+dependencies = [
+ "mnemosyne-arena 0.8.0",
  "mnemosyne-backend",
  "mnemosyne-memory-core",
 ]
@@ -1982,9 +2282,25 @@ checksum = "baaf13fcadc5d699ee71d5bc157e45c739cf2ed7c713a120667dc803ab1e31dc"
 dependencies = [
  "libc",
  "melinoe",
- "mnemosyne-arena",
+ "mnemosyne-arena 0.7.2",
  "mnemosyne-backend",
- "mnemosyne-local",
+ "mnemosyne-local 0.7.0",
+ "mnemosyne-memory-core",
+ "mnemosyne-prof",
+ "themis-topology",
+]
+
+[[package]]
+name = "mnemosyne-heap"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad33adb73c4c226a7f11bba0abbee362a4118c0ce3c06624cae331822f622169"
+dependencies = [
+ "libc",
+ "melinoe",
+ "mnemosyne-arena 0.8.0",
+ "mnemosyne-backend",
+ "mnemosyne-local 0.8.0",
  "mnemosyne-memory-core",
  "mnemosyne-prof",
  "themis-topology",
@@ -1997,10 +2313,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e2e5729346946d80bf14523d707e3dc3f7e347b09895d6cfb98ba0174702406"
 dependencies = [
  "melinoe",
- "mnemosyne-arena",
+ "mnemosyne-arena 0.7.2",
  "mnemosyne-backend",
  "mnemosyne-build-util",
- "mnemosyne-decay",
+ "mnemosyne-decay 0.3.3",
+ "mnemosyne-memory-core",
+ "mnemosyne-prof",
+ "themis-topology",
+]
+
+[[package]]
+name = "mnemosyne-local"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13620739695abfc87ff991160095cde55b2180b12aad2a1361afb185beef0ef7"
+dependencies = [
+ "melinoe",
+ "mnemosyne-arena 0.8.0",
+ "mnemosyne-backend",
+ "mnemosyne-build-util",
+ "mnemosyne-decay 0.4.0",
  "mnemosyne-memory-core",
  "mnemosyne-prof",
  "themis-topology",
@@ -2012,12 +2344,28 @@ version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6b4ad8c809bc1f7e27b606aee09006808039b27a5f33c469c5f82a1bd1f62c7"
 dependencies = [
- "eunomia",
- "mnemosyne-arena",
+ "eunomia 0.12.1",
+ "mnemosyne-arena 0.7.2",
  "mnemosyne-backend",
- "mnemosyne-decay",
- "mnemosyne-heap",
- "mnemosyne-local",
+ "mnemosyne-decay 0.3.3",
+ "mnemosyne-heap 0.7.0",
+ "mnemosyne-local 0.7.0",
+ "mnemosyne-memory-core",
+ "mnemosyne-prof",
+]
+
+[[package]]
+name = "mnemosyne-memory"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d4737429bc69022065c8ae2da757789718fca56fd5d2bb41667b9bd8619249b"
+dependencies = [
+ "eunomia 0.13.5",
+ "mnemosyne-arena 0.8.0",
+ "mnemosyne-backend",
+ "mnemosyne-decay 0.4.0",
+ "mnemosyne-heap 0.8.0",
+ "mnemosyne-local 0.8.0",
  "mnemosyne-memory-core",
  "mnemosyne-prof",
 ]
@@ -2044,11 +2392,10 @@ dependencies = [
 
 [[package]]
 name = "moirai-async"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8077a1d356796a65736a67bf618d43caaa52dcaf37afb754ecfa408f5f90cc9a"
+checksum = "bbf361670ab36438349384895b7b9d7ef219dcd70762f16eeaad8b7f4ee2af9f"
 dependencies = [
- "futures",
  "libc",
  "moirai-async-macros",
  "moirai-core",
@@ -2072,25 +2419,25 @@ dependencies = [
 
 [[package]]
 name = "moirai-core"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5f0a2bd5c637b6225a24705f8a406932fbe5a98fe3017013fa6e6a305e5c26c"
+checksum = "a4af8d3a3e33c6fca96998ed453e881fead35bffe3d2bc0c28852438f4ed2a9c"
 dependencies = [
  "bytemuck",
  "libc",
- "mnemosyne-memory",
+ "mnemosyne-memory 0.11.0",
  "moirai-utils",
  "themis-topology",
 ]
 
 [[package]]
 name = "moirai-executor"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf9fb6d6ef9fc6d497a5e414e8b02a12c37c18579f1b8bbe57233a8d4d7506c0"
+checksum = "241b9bc39bedbb5577be9ffd99870c1cdb9c1e62ce59b3b4a33410bce32afa2a"
 dependencies = [
  "melinoe",
- "mnemosyne-memory",
+ "mnemosyne-memory 0.11.0",
  "moirai-core",
  "moirai-pal",
  "moirai-scheduler",
@@ -2100,26 +2447,28 @@ dependencies = [
 
 [[package]]
 name = "moirai-iter"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6cfb1057ec07d71fc7be1ff4bacb8c887b342896ea421c0233282be866fcc37"
+checksum = "2d892ab30bcf35e42d965d168550fbed965c905e7c35f846b33c431bf702ccad"
 dependencies = [
- "futures",
+ "futures-core",
+ "futures-util",
  "libc",
  "moirai-core",
  "moirai-executor",
  "moirai-scheduler",
+ "moirai-stream",
  "moirai-utils",
  "num_cpus",
+ "pin-project-lite",
  "themis-topology",
- "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "moirai-pal"
-version = "0.12.0"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d84bfe7987a5c95090c03b1fc7cbef85f6cdbf3a191b3c935edd538113ffdaf9"
+checksum = "2414b2194bb3463f7de0efebe248f0029a504d802990c6b1cd166e860ac2ec2c"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2164,12 +2513,12 @@ dependencies = [
 
 [[package]]
 name = "moirai-runtime"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11422482b4f815c310c20807bd9b95a9c2f7bf18b9007a2ff510092baa2fc58e"
+checksum = "ed3c5449527de28fc1849e1b8abd2a02e6c6231d3516cb4fec79e92cbf5e41ce"
 dependencies = [
  "melinoe",
- "mnemosyne-memory",
+ "mnemosyne-memory 0.11.0",
  "moirai-async",
  "moirai-core",
  "moirai-executor",
@@ -2184,15 +2533,24 @@ dependencies = [
 
 [[package]]
 name = "moirai-scheduler"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afa0cab53c6ac9c0057d473420e2bced220fc3469d492b95a0b67490f1ebe1fa"
+checksum = "0911adf6067676252847d7d848a7d7e70a4f65d97de79bc923a2e092d1965e06"
 dependencies = [
  "loom",
- "mnemosyne-memory",
+ "mnemosyne-memory 0.11.0",
  "moirai-core",
  "moirai-utils",
  "num_cpus",
+]
+
+[[package]]
+name = "moirai-stream"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d974a891a4d78731a2500088a9e9f6aa00571f7314da312d42df1375c87d7c4"
+dependencies = [
+ "futures-core",
 ]
 
 [[package]]
@@ -2221,9 +2579,9 @@ dependencies = [
 
 [[package]]
 name = "moirai-utils"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "169dbabce30dffaa19e5d190408d6fbfa2145822646e64c683bfd45d2d564682"
+checksum = "cac06abf4f6fd87b7b9b451f4f37bddd3a16c7307393c120e1d6011f4d53cb1e"
 
 [[package]]
 name = "munge"
@@ -2677,12 +3035,12 @@ dependencies = [
 
 [[package]]
 name = "proteus-mat"
-version = "0.3.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "057668fe75d0ac7e85085309149e90e36de1747d6eba7435aa37f551b4dfb85b"
+checksum = "455b854d280c2e6a11ad8c03e497858a7de5b0ad45e5e1e9f755c114c67b6eb5"
 dependencies = [
- "aequitas",
- "eunomia",
+ "aequitas 0.11.0",
+ "eunomia 0.13.5",
 ]
 
 [[package]]
@@ -2821,7 +3179,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3066,13 +3424,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fb103c5b10e584c288a7add739cd1a074994d2d49d397fb5fcb982868be5fee1"
 dependencies = [
  "anyhow",
- "coeus-autograd",
- "coeus-core",
+ "coeus-autograd 0.14.0",
+ "coeus-core 0.14.0",
  "coeus-nn",
- "coeus-ops",
- "coeus-optim",
- "coeus-tensor",
- "eunomia",
+ "coeus-ops 0.14.0",
+ "coeus-optim 0.14.0",
+ "coeus-tensor 0.14.0",
+ "eunomia 0.12.1",
  "rand 0.9.5",
  "ritk-spatial",
  "ritk-wgpu-compat",
@@ -3084,7 +3442,7 @@ version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f81a8b8d4916715826e3b87aa22ec00399a925f66d8bfcf48d81ca1817ec2622"
 dependencies = [
- "leto",
+ "leto 0.52.0",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -3096,10 +3454,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899c352269b3ccbab79939b342ab8755f22b9e50897a4a165e808874df3d7709"
 dependencies = [
  "anyhow",
- "coeus-core",
+ "coeus-core 0.14.0",
  "consus-core",
  "consus-io",
- "gaia-mesh",
+ "gaia-mesh 0.8.2",
  "iris-viz",
  "ritk-image",
  "ritk-spatial",
@@ -3172,7 +3530,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3438,17 +3796,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "themis-topology"
-version = "0.11.5"
+version = "0.11.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53a355bea9ffa5f1f59a3a2306617833395b7a5a830a015b1722697c0c0451de"
+checksum = "29746e840421bd48031bc4de49f2c17f6cacb9a3da7d3869231bb126262dae87"
 dependencies = [
  "libc",
  "melinoe",
@@ -3668,11 +4026,11 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tyche-core"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "481e5499c71b60c8255eda9de74309fbb247066e4534d7b89067bec25c011d8e"
+checksum = "86fbc8a2fefa545f0c97df2ee260e0398d16e986e0b7aa5cb5724e40aa23c0d9"
 dependencies = [
- "eunomia",
+ "eunomia 0.13.5",
 ]
 
 [[package]]
@@ -4009,7 +4367,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

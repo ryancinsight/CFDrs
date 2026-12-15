@@ -17,7 +17,7 @@ exclude = ["outputs/**"]
 default = []
 
 [dependencies]
-electra-network = "0.9.5"
+electra-network = "0.10.0"
 aequitas = { workspace = true, features = ["serde"] }
 cfd-core.workspace = true
 cfd-math.workspace = true

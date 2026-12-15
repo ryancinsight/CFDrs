@@ -39,6 +39,20 @@
 
 ### Breaking
 
+- [major] Move every crate to the Eunomia 0.13 provider cohort and bump
+  the workspace to 0.4.0. Eunomia 0.13.5, Aequitas 0.11.0, Proteus 0.5.0,
+  Hyperion 0.4.0, Tyche 0.7.0, Gaia Cartesian 0.3.0 and mesh 0.9.0, Apollo
+  FFT 0.33.0 and NUFFT 0.14.0, Leto 0.53.0 and Leto ops 0.53.1, Hermes
+  0.12.0, Moirai 0.12.1, Themis 0.11.6, Melinoe 0.10.2, Hephaestus WGPU
+  0.35.1, Athena core 0.5.0 and Leto backend 0.6.0, CoeUs Optim 0.16.0 and
+  Electra network 0.10.0. CFDrs binds its public scalar contract to
+  Eunomia's `RealField` and exposes Aequitas quantities, so code generic
+  over the Eunomia 0.12 `RealField` or holding Aequitas 0.5 quantities no
+  longer satisfies CFDrs's public bounds: select the same cohort before
+  using CFDrs's generic types. Eunomia 0.13 panics on `I8`/`I16`/`I32`
+  division by zero, saturates signed `abs(MIN)`, and rounds `UnitScalar`
+  conversions once; Aequitas 0.11 makes same-tag quantities additive.
+
 - [major] Construct resistance-model `FlowConditions` with Aequitas
   velocity or volumetric flow. Its Reynolds number, shear rate,
   absolute pressure, and thermodynamic temperature are quantity fields.
