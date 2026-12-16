@@ -210,8 +210,8 @@ fn local_geometry_at_radius<T: CfdScalar>(
     let qv = ((at(1, 2) - at(1, 1)) - (at(1, 1) - at(1, 0))) / dv / dv;
     let pv = ((at(2, 2) - at(2, 0)) - (at(0, 2) - at(0, 0))) / (two * du) / (two * dv);
     let base = one + p * p + q * q;
-    let curvature = ((one + q * q) * pu - two * p * q * pv + (one + p * p) * qv)
-        / (base * scalar::sqrt(base));
+    let curvature =
+        ((one + q * q) * pu - two * p * q * pv + (one + p * p) * qv) / (base * scalar::sqrt(base));
     if !scalar::is_finite(curvature) || !scalar::is_finite(base) {
         return None;
     }
@@ -225,13 +225,7 @@ fn local_geometry_at_radius<T: CfdScalar>(
     ))
 }
 
-fn local_normal_2d(
-    alpha: &[Vec<f64>],
-    i: usize,
-    j: usize,
-    dx: f64,
-    dy: f64,
-) -> Option<[f64; 2]> {
+fn local_normal_2d(alpha: &[Vec<f64>], i: usize, j: usize, dx: f64, dy: f64) -> Option<[f64; 2]> {
     for radius in [HF_RADIUS, 4, 5, HF_MAX_RADIUS, 2] {
         if let Some(n) = local_normal_2d_at_radius(alpha, i, j, dx, dy, radius) {
             return Some(n);
@@ -426,9 +420,16 @@ impl InterfaceReconstruction {
                                     let (normal, curvature) = geometry.unwrap_or_else(|| {
                                         let fallback = Self::unit_or(
                                             gradient,
-                                            Vector3::new(scalar::zero(), scalar::zero(), scalar::one()),
+                                            Vector3::new(
+                                                scalar::zero(),
+                                                scalar::zero(),
+                                                scalar::one(),
+                                            ),
                                         );
-                                        (fallback, Self::fallback_curvature(solver, center, fallback))
+                                        (
+                                            fallback,
+                                            Self::fallback_curvature(solver, center, fallback),
+                                        )
                                     });
                                     solver.normals[idx] = normal;
                                     solver.curvature[idx] = curvature.into_base();
@@ -571,7 +572,6 @@ impl InterfaceReconstruction {
             }
         }
     }
-
 }
 
 #[cfg(test)]
@@ -952,14 +952,24 @@ mod tests {
         // Integrate analytic sphere intersections independently within each
         // axial cell, with 8-point tensor Gauss-Legendre quadrature.
         let nodes = [
-            -0.9602898564975363, -0.7966664774136267, -0.525532409916329,
-            -0.1834346424956498, 0.1834346424956498, 0.525532409916329,
-            0.7966664774136267, 0.9602898564975363,
+            -0.9602898564975363,
+            -0.7966664774136267,
+            -0.525532409916329,
+            -0.1834346424956498,
+            0.1834346424956498,
+            0.525532409916329,
+            0.7966664774136267,
+            0.9602898564975363,
         ];
         let weights = [
-            0.1012285362903763, 0.2223810344533745, 0.3137066458778873,
-            0.362683783378362, 0.362683783378362, 0.3137066458778873,
-            0.2223810344533745, 0.1012285362903763,
+            0.1012285362903763,
+            0.2223810344533745,
+            0.3137066458778873,
+            0.362683783378362,
+            0.362683783378362,
+            0.3137066458778873,
+            0.2223810344533745,
+            0.1012285362903763,
         ];
         let mut errors = Vec::new();
         for n in [20usize, 40, 80, 160] {
@@ -985,7 +995,8 @@ mod tests {
                                 let hi = (i + 1) as f64 * d;
                                 full &= lo >= c[0] - t && hi <= c[0] + t;
                                 empty &= hi <= c[0] - t || lo >= c[0] + t;
-                                fraction += weights[p] * weights[q]
+                                fraction += weights[p]
+                                    * weights[q]
                                     * (hi.min(c[0] + t) - lo.max(c[0] - t)).max(0.0)
                                     / (4.0 * d);
                             }
@@ -1042,11 +1053,23 @@ mod tests {
             [0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0],
         ] {
             let sample = |p: [usize; 3]| {
-                if p[1] == 0 && p[2] == 0 { bad[p[0]] } else { valid[p[0]] }
+                if p[1] == 0 && p[2] == 0 {
+                    bad[p[0]]
+                } else {
+                    valid[p[0]]
+                }
             };
-            assert!(local_geometry_at_radius(
-                sample, [7, 3, 3], [3, 1, 1], [Length::from_base(1.0); 3], 0, 3,
-            ).is_none());
+            assert!(
+                local_geometry_at_radius(
+                    sample,
+                    [7, 3, 3],
+                    [3, 1, 1],
+                    [Length::from_base(1.0); 3],
+                    0,
+                    3,
+                )
+                .is_none()
+            );
         }
     }
 
@@ -1059,7 +1082,13 @@ mod tests {
             let a = 6.0 + c + (p[1] as f64 - 3.0) + (p[2] as f64 - 3.0) - p[0] as f64;
             let f = |x: f64| x.max(0.0).powi(3);
             let integ = (f(a + 2.0) - 3.0 * f(a + 1.0) + 3.0 * f(a) - f(a - 1.0)) / 6.0;
-            if a >= 1.0 { 1.0 } else if a <= -2.0 { 0.0 } else { integ.clamp(0.0, 1.0) }
+            if a >= 1.0 {
+                1.0
+            } else if a <= -2.0 {
+                0.0
+            } else {
+                integ.clamp(0.0, 1.0)
+            }
         };
         let spacing = [Length::from_base(1.0_f64); 3];
         let (n, k) = local_geometry(sample, [13, 7, 7], [7, 3, 3], spacing, 0)
@@ -1115,8 +1144,8 @@ mod tests {
         const GAUSS: [(f64, f64); 12] = [
             (0.06405689286260563, 0.12793819534675202),
             (0.1911188674736163, 0.12583745634682825),
-            (0.3150426796961634, 0.12167047292780329),
-            (0.43379350762604513, 0.11550566805372552),
+            (0.3150426796961634, 0.1216704729278033),
+            (0.4337935076260451, 0.11550566805372552),
             (0.5454214713888396, 0.10744427011596556),
             (0.6480936519369756, 0.09761865210411393),
             (0.7401241915785544, 0.0861901615319532),
@@ -1156,8 +1185,7 @@ mod tests {
         } else {
             let t = (r * r - b * b).max(0.0).sqrt();
             let primitive = |q: f64| {
-                0.5 * (q * (r * r - q * q).max(0.0).sqrt()
-                    + r * r * (q / r).min(1.0).asin())
+                0.5 * (q * (r * r - q * q).max(0.0).sqrt() + r * r * (q / r).min(1.0).asin())
             };
             b * t + primitive(a) - primitive(t)
         };
@@ -1192,7 +1220,8 @@ mod tests {
                     continue;
                 }
                 let p = [idx % n, (idx / n) % n, idx / (n * n)];
-                let curvature = solver.curvature_at(p[0], p[1], p[2])
+                let curvature = solver
+                    .curvature_at(p[0], p[1], p[2])
                     .expect("fixture index is valid")
                     .into_base();
                 let error = (curvature * radius / 2.0 + 1.0).abs();
@@ -1203,7 +1232,8 @@ mod tests {
                     (p[0] as f64 + 0.5) * d - center[0],
                     (p[1] as f64 + 0.5) * d - center[1],
                     (p[2] as f64 + 0.5) * d - center[2],
-                ).normalize();
+                )
+                .normalize();
                 let normal = solver.normals()[idx];
                 assert!(normal.dot(radial) > 0.98, "invalid normal at {p:?}");
                 assert!((normal.norm() - 1.0).abs() < 1e-10);
@@ -1216,14 +1246,16 @@ mod tests {
             let after = solver.alpha().iter().sum::<f64>() * d.powi(3);
             assert_eq!(after, volume, "reconstruction must not change phase volume");
         }
-        assert!(errors[0] / errors[1] > 3.0, "full-interface errors: {errors:?}");
+        assert!(
+            errors[0] / errors[1] > 3.0,
+            "full-interface errors: {errors:?}"
+        );
     }
 
     #[test]
     fn local_planar_geometry_supports_binary32_and_typed_curvature() {
-        let mut solver = VofSolver::create(
-            VofConfig::default(), 12, 8, 8, 0.1_f32, 0.2_f32, 0.3_f32,
-        );
+        let mut solver =
+            VofSolver::create(VofConfig::default(), 12, 8, 8, 0.1_f32, 0.2_f32, 0.3_f32);
         for (idx, a) in solver.alpha_mut().iter_mut().enumerate() {
             *a = match idx % 12 {
                 0..=5 => 1.0,
@@ -1233,8 +1265,7 @@ mod tests {
         }
         solver.reconstruct_interface();
         let normal = solver.normals()[solver.linear_index(6, 4, 4)];
-        let curvature: ReciprocalLength<f32> = solver.curvature_at(6, 4, 4)
-            .expect("valid index");
+        let curvature: ReciprocalLength<f32> = solver.curvature_at(6, 4, 4).expect("valid index");
         assert!(normal.x > 0.99999);
         assert!(curvature.into_base().abs() < 1e-5);
         assert_eq!(solver.grid_spacing()[0].into_base(), 0.1_f32);

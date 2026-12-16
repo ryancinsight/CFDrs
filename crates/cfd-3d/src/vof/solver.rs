@@ -173,7 +173,9 @@ impl<T: CfdScalar> VofSolver<T> {
         if i >= self.nx || j >= self.ny || k >= self.nz {
             return None;
         }
-        Some(ReciprocalLength::from_base(self.curvature[self.index(i, j, k)]))
+        Some(ReciprocalLength::from_base(
+            self.curvature[self.index(i, j, k)],
+        ))
     }
 
     /// Get volume fraction field (read-only)
