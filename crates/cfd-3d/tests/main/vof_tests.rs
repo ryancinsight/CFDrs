@@ -498,13 +498,50 @@ fn test_reconstructed_normal_unit_magnitude() {
     }
 }
 
+/// Copy tangential ghost layers from the adjacent interior plane.
+///
+/// Advection leaves ghost cells unchanged. A y/z-uniform slab is an exact
+/// discrete solution only when those ghosts carry the same column as the
+/// interior; otherwise the Youngs stencil on the first interior plane sees
+/// the initial slab and tilts the interface.
+fn reflect_tangential_ghosts(solver: &mut VofSolver<f64>, nx: usize, ny: usize, nz: usize) {
+    for k in 1..nz - 1 {
+        for i in 0..nx {
+            let low = solver.alpha()[solver.linear_index(i, 1, k)];
+            let high = solver.alpha()[solver.linear_index(i, ny - 2, k)];
+            let low_ghost = solver.linear_index(i, 0, k);
+            let high_ghost = solver.linear_index(i, ny - 1, k);
+            let alpha = solver.alpha_mut();
+            alpha[low_ghost] = low;
+            alpha[high_ghost] = high;
+        }
+    }
+    for j in 0..ny {
+        for i in 0..nx {
+            let low = solver.alpha()[solver.linear_index(i, j, 1)];
+            let high = solver.alpha()[solver.linear_index(i, j, nz - 2)];
+            let low_ghost = solver.linear_index(i, j, 0);
+            let high_ghost = solver.linear_index(i, j, nz - 1);
+            let alpha = solver.alpha_mut();
+            alpha[low_ghost] = low;
+            alpha[high_ghost] = high;
+        }
+    }
+}
+
 /// A finite slab with both outward orientations must translate exactly in either
-/// direction. Boundary columns are held fixed by the solver; qualify the interior.
+/// direction.
+///
+/// X-boundary ghosts stay at the prescribed empty inflow. Tangential ghosts are
+/// symmetry images of the interior, refreshed before every step, which is the
+/// boundary condition under which both interfaces remain one mixed cell each.
 #[test]
 fn plic_translates_finite_slab_in_both_directions() {
     let nx = 96;
     let ny = 6;
     let nz = 6;
+    let steps: u32 = 50;
+    let dt = 0.2_f64;
     for sign in [-1.0_f64, 1.0] {
         let mut solver = VofSolver::create(default_config(), nx, ny, nz, 1.0, 1.0, 1.0);
         let fraction = |i: usize, shift: f64| {
@@ -517,24 +554,30 @@ fn plic_translates_finite_slab_in_both_directions() {
             .set_velocity_field(vec![Vector3::new(sign, 0.0, 0.0); nx * ny * nz])
             .expect("velocity field matches grid dimensions");
         let mass0 = solver.alpha().iter().sum::<f64>();
-        for _ in 0..50 {
-            solver.advance(0.2).expect("CFL is below one");
+        for _ in 0..steps {
+            reflect_tangential_ghosts(&mut solver, nx, ny, nz);
+            solver.advance(dt).expect("CFL is below one");
         }
         let mass = solver.alpha().iter().sum::<f64>();
-        assert!((mass - mass0).abs() < 1e-9, "mass error {}", mass - mass0);
+        assert!(
+            (mass - mass0).abs() < 1e-9,
+            "sign {sign}, mass error {}",
+            mass - mass0
+        );
+        let shift = sign * dt * f64::from(steps);
         for k in 1..nz - 1 {
             for j in 1..ny - 1 {
                 let mut l1 = 0.0;
                 let mut mixed = 0;
                 for i in 1..nx - 1 {
                     let a = solver.alpha()[solver.linear_index(i, j, k)];
-                    l1 += (a - fraction(i, sign * 10.0)).abs();
+                    l1 += (a - fraction(i, shift)).abs();
                     if a > 1e-10 && a < 1.0 - 1e-10 {
                         mixed += 1;
                     }
                 }
-                assert!(l1 < 1e-9, "sign {sign}, L1 {l1}");
-                assert_eq!(mixed, 2);
+                assert!(l1 < 1e-9, "sign {sign}, j {j}, k {k}, L1 {l1}");
+                assert_eq!(mixed, 2, "sign {sign}, j {j}, k {k}, mixed {mixed}");
             }
         }
     }
