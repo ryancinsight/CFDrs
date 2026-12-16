@@ -4,6 +4,8 @@
 //! accuracy references. Set CFDRS_VOF_BENCH_LARGE=1 for 256³ (over 1 GiB of
 //! solver fields in binary64). Initialization is outside timed iterations.
 
+#![allow(missing_docs)]
+
 use cfd_3d::vof::{VofConfig, VofSolver};
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
@@ -27,10 +29,8 @@ fn bench_reconstruction(c: &mut Criterion) {
                 let z = (idx / (n * n)) as f64 * d + 0.5 * d;
                 *a = match name {
                     "sphere_shell" => {
-                        let r = ((x - 0.513).powi(2)
-                            + (y - 0.487).powi(2)
-                            + (z - 0.504).powi(2))
-                        .sqrt();
+                        let r = ((x - 0.513).powi(2) + (y - 0.487).powi(2) + (z - 0.504).powi(2))
+                            .sqrt();
                         (0.5 + (0.3 - r) / d).clamp(0.0, 1.0)
                     }
                     "plane" => (0.5 + (0.513 - x) / d).clamp(0.0, 1.0),
