@@ -56,5 +56,9 @@ harness = false
 name = "vof_reconstruction_benchmark"
 harness = false
 
+[[bench]]
+name = "level_set_transport_benchmark"
+harness = false
+
 [lints]
 workspace = true

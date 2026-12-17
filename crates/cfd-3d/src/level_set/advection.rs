@@ -3,9 +3,10 @@
 //! The production path uses WENO5-Z spatial reconstruction with an SSPRK3
 //! (TVD-RK3) time integrator when the grid admits the required 7-point stencil.
 //! Smaller domains fall back to first-order upwind so the solver remains
-//! well-defined on the boundary-test meshes used throughout the crate.
+//! well-defined on small meshes. All physical cells evolve; missing axial
+//! stencil values use the current stage's linear extension.
 
-use super::{config::LevelSetConfig, weno::weno5_derivative};
+use super::{boundary::sample, config::LevelSetConfig, weno::weno5_derivative};
 use crate::scalar;
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
@@ -97,80 +98,6 @@ where
     Ok(())
 }
 
-/// Copy the halo cells from one buffer into another.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn copy_halo_between_buffers<T>(
-    nx: usize,
-    ny: usize,
-    nz: usize,
-    source: &[T],
-    dest: &mut [T],
-    halo: usize,
-) where
-    T: Copy,
-{
-    if halo == 0 || nx == 0 || ny == 0 || nz == 0 {
-        return;
-    }
-
-    debug_assert_eq!(source.len(), dest.len());
-
-    let halo_x = halo.min(nx);
-    let halo_y = halo.min(ny);
-    let halo_z = halo.min(nz);
-    if halo_x == nx || halo_y == ny || halo_z == nz {
-        dest.copy_from_slice(source);
-        return;
-    }
-
-    let x_inner_start = halo_x;
-    let x_inner_end = nx.saturating_sub(halo_x);
-    let y_inner_start = halo_y;
-    let y_inner_end = ny.saturating_sub(halo_y);
-    let z_inner_start = halo_z;
-    let z_inner_end = nz.saturating_sub(halo_z);
-    let row_len = nx;
-    let slab_len = nx * ny;
-
-    for k in 0..z_inner_start {
-        let base = k * slab_len;
-        dest[base..base + slab_len].copy_from_slice(&source[base..base + slab_len]);
-    }
-
-    for k in z_inner_end..nz {
-        let base = k * slab_len;
-        dest[base..base + slab_len].copy_from_slice(&source[base..base + slab_len]);
-    }
-
-    for k in z_inner_start..z_inner_end {
-        let slab_base = k * slab_len;
-
-        for j in 0..y_inner_start {
-            let row_base = slab_base + j * row_len;
-            dest[row_base..row_base + row_len]
-                .copy_from_slice(&source[row_base..row_base + row_len]);
-        }
-
-        for j in y_inner_end..ny {
-            let row_base = slab_base + j * row_len;
-            dest[row_base..row_base + row_len]
-                .copy_from_slice(&source[row_base..row_base + row_len]);
-        }
-
-        for j in y_inner_start..y_inner_end {
-            let row_base = slab_base + j * row_len;
-            if halo_x > 0 {
-                dest[row_base..row_base + x_inner_start]
-                    .copy_from_slice(&source[row_base..row_base + x_inner_start]);
-            }
-            if x_inner_end < row_len {
-                dest[row_base + x_inner_end..row_base + row_len]
-                    .copy_from_slice(&source[row_base + x_inner_end..row_base + row_len]);
-            }
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn advance_weno5_rk3<T>(
     nx: usize,
@@ -209,7 +136,6 @@ fn advance_weno5_rk3<T>(
         zero,
         one,
     );
-    copy_halo_between_buffers(nx, ny, nz, phi_previous, phi, 3);
 
     rk3_stage_weno(
         nx,
@@ -226,7 +152,6 @@ fn advance_weno5_rk3<T>(
         three_quarters,
         quarter,
     );
-    copy_halo_between_buffers(nx, ny, nz, phi_previous, phi_reinit, 3);
 
     rk3_stage_weno(
         nx,
@@ -243,7 +168,6 @@ fn advance_weno5_rk3<T>(
         one_third,
         two_thirds,
     );
-    copy_halo_between_buffers(nx, ny, nz, phi_previous, phi, 3);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -264,12 +188,13 @@ fn rk3_stage_weno<T>(
 ) where
     T: CfdScalar,
 {
-    for k in 3..nz.saturating_sub(3) {
-        for j in 3..ny.saturating_sub(3) {
-            for i in 3..nx.saturating_sub(3) {
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
                 let idx = linear_index(nx, ny, i, j, k);
                 let vel = velocity[idx];
-                let transport = weno_transport_term(nx, ny, dx, dy, dz, stage_input, vel, i, j, k);
+                let transport =
+                    weno_transport_term(nx, ny, nz, dx, dy, dz, stage_input, vel, i, j, k);
                 dest[idx] = source_weight * source[idx]
                     + stage_weight * (stage_input[idx] - dt * transport);
             }
@@ -292,25 +217,24 @@ fn advance_first_order_euler<T>(
 ) where
     T: CfdScalar,
 {
-    for k in 1..nz.saturating_sub(1) {
-        for j in 1..ny.saturating_sub(1) {
-            for i in 1..nx.saturating_sub(1) {
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
                 let idx = linear_index(nx, ny, i, j, k);
                 let vel = velocity[idx];
                 let transport =
-                    first_order_transport_term(nx, ny, dx, dy, dz, phi_previous, vel, i, j, k);
+                    first_order_transport_term(nx, ny, nz, dx, dy, dz, phi_previous, vel, i, j, k);
                 phi[idx] = phi_previous[idx] - dt * transport;
             }
         }
     }
-
-    copy_halo_between_buffers(nx, ny, nz, phi_previous, phi, 1);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn weno_transport_term<T>(
     nx: usize,
     ny: usize,
+    nz: usize,
     dx: T,
     dy: T,
     dz: T,
@@ -325,44 +249,34 @@ where
 {
     let idx = linear_index(nx, ny, i, j, k);
 
-    let vx = [
-        state[linear_index(nx, ny, i - 3, j, k)],
-        state[linear_index(nx, ny, i - 2, j, k)],
-        state[linear_index(nx, ny, i - 1, j, k)],
-        state[idx],
-        state[linear_index(nx, ny, i + 1, j, k)],
-        state[linear_index(nx, ny, i + 2, j, k)],
-        state[linear_index(nx, ny, i + 3, j, k)],
-    ];
-    let vy = [
-        state[linear_index(nx, ny, i, j - 3, k)],
-        state[linear_index(nx, ny, i, j - 2, k)],
-        state[linear_index(nx, ny, i, j - 1, k)],
-        state[idx],
-        state[linear_index(nx, ny, i, j + 1, k)],
-        state[linear_index(nx, ny, i, j + 2, k)],
-        state[linear_index(nx, ny, i, j + 3, k)],
-    ];
-    let vz = [
-        state[linear_index(nx, ny, i, j, k - 3)],
-        state[linear_index(nx, ny, i, j, k - 2)],
-        state[linear_index(nx, ny, i, j, k - 1)],
-        state[idx],
-        state[linear_index(nx, ny, i, j, k + 1)],
-        state[linear_index(nx, ny, i, j, k + 2)],
-        state[linear_index(nx, ny, i, j, k + 3)],
-    ];
-
-    let dphi_dx = weno5_derivative(vx, dx, vel.x);
-    let dphi_dy = weno5_derivative(vy, dy, vel.y);
-    let dphi_dz = weno5_derivative(vz, dz, vel.z);
-    vel.x * dphi_dx + vel.y * dphi_dy + vel.z * dphi_dz
+    let axis = |coord, extent, stride, h, u| {
+        if u == scalar::zero::<T>() {
+            return scalar::zero::<T>();
+        }
+        let v = if coord >= 3 && coord + 3 < extent {
+            // Keep the ordinary interior stencil free of boundary sampling.
+            [
+                state[idx - 3 * stride],
+                state[idx - 2 * stride],
+                state[idx - stride],
+                state[idx],
+                state[idx + stride],
+                state[idx + 2 * stride],
+                state[idx + 3 * stride],
+            ]
+        } else {
+            std::array::from_fn(|n| sample(state, idx, coord, extent, stride, n as isize - 3))
+        };
+        u * weno5_derivative(v, h, u)
+    };
+    axis(i, nx, 1, dx, vel.x) + axis(j, ny, nx, dy, vel.y) + axis(k, nz, nx * ny, dz, vel.z)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn first_order_transport_term<T>(
     nx: usize,
     ny: usize,
+    nz: usize,
     dx: T,
     dy: T,
     dz: T,
@@ -377,29 +291,14 @@ where
 {
     let idx = linear_index(nx, ny, i, j, k);
 
-    let dphi_dx = if vel.x > scalar::zero::<T>() {
-        (state[idx] - state[linear_index(nx, ny, i - 1, j, k)]) / dx
-    } else if vel.x < scalar::zero::<T>() {
-        (state[linear_index(nx, ny, i + 1, j, k)] - state[idx]) / dx
-    } else {
-        scalar::zero::<T>()
+    let axis = |coord, extent, stride, h, u| {
+        if u > scalar::zero::<T>() {
+            u * (state[idx] - sample(state, idx, coord, extent, stride, -1)) / h
+        } else if u < scalar::zero::<T>() {
+            u * (sample(state, idx, coord, extent, stride, 1) - state[idx]) / h
+        } else {
+            scalar::zero::<T>()
+        }
     };
-
-    let dphi_dy = if vel.y > scalar::zero::<T>() {
-        (state[idx] - state[linear_index(nx, ny, i, j - 1, k)]) / dy
-    } else if vel.y < scalar::zero::<T>() {
-        (state[linear_index(nx, ny, i, j + 1, k)] - state[idx]) / dy
-    } else {
-        scalar::zero::<T>()
-    };
-
-    let dphi_dz = if vel.z > scalar::zero::<T>() {
-        (state[idx] - state[linear_index(nx, ny, i, j, k - 1)]) / dz
-    } else if vel.z < scalar::zero::<T>() {
-        (state[linear_index(nx, ny, i, j, k + 1)] - state[idx]) / dz
-    } else {
-        scalar::zero::<T>()
-    };
-
-    vel.x * dphi_dx + vel.y * dphi_dy + vel.z * dphi_dz
+    axis(i, nx, 1, dx, vel.x) + axis(j, ny, nx, dy, vel.y) + axis(k, nz, nx * ny, dz, vel.z)
 }

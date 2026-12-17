@@ -64,11 +64,10 @@
 //! ∂φ/∂τ + S(φ₀)(|∇φ| − 1) = 0
 //! ```
 //!
-//! where the smoothed sign function `S(φ₀) = φ₀ / √(φ₀² + Δx²)` ensures subcell
-//! resolution of the zero level set position.
-//!
-//! **Convergence**: The iteration converges exponentially when `∂τ ≤ 0.5 min(Δx,Δy,Δz)`,
-//! and the zero level set position is preserved to `O(Δx²)`.
+//! The discrete iteration uses the frozen sign away from anchors and fixes the interpolated grid-edge zero crossings
+//! using a common positive scaling on each connected crossing component.
+//! Non-anchor cells evolve with the Godunov Hamiltonian. Convergence is
+//! assessed by changes in the field rather than a continuous gradient identity.
 //!
 //! **Reference**: Sussman, M., Smereka, P. & Osher, S. (1994). "A level set approach
 //! for computing solutions to incompressible two-phase flow."
@@ -84,7 +83,12 @@
 //! 4. **Narrow Band**: Update index set of cells within `band_width` grid spacings
 //!    of the interface.
 
-use super::{advection, config::LevelSetConfig};
+use super::{
+    advection,
+    boundary::sample,
+    config::LevelSetConfig,
+    reinitialization::{FREE, anchor, convergence_band},
+};
 use crate::scalar;
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
@@ -106,7 +110,7 @@ pub struct LevelSetSolver<T: CfdScalar> {
     phi: Vec<T>,
     /// Previous timestep / working buffer for double-buffering
     phi_previous: Vec<T>,
-    /// Reinitialization reference buffer (stores φ₀ for S(φ₀) sign function)
+    /// Reinitialization reference buffer (stores anchored values and frozen phase signs)
     phi_reinit: Vec<T>,
     /// Velocity field
     velocity: Vec<Vector3<T>>,
@@ -114,6 +118,8 @@ pub struct LevelSetSolver<T: CfdScalar> {
     narrow_band: Vec<usize>,
     /// Time step counter
     time_step: usize,
+    /// Sweeps executed by the most recent reinitialization.
+    last_reinitialization_iterations: usize,
 }
 
 impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
@@ -146,11 +152,9 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
     /// - any of `nx`/`ny`/`nz` is zero (the WENO5-Z stencil and narrow-band
     ///   indexing assume at least one cell in each direction),
     /// - `dx`/`dy`/`dz` is non-finite or non-positive (the WENO5-Z
-    ///   reconstruction divides by Δx³, the Sussman reinitialization uses
-    ///   `Δx²` in the smoothed sign function, and the CFL bound at line 48
-    ///   uses `Δx`/`Δy`/`Δz`),
+    ///   reconstruction and reinitialization divide by cell spacing),
     /// - `config.cfl_number` is non-finite or non-positive (the reinitialization
-    ///   pseudo-time step is `Δτ = cfl * min(Δx,Δy,Δz)`),
+    ///   pseudo-time step is `Δτ = min(cfl, 0.5) * min(Δx,Δy,Δz) / 3`),
     /// - `config.tolerance` is non-finite or non-positive,
     /// - `config.band_width` is non-finite or non-positive when
     ///   `config.use_narrow_band` is enabled.
@@ -217,6 +221,7 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
             velocity: vec![Vector3::zeros(); grid_size],
             narrow_band: Vec::new(),
             time_step: 0,
+            last_reinitialization_iterations: 0,
         })
     }
 
@@ -254,6 +259,11 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
         self.velocity = velocity;
     }
 
+    /// Number of sweeps executed by the most recent reinitialization pass.
+    pub fn last_reinitialization_iterations(&self) -> usize {
+        self.last_reinitialization_iterations
+    }
+
     /// Get narrow band indices
     pub fn narrow_band(&self) -> &[usize] {
         &self.narrow_band
@@ -273,6 +283,10 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
     }
 
     /// Advance level set by one time step using WENO5-Z + SSPRK3 advection.
+    ///
+    /// All stored cells are physical cells. Missing axial stencil values are
+    /// linearly extrapolated from the current stage (constant for singleton axes).
+    /// This does not prescribe incoming phase values or a wall contact angle.
     ///
     /// # Errors
     ///
@@ -306,7 +320,11 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
             &self.phi_previous,
             &mut self.phi,
             &mut self.phi_reinit,
-        )?;
+        )
+        .inspect_err(|_| {
+            // Input validation happens before the stage writes either buffer.
+            std::mem::swap(&mut self.phi, &mut self.phi_previous);
+        })?;
 
         self.time_step += 1;
         if self.config.reinitialization_interval != 0
@@ -337,72 +355,76 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
     /// ```
     ///
     /// using the Godunov upwind Hamiltonian with first-order one-sided differences.
+    /// With fixed anchors, non-anchor cells use the frozen sign of the input
+    /// rather than a smoothed sign (which slows the propagation near zero).
     ///
-    /// # Theorem (Sussman reinitialization)
-    ///
-    /// If the initial zero level set is not modified and the PDE is marched
-    /// in pseudo-time τ to steady state, then the solution converges to the
-    /// signed distance function: |∇φ| = 1 everywhere, with the same zero
-    /// level set as φ₀.
-    ///
-    /// **Proof sketch**: The smoothed sign function
-    /// `S(φ₀) = φ₀ / √(φ₀² + Δx²)` vanishes at the interface, pinning it
-    /// in place. Away from the interface, the Godunov Hamiltonian propagates
-    /// information outward (S > 0) or inward (S < 0) until |∇φ| = 1.
+    /// The discrete interface is constrained at sign-changing grid edges:
+    /// each connected component of edge endpoints is scaled by a common
+    /// positive factor before the iteration. Exact zero nodes are fixed.
+    /// The continuous Eikonal residual is not a valid finite-grid stop test;
+    /// use mean normalized iterate change within two axial neighbor layers of
+    /// the fixed interface. Far-field distance accuracy is not a stop guarantee.
     fn reinitialize(&mut self) -> Result<()> {
-        let dx_min = scalar::min::<T>(scalar::min::<T>(self.dx, self.dy), self.dz);
+        self.last_reinitialization_iterations = 0;
         if self.config.max_iterations == 0 {
             return Ok(());
         }
 
-        let cfl = <T as FloatElement>::from_f64(self.config.cfl_number);
-        // Keep the previous default dtau = dx_min / 6.0 when cfl_number = 0.5.
+        let dx_min = scalar::min::<T>(scalar::min::<T>(self.dx, self.dy), self.dz);
+        let cfl = <T as FloatElement>::from_f64(self.config.cfl_number.min(0.5));
         let dtau = dx_min * cfl / <T as FloatElement>::from_f64(3.0);
         let tol = <T as FloatElement>::from_f64(self.config.tolerance);
+        let zero = scalar::zero::<T>();
+        let one = scalar::one::<T>();
 
-        // Store φ₀ for the sign function (must not be overwritten during iteration).
+        let anchors = anchor(
+            &mut self.phi,
+            [self.nx, self.ny, self.nz],
+            [self.dx, self.dy, self.dz],
+        );
+        if anchors.iter().all(|&a| a == FREE) {
+            return Ok(());
+        }
+        let band = convergence_band(&anchors, [self.nx, self.ny, self.nz]);
+        let free_in_band = band.iter().filter(|&&d| d == 1 || d == 2).count();
+        let band_count = <T as FloatElement>::from_f64(free_in_band.max(1) as f64);
         self.phi_reinit.copy_from_slice(&self.phi);
 
-        let max_iters = self.config.max_iterations;
-
-        for _ in 0..max_iters {
+        for _ in 0..self.config.max_iterations {
             std::mem::swap(&mut self.phi, &mut self.phi_previous);
-
-            let mut max_err = scalar::zero::<T>();
-
-            for k in 1..self.nz.saturating_sub(1) {
-                for j in 1..self.ny.saturating_sub(1) {
-                    for i in 1..self.nx.saturating_sub(1) {
+            let mut sum_change = zero;
+            for k in 0..self.nz {
+                for j in 0..self.ny {
+                    for i in 0..self.nx {
                         let idx = self.index(i, j, k);
-
-                        // S(φ₀) = φ₀ / √(φ₀² + Δx²)
-                        let phi0_val = self.phi_reinit[idx];
-                        let sign_phi =
-                            phi0_val / scalar::sqrt::<T>(phi0_val * phi0_val + dx_min * dx_min);
-
-                        let grad_mag = self.godunov_gradient_magnitude(i, j, k, sign_phi);
-
-                        self.phi[idx] = self.phi_previous[idx]
-                            - dtau * sign_phi * (grad_mag - scalar::one::<T>());
-
-                        let err = scalar::abs::<T>(grad_mag - scalar::one::<T>());
-                        if err > max_err {
-                            max_err = err;
+                        let old = self.phi_previous[idx];
+                        if anchors[idx] != FREE {
+                            self.phi[idx] = self.phi_reinit[idx];
+                            continue;
+                        }
+                        let reference = self.phi_reinit[idx];
+                        let sign = if reference > zero { one } else { -one };
+                        let grad = self.godunov_gradient_magnitude(i, j, k, sign);
+                        let candidate = old - dtau * sign * (grad - one);
+                        // Do not create an additional sign-changing edge.
+                        let next = if scalar::is_finite(candidate)
+                            && ((reference > zero && candidate > zero)
+                                || (reference < zero && candidate < zero))
+                        {
+                            candidate
+                        } else {
+                            old
+                        };
+                        self.phi[idx] = next;
+                        if band[idx] <= 2 {
+                            sum_change += scalar::abs(next - old) / dx_min;
                         }
                     }
                 }
             }
 
-            advection::copy_halo_between_buffers(
-                self.nx,
-                self.ny,
-                self.nz,
-                &self.phi_previous,
-                &mut self.phi,
-                1,
-            );
-
-            if max_err < tol {
+            self.last_reinitialization_iterations += 1;
+            if sum_change / band_count <= tol {
                 break;
             }
         }
@@ -426,27 +448,18 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
         let zero = scalar::zero::<T>();
         let idx = self.index(i, j, k);
 
-        // First-order one-sided differences from phi_previous
-        let dm_x = (self.phi_previous[idx]
-            - self.phi_previous[self.index(i.saturating_sub(1), j, k)])
-            / self.dx;
-        let dp_x = (self.phi_previous[self.index((i + 1).min(self.nx - 1), j, k)]
-            - self.phi_previous[idx])
-            / self.dx;
-
-        let dm_y = (self.phi_previous[idx]
-            - self.phi_previous[self.index(i, j.saturating_sub(1), k)])
-            / self.dy;
-        let dp_y = (self.phi_previous[self.index(i, (j + 1).min(self.ny - 1), k)]
-            - self.phi_previous[idx])
-            / self.dy;
-
-        let dm_z = (self.phi_previous[idx]
-            - self.phi_previous[self.index(i, j, k.saturating_sub(1))])
-            / self.dz;
-        let dp_z = (self.phi_previous[self.index(i, j, (k + 1).min(self.nz - 1))]
-            - self.phi_previous[idx])
-            / self.dz;
+        // All physical cells use the same stage-local axial closure.
+        let diff = |coord, extent, stride, h| {
+            let a = sample(&self.phi_previous, idx, coord, extent, stride, -1);
+            let b = sample(&self.phi_previous, idx, coord, extent, stride, 1);
+            (
+                (self.phi_previous[idx] - a) / h,
+                (b - self.phi_previous[idx]) / h,
+            )
+        };
+        let (dm_x, dp_x) = diff(i, self.nx, 1, self.dx);
+        let (dm_y, dp_y) = diff(j, self.ny, self.nx, self.dy);
+        let (dm_z, dp_z) = diff(k, self.nz, self.nx * self.ny, self.dz);
 
         let mut grad_sq = scalar::zero::<T>();
 
