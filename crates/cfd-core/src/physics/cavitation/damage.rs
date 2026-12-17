@@ -1,6 +1,6 @@
 //! Cavitation damage and erosion models.
 
-use aequitas::systems::si::quantities::{Frequency, Length, MassDensity, Pressure, Time, Velocity};
+use aequitas::systems::si::quantities::{Frequency, Length, MassDensity, Pressure, Velocity};
 use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 
@@ -32,36 +32,30 @@ impl<T: FloatElement + Copy> CavitationDamage<T> {
         }
     }
 
-    /// Calculate Mean Depth of Penetration Rate (MDPR)
-    /// Based on ASTM G32 standard and Plesset-Chapman erosion model
-    pub fn mdpr(
-        &self,
-        impact_pressure: Pressure<T>,
-        frequency: Frequency<T>,
-        exposure_time: Time<T>,
-    ) -> Velocity<T> {
-        // Plesset-Chapman model: MDPR = K * (P - P_th)^n * f^m * t
-        // where K is material-dependent erosion coefficient
-        // n ≈ 2.0-2.5 for most materials (pressure exponent)
-        // m ≈ 1.0 for frequency dependency
-
+    /// Mean depth of penetration **rate** (ASTM G32 / Plesset–Chapman).
+    ///
+    /// `MDPR = K · (P − P_th)^n · f`. `K` for steel is
+    /// [`EROSION_COEFFICIENT_STEEL`](super::constants::EROSION_COEFFICIENT_STEEL):
+    /// metres per pascal to the power `n` per cycle, so multiplying by the
+    /// collapse frequency (cycles per second) yields m/s. The exposure interval
+    /// is not an argument; the caller forms the depth increment with
+    /// `Velocity × Time → Length`.
+    pub fn mdpr(&self, impact_pressure: Pressure<T>, frequency: Frequency<T>) -> Velocity<T> {
         let impact_pressure = impact_pressure.into_base();
         let frequency = frequency.into_base();
-        let exposure_time = exposure_time.into_base();
         let threshold = self.fatigue_strength.into_base();
 
         if impact_pressure > threshold {
-            // Material-specific erosion coefficient from ASTM G32 data
-            // K varies from 1e-15 to 1e-11 m³/N²·Hz·s for different materials
+            // K · (ΔP)^n · f, left-associated exactly as the previous
+            // depth formula was before the trailing exposure time.
             let erosion_coefficient =
                 <T as FloatElement>::from_f64(super::constants::EROSION_COEFFICIENT_STEEL);
             let pressure_exponent =
                 <T as FloatElement>::from_f64(super::constants::EROSION_PRESSURE_EXPONENT);
 
-            // MDPR calculation with proper units
             let pressure_term =
                 <T as FloatElement>::powf(impact_pressure - threshold, pressure_exponent);
-            Velocity::from_base(erosion_coefficient * pressure_term * frequency * exposure_time)
+            Velocity::from_base(erosion_coefficient * pressure_term * frequency)
         } else {
             Velocity::from_base(<T as NumericElement>::ZERO)
         }
@@ -181,7 +175,9 @@ impl<T: FloatElement + Copy> CavitationDamage<T> {
 #[cfg(test)]
 mod tests {
     use super::CavitationDamage;
-    use aequitas::systems::si::quantities::{Length, MassDensity, Pressure, Velocity};
+    use aequitas::systems::si::quantities::{
+        Frequency, Length, MassDensity, Pressure, Time, Velocity,
+    };
 
     fn steel_like_damage() -> CavitationDamage<f64> {
         CavitationDamage {
@@ -218,6 +214,28 @@ mod tests {
         let expected = 1_000.0 * 1_500.0 * 1_500.0 * 1.0e-6 / 2.0e-6;
 
         assert!((pressure.into_base() - expected).abs() <= 1.0e-6);
+    }
+
+    #[test]
+    fn mdpr_is_a_rate_and_times_exposure_matches_the_previous_depth() {
+        let mut damage = steel_like_damage();
+        damage.fatigue_strength = Pressure::from_base(0.0);
+        let overpressure = Pressure::from_base(1.0e8);
+        let frequency = Frequency::from_base(1.0e4);
+        let rate = damage.mdpr(overpressure, frequency);
+
+        // K · (1e8 Pa)^2.25 · 10 kHz = 5e9 m/s with the shipped steel coefficient.
+        let expected_rate = 5.0e9;
+        assert!((rate.into_base() - expected_rate).abs() / expected_rate <= 1.0e-12);
+
+        let exposure = Time::from_base(1.0e-4);
+        let depth = rate * exposure;
+        let legacy_depth = 5.0e-13 * (1.0e8_f64).powf(2.25) * 1.0e4 * exposure.into_base();
+        assert!((depth.into_base() - legacy_depth).abs() <= 1.0e-6);
+        assert!((depth.into_base() - 5.0e5).abs() / 5.0e5 <= 1.0e-12);
+
+        let below = damage.mdpr(Pressure::from_base(-1.0), frequency);
+        assert_eq!((below * exposure).into_base(), 0.0);
     }
 
     #[test]

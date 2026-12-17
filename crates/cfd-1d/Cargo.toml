@@ -19,6 +19,7 @@ default = []
 [dependencies]
 electra-network = "0.9.5"
 aequitas = { workspace = true, features = ["serde"] }
+horae-time.workspace = true
 cfd-core.workspace = true
 cfd-math.workspace = true
 cfd-schematics.workspace = true

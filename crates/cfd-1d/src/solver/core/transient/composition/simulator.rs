@@ -13,6 +13,7 @@ use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::FluidTrait;
 use eunomia::{FloatElement, NumericElement};
+use horae::time::Instant;
 use petgraph::graph::NodeIndex;
 use petgraph::visit::EdgeRef;
 use std::collections::HashMap;
@@ -23,6 +24,13 @@ type CoupledBloodSnapshot<T, F> = (
     HashMap<usize, T>,
     Network<T, F>,
 );
+
+fn finite_instant<T: FloatElement>(seconds: T) -> Instant<T> {
+    match Instant::new(Time::from_base(seconds)) {
+        Ok(instant) => instant,
+        Err(error) => unreachable!("simulation timepoint must be finite: {error}"),
+    }
+}
 
 #[inline]
 fn scalar<T: FloatElement>(value: f64) -> T {
@@ -129,25 +137,25 @@ impl<T: CfdScalar + Copy + FloatElement> SimulationTimeConfig<T> {
     }
 
     /// Generate output snapshot timepoints in `[0, duration]`.
-    pub fn result_timepoints(&self) -> Result<Vec<Time<T>>> {
+    pub fn result_timepoints(&self) -> Result<Vec<Instant<T>>> {
         self.validate()?;
         Ok(
             Self::uniform_timepoints(self.duration.into_base(), self.result_time_step.into_base())
                 .into_iter()
-                .map(Time::from_base)
+                .map(finite_instant)
                 .collect(),
         )
     }
 
     /// Generate internal calculation timepoints in `[0, duration]`.
-    pub fn calculation_timepoints(&self) -> Result<Vec<Time<T>>> {
+    pub fn calculation_timepoints(&self) -> Result<Vec<Instant<T>>> {
         self.validate()?;
         Ok(Self::uniform_timepoints(
             self.duration.into_base(),
             self.calculation_time_step.into_base(),
         )
         .into_iter()
-        .map(Time::from_base)
+        .map(finite_instant)
         .collect())
     }
 
@@ -273,12 +281,15 @@ impl TransientCompositionSimulator {
             .collect()
     }
 
-    fn base_timepoints<T: CfdScalar + Copy>(timepoints: Vec<Time<T>>) -> Vec<T> {
-        timepoints.into_iter().map(Time::into_base).collect()
+    fn base_timepoints<T: CfdScalar + Copy + FloatElement>(timepoints: Vec<Instant<T>>) -> Vec<T> {
+        timepoints
+            .into_iter()
+            .map(|instant| instant.into_time().into_base())
+            .collect()
     }
 
-    fn typed_timepoints<T: CfdScalar + Copy>(timepoints: Vec<T>) -> Vec<Time<T>> {
-        timepoints.into_iter().map(Time::from_base).collect()
+    fn typed_timepoints<T: CfdScalar + Copy + FloatElement>(timepoints: Vec<T>) -> Vec<Instant<T>> {
+        timepoints.into_iter().map(finite_instant).collect()
     }
 
     /// Simulate transported blood hematocrit using canonical RBC/plasma mixture keys.
@@ -288,7 +299,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate(
             network,
@@ -304,7 +315,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_blood_hematocrit_with_edge_transport(network, events, timepoints)
     }
@@ -316,7 +327,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_blood_mixture_with_flow_events_and_edge_transport(
             network,
@@ -333,7 +344,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         config: BloodEdgeTransportConfig<T>,
     ) -> Result<Vec<CompositionState<T>>> {
         config.validate()?;
@@ -353,7 +364,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         flow_events: Vec<EdgeFlowEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_with_flow_events(
@@ -371,7 +382,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         flow_events: Vec<EdgeFlowEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_blood_hematocrit_with_flow_events_and_edge_transport(
@@ -389,7 +400,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         flow_events: Vec<EdgeFlowEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_blood_mixture_with_flow_events_and_edge_transport(
@@ -407,7 +418,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         flow_events: Vec<EdgeFlowEvent<T>>,
         config: BloodEdgeTransportConfig<T>,
     ) -> Result<Vec<CompositionState<T>>> {
@@ -428,7 +439,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_with_pressure_events(
@@ -446,7 +457,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_blood_mixture_with_pressure_events_and_edge_transport(
@@ -464,7 +475,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
         config: BloodEdgeTransportConfig<T>,
     ) -> Result<Vec<CompositionState<T>>> {
@@ -500,7 +511,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_blood_mixture_with_coupled_pressure_events(
@@ -518,7 +529,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_blood_mixture_with_coupled_pressure_events_and_edge_transport(
@@ -536,7 +547,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         events: Vec<InletHematocritEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
         config: BloodEdgeTransportConfig<T>,
     ) -> Result<Vec<CompositionState<T>>> {
@@ -591,10 +602,10 @@ impl TransientCompositionSimulator {
         let mut internal_timepoints = Self::base_timepoints(result_timepoints.clone());
         internal_timepoints.extend(Self::base_timepoints(timing.calculation_timepoints()?));
         for event in &events {
-            if event.time.into_base() >= T::ZERO
-                && event.time.into_base() <= timing.duration.into_base()
+            if event.time.into_time().into_base() >= T::ZERO
+                && event.time.into_time().into_base() <= timing.duration.into_base()
             {
-                internal_timepoints.push(event.time.into_base());
+                internal_timepoints.push(event.time.into_time().into_base());
             }
         }
         let tolerance = scalar::<T>(1.0e-12);
@@ -626,10 +637,10 @@ impl TransientCompositionSimulator {
         let mut internal_timepoints = Self::base_timepoints(result_timepoints.clone());
         internal_timepoints.extend(Self::base_timepoints(timing.calculation_timepoints()?));
         for event in &events {
-            if event.time.into_base() >= T::ZERO
-                && event.time.into_base() <= timing.duration.into_base()
+            if event.time.into_time().into_base() >= T::ZERO
+                && event.time.into_time().into_base() <= timing.duration.into_base()
             {
-                internal_timepoints.push(event.time.into_base());
+                internal_timepoints.push(event.time.into_time().into_base());
             }
         }
         let tolerance = scalar::<T>(1.0e-12);
@@ -664,14 +675,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         pressure_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         timepoints.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -720,6 +733,7 @@ impl TransientCompositionSimulator {
         while *composition_event_cursor < composition_events.len()
             && composition_events[*composition_event_cursor]
                 .time
+                .into_time()
                 .into_base()
                 <= time
         {
@@ -729,7 +743,11 @@ impl TransientCompositionSimulator {
         }
 
         while *pressure_event_cursor < pressure_events.len()
-            && pressure_events[*pressure_event_cursor].time.into_base() <= time
+            && pressure_events[*pressure_event_cursor]
+                .time
+                .into_time()
+                .into_base()
+                <= time
         {
             let pressure_event = &pressure_events[*pressure_event_cursor];
             working_network.set_pressure(
@@ -803,7 +821,7 @@ impl TransientCompositionSimulator {
         Ok((
             working_network,
             CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures: current_node_mixtures,
                 edge_mixtures: current_edge_mixtures,
                 edge_flow_rates: Self::typed_flow_rates(&reported_flow_rates),
@@ -829,14 +847,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         flow_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
@@ -845,9 +865,13 @@ impl TransientCompositionSimulator {
         internal_timepoints.extend(
             composition_events
                 .iter()
-                .map(|event| event.time.into_base()),
+                .map(|event| event.time.into_time().into_base()),
         );
-        internal_timepoints.extend(flow_events.iter().map(|event| event.time.into_base()));
+        internal_timepoints.extend(
+            flow_events
+                .iter()
+                .map(|event| event.time.into_time().into_base()),
+        );
         let tolerance = scalar::<T>(1.0e-12);
         let merged_timepoints = Self::sort_unique_timepoints(internal_timepoints, tolerance);
 
@@ -861,14 +885,18 @@ impl TransientCompositionSimulator {
         let mut current_flow_rates = HashMap::with_capacity(network.edge_count());
 
         while event_cursor < composition_events.len()
-            && composition_events[event_cursor].time.into_base() <= previous_time
+            && composition_events[event_cursor]
+                .time
+                .into_time()
+                .into_base()
+                <= previous_time
         {
             let event = &composition_events[event_cursor];
             active_inlet_mixtures.insert(event.node_index, event.mixture.clone());
             event_cursor += 1;
         }
         while flow_event_cursor < flow_events.len()
-            && flow_events[flow_event_cursor].time.into_base() <= previous_time
+            && flow_events[flow_event_cursor].time.into_time().into_base() <= previous_time
         {
             let event = &flow_events[flow_event_cursor];
             active_flow_overrides.insert(event.edge_index, event.flow_rate.into_base());
@@ -894,7 +922,7 @@ impl TransientCompositionSimulator {
             &previous_edge_mixtures,
         );
         states.push(CompositionState {
-            time: Time::from_base(previous_time),
+            time: finite_instant(previous_time),
             node_mixtures: current_node_mixtures.clone(),
             edge_mixtures: current_edge_snapshot.clone(),
             edge_flow_rates: Self::typed_flow_rates(&previous_flow_rates),
@@ -911,14 +939,18 @@ impl TransientCompositionSimulator {
             );
 
             while event_cursor < composition_events.len()
-                && composition_events[event_cursor].time.into_base() <= time
+                && composition_events[event_cursor]
+                    .time
+                    .into_time()
+                    .into_base()
+                    <= time
             {
                 let event = &composition_events[event_cursor];
                 active_inlet_mixtures.insert(event.node_index, event.mixture.clone());
                 event_cursor += 1;
             }
             while flow_event_cursor < flow_events.len()
-                && flow_events[flow_event_cursor].time.into_base() <= time
+                && flow_events[flow_event_cursor].time.into_time().into_base() <= time
             {
                 let event = &flow_events[flow_event_cursor];
                 active_flow_overrides.insert(event.edge_index, event.flow_rate.into_base());
@@ -943,7 +975,7 @@ impl TransientCompositionSimulator {
                 &transported_edge_mixtures,
             );
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures: current_node_mixtures.clone(),
                 edge_mixtures: current_edge_snapshot.clone(),
                 edge_flow_rates: Self::typed_flow_rates(&current_flow_rates),
@@ -976,14 +1008,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         flow_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
@@ -992,9 +1026,13 @@ impl TransientCompositionSimulator {
         internal_timepoints.extend(
             composition_events
                 .iter()
-                .map(|event| event.time.into_base()),
+                .map(|event| event.time.into_time().into_base()),
         );
-        internal_timepoints.extend(flow_events.iter().map(|event| event.time.into_base()));
+        internal_timepoints.extend(
+            flow_events
+                .iter()
+                .map(|event| event.time.into_time().into_base()),
+        );
         let tolerance = scalar::<T>(1.0e-12);
         let merged_timepoints = Self::sort_unique_timepoints(internal_timepoints, tolerance);
 
@@ -1008,14 +1046,18 @@ impl TransientCompositionSimulator {
         let mut current_flow_rates = HashMap::with_capacity(network.edge_count());
 
         while event_cursor < composition_events.len()
-            && composition_events[event_cursor].time.into_base() <= previous_time
+            && composition_events[event_cursor]
+                .time
+                .into_time()
+                .into_base()
+                <= previous_time
         {
             let event = &composition_events[event_cursor];
             active_inlet_mixtures.insert(event.node_index, event.mixture.clone());
             event_cursor += 1;
         }
         while flow_event_cursor < flow_events.len()
-            && flow_events[flow_event_cursor].time.into_base() <= previous_time
+            && flow_events[flow_event_cursor].time.into_time().into_base() <= previous_time
         {
             let event = &flow_events[flow_event_cursor];
             active_flow_overrides.insert(event.edge_index, event.flow_rate.into_base());
@@ -1041,7 +1083,7 @@ impl TransientCompositionSimulator {
             &previous_segment_state,
         );
         states.push(CompositionState {
-            time: Time::from_base(previous_time),
+            time: finite_instant(previous_time),
             node_mixtures: current_node_mixtures.clone(),
             edge_mixtures: current_edge_snapshot.clone(),
             edge_flow_rates: Self::typed_flow_rates(&previous_flow_rates),
@@ -1066,14 +1108,18 @@ impl TransientCompositionSimulator {
             )?;
 
             while event_cursor < composition_events.len()
-                && composition_events[event_cursor].time.into_base() <= time
+                && composition_events[event_cursor]
+                    .time
+                    .into_time()
+                    .into_base()
+                    <= time
             {
                 let event = &composition_events[event_cursor];
                 active_inlet_mixtures.insert(event.node_index, event.mixture.clone());
                 event_cursor += 1;
             }
             while flow_event_cursor < flow_events.len()
-                && flow_events[flow_event_cursor].time.into_base() <= time
+                && flow_events[flow_event_cursor].time.into_time().into_base() <= time
             {
                 let event = &flow_events[flow_event_cursor];
                 active_flow_overrides.insert(event.edge_index, event.flow_rate.into_base());
@@ -1098,7 +1144,7 @@ impl TransientCompositionSimulator {
                 &transported_segment_state,
             );
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures: current_node_mixtures.clone(),
                 edge_mixtures: current_edge_snapshot.clone(),
                 edge_flow_rates: Self::typed_flow_rates(&current_flow_rates),
@@ -1130,14 +1176,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         pressure_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
@@ -1146,9 +1194,13 @@ impl TransientCompositionSimulator {
         internal_timepoints.extend(
             composition_events
                 .iter()
-                .map(|event| event.time.into_base()),
+                .map(|event| event.time.into_time().into_base()),
         );
-        internal_timepoints.extend(pressure_events.iter().map(|event| event.time.into_base()));
+        internal_timepoints.extend(
+            pressure_events
+                .iter()
+                .map(|event| event.time.into_time().into_base()),
+        );
         let tolerance = scalar::<T>(1.0e-12);
         let merged_timepoints = Self::sort_unique_timepoints(internal_timepoints, tolerance);
 
@@ -1164,6 +1216,7 @@ impl TransientCompositionSimulator {
         while composition_event_cursor < composition_events.len()
             && composition_events[composition_event_cursor]
                 .time
+                .into_time()
                 .into_base()
                 <= previous_time
         {
@@ -1172,7 +1225,11 @@ impl TransientCompositionSimulator {
             composition_event_cursor += 1;
         }
         while pressure_event_cursor < pressure_events.len()
-            && pressure_events[pressure_event_cursor].time.into_base() <= previous_time
+            && pressure_events[pressure_event_cursor]
+                .time
+                .into_time()
+                .into_base()
+                <= previous_time
         {
             let event = &pressure_events[pressure_event_cursor];
             working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1196,7 +1253,7 @@ impl TransientCompositionSimulator {
             &previous_edge_mixtures,
         );
         states.push(CompositionState {
-            time: Time::from_base(previous_time),
+            time: finite_instant(previous_time),
             node_mixtures: current_node_mixtures.clone(),
             edge_mixtures: current_edge_snapshot,
             edge_flow_rates: Self::typed_flow_rates(&previous_flow_rates),
@@ -1215,6 +1272,7 @@ impl TransientCompositionSimulator {
             while composition_event_cursor < composition_events.len()
                 && composition_events[composition_event_cursor]
                     .time
+                    .into_time()
                     .into_base()
                     <= time
             {
@@ -1223,7 +1281,11 @@ impl TransientCompositionSimulator {
                 composition_event_cursor += 1;
             }
             while pressure_event_cursor < pressure_events.len()
-                && pressure_events[pressure_event_cursor].time.into_base() <= time
+                && pressure_events[pressure_event_cursor]
+                    .time
+                    .into_time()
+                    .into_base()
+                    <= time
             {
                 let event = &pressure_events[pressure_event_cursor];
                 working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1245,7 +1307,7 @@ impl TransientCompositionSimulator {
                 &transported_edge_mixtures,
             );
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures: current_node_mixtures.clone(),
                 edge_mixtures: current_edge_snapshot,
                 edge_flow_rates: Self::typed_flow_rates(&current_flow_rates),
@@ -1278,14 +1340,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         pressure_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
@@ -1294,9 +1358,13 @@ impl TransientCompositionSimulator {
         internal_timepoints.extend(
             composition_events
                 .iter()
-                .map(|event| event.time.into_base()),
+                .map(|event| event.time.into_time().into_base()),
         );
-        internal_timepoints.extend(pressure_events.iter().map(|event| event.time.into_base()));
+        internal_timepoints.extend(
+            pressure_events
+                .iter()
+                .map(|event| event.time.into_time().into_base()),
+        );
         let tolerance = scalar::<T>(1.0e-12);
         let merged_timepoints = Self::sort_unique_timepoints(internal_timepoints, tolerance);
 
@@ -1313,6 +1381,7 @@ impl TransientCompositionSimulator {
         while composition_event_cursor < composition_events.len()
             && composition_events[composition_event_cursor]
                 .time
+                .into_time()
                 .into_base()
                 <= previous_time
         {
@@ -1321,7 +1390,11 @@ impl TransientCompositionSimulator {
             composition_event_cursor += 1;
         }
         while pressure_event_cursor < pressure_events.len()
-            && pressure_events[pressure_event_cursor].time.into_base() <= previous_time
+            && pressure_events[pressure_event_cursor]
+                .time
+                .into_time()
+                .into_base()
+                <= previous_time
         {
             let event = &pressure_events[pressure_event_cursor];
             working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1345,7 +1418,7 @@ impl TransientCompositionSimulator {
             &previous_segment_state,
         );
         states.push(CompositionState {
-            time: Time::from_base(previous_time),
+            time: finite_instant(previous_time),
             node_mixtures: current_node_mixtures.clone(),
             edge_mixtures: current_edge_snapshot.clone(),
             edge_flow_rates: Self::typed_flow_rates(&previous_flow_rates),
@@ -1372,6 +1445,7 @@ impl TransientCompositionSimulator {
             while composition_event_cursor < composition_events.len()
                 && composition_events[composition_event_cursor]
                     .time
+                    .into_time()
                     .into_base()
                     <= time
             {
@@ -1380,7 +1454,11 @@ impl TransientCompositionSimulator {
                 composition_event_cursor += 1;
             }
             while pressure_event_cursor < pressure_events.len()
-                && pressure_events[pressure_event_cursor].time.into_base() <= time
+                && pressure_events[pressure_event_cursor]
+                    .time
+                    .into_time()
+                    .into_base()
+                    <= time
             {
                 let event = &pressure_events[pressure_event_cursor];
                 working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1402,7 +1480,7 @@ impl TransientCompositionSimulator {
                 &transported_segment_state,
             );
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures: current_node_mixtures.clone(),
                 edge_mixtures: current_edge_snapshot.clone(),
                 edge_flow_rates: Self::typed_flow_rates(&current_flow_rates),
@@ -1434,14 +1512,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         pressure_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
@@ -1450,9 +1530,13 @@ impl TransientCompositionSimulator {
         internal_timepoints.extend(
             composition_events
                 .iter()
-                .map(|event| event.time.into_base()),
+                .map(|event| event.time.into_time().into_base()),
         );
-        internal_timepoints.extend(pressure_events.iter().map(|event| event.time.into_base()));
+        internal_timepoints.extend(
+            pressure_events
+                .iter()
+                .map(|event| event.time.into_time().into_base()),
+        );
         let tolerance = scalar::<T>(1.0e-12);
         let merged_timepoints = Self::sort_unique_timepoints(internal_timepoints, tolerance);
 
@@ -1469,6 +1553,7 @@ impl TransientCompositionSimulator {
         while composition_event_cursor < composition_events.len()
             && composition_events[composition_event_cursor]
                 .time
+                .into_time()
                 .into_base()
                 <= previous_time
         {
@@ -1477,7 +1562,11 @@ impl TransientCompositionSimulator {
             composition_event_cursor += 1;
         }
         while pressure_event_cursor < pressure_events.len()
-            && pressure_events[pressure_event_cursor].time.into_base() <= previous_time
+            && pressure_events[pressure_event_cursor]
+                .time
+                .into_time()
+                .into_base()
+                <= previous_time
         {
             let event = &pressure_events[pressure_event_cursor];
             working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1499,7 +1588,7 @@ impl TransientCompositionSimulator {
         )?;
         working_network = resolved_network;
         states.push(CompositionState {
-            time: Time::from_base(previous_time),
+            time: finite_instant(previous_time),
             node_mixtures: current_node_mixtures.clone(),
             edge_mixtures: current_edge_snapshot.clone(),
             edge_flow_rates: Self::typed_flow_rates(&previous_flow_rates),
@@ -1518,6 +1607,7 @@ impl TransientCompositionSimulator {
             while composition_event_cursor < composition_events.len()
                 && composition_events[composition_event_cursor]
                     .time
+                    .into_time()
                     .into_base()
                     <= time
             {
@@ -1526,7 +1616,11 @@ impl TransientCompositionSimulator {
                 composition_event_cursor += 1;
             }
             while pressure_event_cursor < pressure_events.len()
-                && pressure_events[pressure_event_cursor].time.into_base() <= time
+                && pressure_events[pressure_event_cursor]
+                    .time
+                    .into_time()
+                    .into_base()
+                    <= time
             {
                 let event = &pressure_events[pressure_event_cursor];
                 working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1546,7 +1640,7 @@ impl TransientCompositionSimulator {
             current_node_mixtures = resolved_nodes;
             current_edge_snapshot = resolved_edges;
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures: current_node_mixtures.clone(),
                 edge_mixtures: current_edge_snapshot.clone(),
                 edge_flow_rates: Self::typed_flow_rates(&current_flow_rates),
@@ -1579,14 +1673,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         pressure_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
@@ -1595,9 +1691,13 @@ impl TransientCompositionSimulator {
         internal_timepoints.extend(
             composition_events
                 .iter()
-                .map(|event| event.time.into_base()),
+                .map(|event| event.time.into_time().into_base()),
         );
-        internal_timepoints.extend(pressure_events.iter().map(|event| event.time.into_base()));
+        internal_timepoints.extend(
+            pressure_events
+                .iter()
+                .map(|event| event.time.into_time().into_base()),
+        );
         let tolerance = scalar::<T>(1.0e-12);
         let merged_timepoints = Self::sort_unique_timepoints(internal_timepoints, tolerance);
 
@@ -1615,6 +1715,7 @@ impl TransientCompositionSimulator {
         while composition_event_cursor < composition_events.len()
             && composition_events[composition_event_cursor]
                 .time
+                .into_time()
                 .into_base()
                 <= previous_time
         {
@@ -1623,7 +1724,11 @@ impl TransientCompositionSimulator {
             composition_event_cursor += 1;
         }
         while pressure_event_cursor < pressure_events.len()
-            && pressure_events[pressure_event_cursor].time.into_base() <= previous_time
+            && pressure_events[pressure_event_cursor]
+                .time
+                .into_time()
+                .into_base()
+                <= previous_time
         {
             let event = &pressure_events[pressure_event_cursor];
             working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1645,7 +1750,7 @@ impl TransientCompositionSimulator {
         )?;
         working_network = resolved_network;
         states.push(CompositionState {
-            time: Time::from_base(previous_time),
+            time: finite_instant(previous_time),
             node_mixtures: current_node_mixtures.clone(),
             edge_mixtures: current_edge_snapshot.clone(),
             edge_flow_rates: Self::typed_flow_rates(&previous_flow_rates),
@@ -1672,6 +1777,7 @@ impl TransientCompositionSimulator {
             while composition_event_cursor < composition_events.len()
                 && composition_events[composition_event_cursor]
                     .time
+                    .into_time()
                     .into_base()
                     <= time
             {
@@ -1680,7 +1786,11 @@ impl TransientCompositionSimulator {
                 composition_event_cursor += 1;
             }
             while pressure_event_cursor < pressure_events.len()
-                && pressure_events[pressure_event_cursor].time.into_base() <= time
+                && pressure_events[pressure_event_cursor]
+                    .time
+                    .into_time()
+                    .into_base()
+                    <= time
             {
                 let event = &pressure_events[pressure_event_cursor];
                 working_network.set_pressure(NodeIndex::new(event.node_index), event.pressure);
@@ -1700,7 +1810,7 @@ impl TransientCompositionSimulator {
             current_node_mixtures = resolved_nodes;
             current_edge_snapshot = resolved_edges;
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures: current_node_mixtures.clone(),
                 edge_mixtures: current_edge_snapshot.clone(),
                 edge_flow_rates: Self::typed_flow_rates(&current_flow_rates),
@@ -1732,10 +1842,10 @@ impl TransientCompositionSimulator {
         all_timepoints.extend(Self::base_timepoints(calculation_timepoints));
 
         for event in &events {
-            if event.time.into_base() >= T::ZERO
-                && event.time.into_base() <= timing.duration.into_base()
+            if event.time.into_time().into_base() >= T::ZERO
+                && event.time.into_time().into_base() <= timing.duration.into_base()
             {
-                all_timepoints.push(event.time.into_base());
+                all_timepoints.push(event.time.into_time().into_base());
             }
         }
 
@@ -1758,7 +1868,7 @@ impl TransientCompositionSimulator {
     pub fn simulate<T: CfdScalar + Copy + FloatElement, F: FluidTrait<T> + Clone>(
         network: &Network<T, F>,
         events: Vec<InletCompositionEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         Self::simulate_with_flow_events(network, events, timepoints, Vec::new())
     }
@@ -1770,7 +1880,7 @@ impl TransientCompositionSimulator {
     >(
         network: &Network<T, F>,
         mut events: Vec<InletCompositionEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         mut flow_events: Vec<EdgeFlowEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         let mut timepoints = Self::base_timepoints(timepoints);
@@ -1782,14 +1892,16 @@ impl TransientCompositionSimulator {
 
         events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         flow_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         timepoints.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -1802,14 +1914,16 @@ impl TransientCompositionSimulator {
         let mut effective_flow_rates = HashMap::with_capacity(network.edge_count());
 
         for &time in &timepoints {
-            while event_cursor < events.len() && events[event_cursor].time.into_base() <= time {
+            while event_cursor < events.len()
+                && events[event_cursor].time.into_time().into_base() <= time
+            {
                 let event = &events[event_cursor];
                 active_inlet_mixtures.insert(event.node_index, event.mixture.clone());
                 event_cursor += 1;
             }
 
             while flow_event_cursor < flow_events.len()
-                && flow_events[flow_event_cursor].time.into_base() <= time
+                && flow_events[flow_event_cursor].time.into_time().into_base() <= time
             {
                 let flow_event = &flow_events[flow_event_cursor];
                 active_flow_overrides
@@ -1829,7 +1943,7 @@ impl TransientCompositionSimulator {
                 Self::compute_edge_mixtures(network, &node_mixtures, &effective_flow_rates);
 
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures,
                 edge_mixtures,
                 edge_flow_rates: Self::typed_flow_rates(&effective_flow_rates),
@@ -1847,7 +1961,7 @@ impl TransientCompositionSimulator {
     pub fn simulate_with_pressure_events<T: CfdScalar, F: FluidTrait<T> + Clone>(
         network: &Network<T, F>,
         mut composition_events: Vec<InletCompositionEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         mut pressure_events: Vec<PressureBoundaryEvent<T>>,
     ) -> Result<Vec<CompositionState<T>>> {
         let mut timepoints = Self::base_timepoints(timepoints);
@@ -1859,14 +1973,16 @@ impl TransientCompositionSimulator {
 
         composition_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         pressure_events.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         timepoints.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -1884,6 +2000,7 @@ impl TransientCompositionSimulator {
             while composition_event_cursor < composition_events.len()
                 && composition_events[composition_event_cursor]
                     .time
+                    .into_time()
                     .into_base()
                     <= time
             {
@@ -1893,7 +2010,11 @@ impl TransientCompositionSimulator {
             }
 
             while pressure_event_cursor < pressure_events.len()
-                && pressure_events[pressure_event_cursor].time.into_base() <= time
+                && pressure_events[pressure_event_cursor]
+                    .time
+                    .into_time()
+                    .into_base()
+                    <= time
             {
                 let pressure_event = &pressure_events[pressure_event_cursor];
                 working_network.set_pressure(
@@ -1918,7 +2039,7 @@ impl TransientCompositionSimulator {
             );
 
             states.push(CompositionState {
-                time: Time::from_base(time),
+                time: finite_instant(time),
                 node_mixtures,
                 edge_mixtures,
                 edge_flow_rates: Self::typed_flow_rates(&effective_flow_rates),
@@ -2105,14 +2226,18 @@ impl TransientCompositionSimulator {
 
         for target_time in target_timepoints {
             if let Some(last_index) = last_matched_index
-                && Self::times_close(sampled[last_index].time.into_base(), target_time, tolerance)
+                && Self::times_close(
+                    sampled[last_index].time.into_time().into_base(),
+                    target_time,
+                    tolerance,
+                )
             {
                 sampled.push(sampled[last_index].clone());
                 continue;
             }
 
             while let Some(state) = current_state.as_ref() {
-                if state.time.into_base() + tolerance < target_time {
+                if state.time.into_time().into_base() + tolerance < target_time {
                     current_state = state_iter.next();
                 } else {
                     break;
@@ -2124,7 +2249,7 @@ impl TransientCompositionSimulator {
                     "Failed to sample one or more transient composition timepoints".to_string(),
                 ));
             };
-            if !Self::times_close(state.time.into_base(), target_time, tolerance) {
+            if !Self::times_close(state.time.into_time().into_base(), target_time, tolerance) {
                 return Err(Error::InvalidInput(
                     "Failed to sample one or more transient composition timepoints".to_string(),
                 ));

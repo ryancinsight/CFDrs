@@ -1035,8 +1035,8 @@ fn test_k_epsilon_dissipation_rate() {
     model.initialize_state_exact(vec![1.0; n], vec![eps_val; n]);
 
     let eps = model.dissipation_rate(&flow);
-    for &e in &eps {
-        assert_relative_eq!(e, eps_val, epsilon = 1e-14);
+    for e in &eps {
+        assert_relative_eq!(e.into_base(), eps_val, epsilon = 1e-14);
     }
 }
 

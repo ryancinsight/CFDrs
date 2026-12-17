@@ -768,12 +768,10 @@ impl CavitationVofSolver {
                             .into_base()
                             * bubble_population;
 
-                        let erosion_rate = damage_model.mdpr(
-                            impact_pressure,
-                            Frequency::from_base(impact_frequency),
-                            Time::from_base(dt),
-                        );
-                        damage_data[field_idx] += erosion_rate.into_base() * void_fraction;
+                        let erosion_rate = damage_model
+                            .mdpr(impact_pressure, Frequency::from_base(impact_frequency));
+                        let depth = erosion_rate * Time::from_base(dt);
+                        damage_data[field_idx] += depth.into_base() * void_fraction;
                     }
                 }
             }

@@ -15,6 +15,7 @@ categories = ["science", "mathematics"]
 [dependencies]
 aequitas.workspace = true
 cfd-core.workspace = true
+horae-time.workspace = true
 eunomia.workspace = true
 leto.workspace = true
 leto-ops.workspace = true

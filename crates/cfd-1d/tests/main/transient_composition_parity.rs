@@ -10,6 +10,7 @@ use cfd_1d::solver::core::{
     MixtureComposition, PressureBoundaryEvent, SimulationTimeConfig, TransientCompositionSimulator,
 };
 use cfd_1d::{ChannelGeometry, CrossSection, SurfaceProperties, Wettability};
+use horae::time::Instant;
 use std::collections::HashMap;
 
 fn mixture(pairs: &[(i32, f64)]) -> MixtureComposition<f64> {
@@ -35,8 +36,12 @@ fn time(value: f64) -> Time<f64> {
     Time::from_base(value)
 }
 
-fn timepoints(values: &[f64]) -> Vec<Time<f64>> {
-    values.iter().copied().map(time).collect()
+fn instant(value: f64) -> Instant<f64> {
+    Instant::new(Time::from_base(value)).expect("finite test instant")
+}
+
+fn timepoints(values: &[f64]) -> Vec<Instant<f64>> {
+    values.iter().copied().map(instant).collect()
 }
 
 fn flow(value: f64) -> VolumetricFlowRate<f64> {
@@ -69,12 +74,12 @@ fn switches_inlet_mixture_over_time() {
 
     let events = vec![
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             mixture: mixture(&[(1, 1.0)]),
         },
         InletCompositionEvent {
-            time: time(2.0),
+            time: instant(2.0),
             node_index: inlet.index(),
             mixture: mixture(&[(2, 1.0)]),
         },
@@ -117,12 +122,12 @@ fn mixes_two_inlet_streams_at_junction() {
 
     let events = vec![
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             mixture: mixture(&[(10, 1.0)]),
         },
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             mixture: mixture(&[(20, 1.0)]),
         },
@@ -148,27 +153,27 @@ fn timing_config_generates_expected_result_timepoints() {
     let points = config.result_timepoints().expect("result points");
 
     assert_eq!(points.len(), 4);
-    assert!((points[0].into_base() - 0.0).abs() < 1e-12);
-    assert!((points[1].into_base() - 0.4).abs() < 1e-12);
-    assert!((points[2].into_base() - 0.8).abs() < 1e-12);
-    assert!((points[3].into_base() - 1.0).abs() < 1e-12);
+    assert!((points[0].into_time().into_base() - 0.0).abs() < 1e-12);
+    assert!((points[1].into_time().into_base() - 0.4).abs() < 1e-12);
+    assert!((points[2].into_time().into_base() - 0.8).abs() < 1e-12);
+    assert!((points[3].into_time().into_base() - 1.0).abs() < 1e-12);
 }
 
 #[test]
 fn typed_composition_control_metrics_preserve_values() {
     let timing = SimulationTimeConfig::new(time(2.0), time(0.5), time(0.1));
     let hematocrit_event = InletHematocritEvent {
-        time: time(0.25),
+        time: instant(0.25),
         node_index: 0,
         hematocrit: fraction(0.45),
     };
     let flow_event = EdgeFlowEvent {
-        time: time(0.5),
+        time: instant(0.5),
         edge_index: 1,
         flow_rate: flow(2.5),
     };
     let pressure_event = PressureBoundaryEvent {
-        time: time(0.75),
+        time: instant(0.75),
         node_index: 0,
         pressure: pressure(12.0),
     };
@@ -195,12 +200,12 @@ fn simulate_with_time_config_samples_result_grid_and_switches_events() {
 
     let events = vec![
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             mixture: mixture(&[(1, 1.0)]),
         },
         InletCompositionEvent {
-            time: time(0.5),
+            time: instant(0.5),
             node_index: inlet.index(),
             mixture: mixture(&[(2, 1.0)]),
         },
@@ -211,11 +216,11 @@ fn simulate_with_time_config_samples_result_grid_and_switches_events() {
         .expect("simulate");
 
     assert_eq!(states.len(), 5);
-    assert!((states[0].time.into_base() - 0.0).abs() < 1e-12);
-    assert!((states[1].time.into_base() - 0.25).abs() < 1e-12);
-    assert!((states[2].time.into_base() - 0.5).abs() < 1e-12);
-    assert!((states[3].time.into_base() - 0.75).abs() < 1e-12);
-    assert!((states[4].time.into_base() - 1.0).abs() < 1e-12);
+    assert!((states[0].time.into_time().into_base() - 0.0).abs() < 1e-12);
+    assert!((states[1].time.into_time().into_base() - 0.25).abs() < 1e-12);
+    assert!((states[2].time.into_time().into_base() - 0.5).abs() < 1e-12);
+    assert!((states[3].time.into_time().into_base() - 0.75).abs() < 1e-12);
+    assert!((states[4].time.into_time().into_base() - 1.0).abs() < 1e-12);
 
     let before_switch = states[1]
         .edge_mixtures
@@ -243,7 +248,7 @@ fn duplicate_requested_timepoints_are_sampled_consistently() {
     network.set_flow_rate(edge, VolumetricFlowRate::from_base(1.0));
 
     let events = vec![InletHematocritEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         hematocrit: fraction(0.45),
     }];
@@ -256,8 +261,8 @@ fn duplicate_requested_timepoints_are_sampled_consistently() {
     .expect("simulate duplicate timepoints");
 
     assert_eq!(states.len(), 4);
-    assert!((states[1].time.into_base() - 0.5).abs() < 1.0e-12);
-    assert!((states[2].time.into_base() - 0.5).abs() < 1.0e-12);
+    assert!((states[1].time.into_time().into_base() - 0.5).abs() < 1.0e-12);
+    assert!((states[2].time.into_time().into_base() - 0.5).abs() < 1.0e-12);
 
     let hct_1 = states[1]
         .edge_hematocrit(edge.index())
@@ -291,12 +296,12 @@ fn edge_average_concentrations_query_matches_snapshot_mixture() {
 
     let events = vec![
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             mixture: mixture(&[(10, 1.0)]),
         },
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             mixture: mixture(&[(20, 1.0)]),
         },
@@ -325,7 +330,7 @@ fn edge_average_concentrations_query_returns_none_for_missing_edge() {
     network.set_flow_rate(edge, VolumetricFlowRate::from_base(1.0));
 
     let events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: mixture(&[(1, 1.0)]),
     }];
@@ -360,12 +365,12 @@ fn scheduled_flow_events_update_mixture_distribution_over_time() {
 
     let composition_events = vec![
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             mixture: mixture(&[(10, 1.0)]),
         },
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             mixture: mixture(&[(20, 1.0)]),
         },
@@ -373,17 +378,17 @@ fn scheduled_flow_events_update_mixture_distribution_over_time() {
 
     let flow_events = vec![
         EdgeFlowEvent {
-            time: time(1.0),
+            time: instant(1.0),
             edge_index: e1.index(),
             flow_rate: flow(1.0),
         },
         EdgeFlowEvent {
-            time: time(1.0),
+            time: instant(1.0),
             edge_index: e2.index(),
             flow_rate: flow(3.0),
         },
         EdgeFlowEvent {
-            time: time(1.0),
+            time: instant(1.0),
             edge_index: e3.index(),
             flow_rate: flow(4.0),
         },
@@ -430,12 +435,12 @@ fn scheduled_pressure_events_resolve_flows_and_update_mixture_distribution() {
 
     let composition_events = vec![
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             mixture: mixture(&[(10, 1.0)]),
         },
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             mixture: mixture(&[(20, 1.0)]),
         },
@@ -443,22 +448,22 @@ fn scheduled_pressure_events_resolve_flows_and_update_mixture_distribution() {
 
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             pressure: pressure(2.5),
         },
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             pressure: pressure(2.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: in1.index(),
             pressure: pressure(2.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: in2.index(),
             pressure: pressure(2.5),
         },
@@ -499,12 +504,12 @@ fn blood_hematocrit_switches_over_time() {
 
     let events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(2.0),
+            time: instant(2.0),
             node_index: inlet.index(),
             hematocrit: fraction(0.20),
         },
@@ -558,12 +563,12 @@ fn blood_hematocrit_mixes_two_inlets_at_junction() {
 
     let events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             hematocrit: fraction(0.15),
         },
@@ -602,12 +607,12 @@ fn pressure_event_blood_hematocrit_tracks_flow_redistribution() {
 
     let hematocrit_events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             hematocrit: fraction(0.15),
         },
@@ -615,22 +620,22 @@ fn pressure_event_blood_hematocrit_tracks_flow_redistribution() {
 
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             pressure: pressure(2.5),
         },
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             pressure: pressure(2.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: in1.index(),
             pressure: pressure(2.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: in2.index(),
             pressure: pressure(2.5),
         },
@@ -706,12 +711,12 @@ fn coupled_pressure_event_blood_hematocrit_feeds_back_on_flow_split() {
 
     let hematocrit_events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             hematocrit: fraction(0.10),
         },
@@ -719,12 +724,12 @@ fn coupled_pressure_event_blood_hematocrit_feeds_back_on_flow_split() {
 
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             pressure: pressure(0.02),
         },
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             pressure: pressure(0.02),
         },
@@ -832,7 +837,7 @@ fn blood_edge_transport_relaxes_single_channel_hematocrit_front() {
     );
 
     let events = vec![InletHematocritEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         hematocrit: fraction(0.45),
     }];
@@ -933,12 +938,12 @@ fn blood_edge_transport_relaxes_mixed_outlet_hematocrit() {
 
     let events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             hematocrit: fraction(0.15),
         },
@@ -1028,34 +1033,34 @@ fn blood_pressure_event_edge_transport_uses_edge_inventory() {
 
     let hematocrit_events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             hematocrit: fraction(0.15),
         },
     ];
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             pressure: pressure(2.5),
         },
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             pressure: pressure(2.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: in1.index(),
             pressure: pressure(2.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: in2.index(),
             pressure: pressure(2.5),
         },
@@ -1176,7 +1181,7 @@ fn blood_segmented_edge_transport_advects_front_one_cell_per_step() {
         TransientCompositionSimulator::simulate_blood_hematocrit_with_segmented_edge_transport(
             &network,
             vec![InletHematocritEvent {
-                time: time(0.0),
+                time: instant(0.0),
                 node_index: inlet.index(),
                 hematocrit: fraction(0.45),
             }],
@@ -1279,12 +1284,12 @@ fn blood_segmented_edge_transport_delays_mixed_outlet_more_than_single_volume_mo
 
     let events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             hematocrit: fraction(0.15),
         },
@@ -1393,7 +1398,7 @@ fn blood_segmented_edge_transport_applies_pries_split_at_bifurcation() {
         TransientCompositionSimulator::simulate_blood_hematocrit_with_segmented_edge_transport(
             &network,
             vec![InletHematocritEvent {
-                time: time(0.0),
+                time: instant(0.0),
                 node_index: inlet.index(),
                 hematocrit: fraction(0.45),
             }],
@@ -1481,24 +1486,24 @@ fn coupled_pressure_event_segmented_blood_transport_feeds_back_on_resistance_upd
 
     let hematocrit_events = vec![
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             hematocrit: fraction(0.45),
         },
         InletHematocritEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             hematocrit: fraction(0.10),
         },
     ];
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             pressure: pressure(2.5),
         },
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             pressure: pressure(2.0),
         },
