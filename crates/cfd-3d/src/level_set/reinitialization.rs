@@ -92,25 +92,70 @@ pub(super) fn anchor<T: CfdScalar>(
         entry.1 += 1;
     }
 
-    for (idx, value) in phi.iter_mut().enumerate() {
-        if parent[idx] == FREE || *value == zero {
+    // Validate candidate scaling for *all* endpoints before committing any
+    // component. A per-node fallback would change the cut-edge ratio.
+    let mut factors: BTreeMap<usize, T> = stats
+        .into_iter()
+        .map(|(component, (sum, count))| {
+            let mean = sum / <T as FloatElement>::from_f64(count as f64);
+            let inverse = one / mean;
+            let factor = if mean > zero && scalar::is_finite(inverse) && inverse > zero {
+                inverse
+            } else {
+                one
+            };
+            (component, factor)
+        })
+        .collect();
+    for (idx, &value) in phi.iter().enumerate() {
+        if parent[idx] == FREE || value == zero {
             continue;
         }
         let component = root(&mut parent, idx);
-        let (sum, count) = stats[&component];
-        let mean = sum / <T as FloatElement>::from_f64(count as f64);
-        // Degenerate gradients retain the input amplitude.
-        let factor = if mean > zero && scalar::is_finite(mean) {
-            one / mean
-        } else {
-            one
-        };
-        let candidate = *value * factor;
-        // Retain the original amplitude if the normalization would overflow
-        // or underflow. Ordinary finite signed-distance data never need this.
-        if scalar::is_finite(candidate) && candidate != zero {
-            *value = candidate;
+        let factor = factors
+            .get_mut(&component)
+            .expect("crossing component has gradient statistics");
+        let candidate = value * *factor;
+        if !scalar::is_finite(candidate) || candidate == zero {
+            *factor = one;
+        }
+    }
+    for (idx, value) in phi.iter_mut().enumerate() {
+        if parent[idx] != FREE && *value != zero {
+            let component = root(&mut parent, idx);
+            *value *= factors[&component];
         }
     }
     parent
+}
+
+/// Fixed two-cell axial neighborhood of the original physical interface.
+/// This is independent of the input field's arbitrary distance scaling.
+pub(super) fn convergence_band(anchors: &[usize], [nx, ny, nz]: [usize; 3]) -> Vec<u8> {
+    let mut band: Vec<u8> = anchors
+        .iter()
+        .map(|&a| if a != FREE { 0 } else { 3 })
+        .collect();
+    for level in 0..2 {
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let idx = k * nx * ny + j * nx + i;
+                    if band[idx] != level {
+                        continue;
+                    }
+                    for (coordinate, extent, stride) in [(i, nx, 1), (j, ny, nx), (k, nz, nx * ny)]
+                    {
+                        if coordinate > 0 && band[idx - stride] > level + 1 {
+                            band[idx - stride] = level + 1;
+                        }
+                        if coordinate + 1 < extent && band[idx + stride] > level + 1 {
+                            band[idx + stride] = level + 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    band
 }

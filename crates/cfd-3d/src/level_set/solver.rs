@@ -64,7 +64,7 @@
 //! ∂φ/∂τ + S(φ₀)(|∇φ| − 1) = 0
 //! ```
 //!
-//! The discrete iteration fixes the interpolated grid-edge zero crossings
+//! The discrete iteration uses the frozen sign away from anchors and fixes the interpolated grid-edge zero crossings
 //! using a common positive scaling on each connected crossing component.
 //! Non-anchor cells evolve with the Godunov Hamiltonian. Convergence is
 //! assessed by changes in the field rather than a continuous gradient identity.
@@ -87,7 +87,7 @@ use super::{
     advection,
     boundary::sample,
     config::LevelSetConfig,
-    reinitialization::{FREE, anchor},
+    reinitialization::{FREE, anchor, convergence_band},
 };
 use crate::scalar;
 use cfd_core::CfdScalar;
@@ -322,7 +322,11 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
             &self.phi_previous,
             &mut self.phi,
             &mut self.phi_reinit,
-        )?;
+        )
+        .inspect_err(|_| {
+            // Input validation happens before the stage writes either buffer.
+            std::mem::swap(&mut self.phi, &mut self.phi_previous);
+        })?;
 
         self.time_step += 1;
         if self.config.reinitialization_interval != 0
@@ -353,12 +357,15 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
     /// ```
     ///
     /// using the Godunov upwind Hamiltonian with first-order one-sided differences.
+    /// With fixed anchors, non-anchor cells use the frozen sign of the input
+    /// rather than a smoothed sign (which slows the propagation near zero).
     ///
     /// The discrete interface is constrained at sign-changing grid edges:
     /// each connected component of edge endpoints is scaled by a common
     /// positive factor before the iteration. Exact zero nodes are fixed.
     /// The continuous Eikonal residual is not a valid finite-grid stop test;
-    /// use the maximum iterate change, normalized by the minimum cell width.
+    /// use mean normalized iterate change within two axial neighbor layers of
+    /// the fixed interface. Far-field distance accuracy is not a stop guarantee.
     fn reinitialize(&mut self) -> Result<()> {
         self.last_reinitialization_iterations = 0;
         if self.config.max_iterations == 0 {
@@ -380,11 +387,14 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
         if anchors.iter().all(|&a| a == FREE) {
             return Ok(());
         }
+        let band = convergence_band(&anchors, [self.nx, self.ny, self.nz]);
+        let free_in_band = band.iter().filter(|&&d| d == 1 || d == 2).count();
+        let band_count = <T as FloatElement>::from_f64(free_in_band.max(1) as f64);
         self.phi_reinit.copy_from_slice(&self.phi);
 
         for _ in 0..self.config.max_iterations {
             std::mem::swap(&mut self.phi, &mut self.phi_previous);
-            let mut max_change = zero;
+            let mut sum_change = zero;
             for k in 0..self.nz {
                 for j in 0..self.ny {
                     for i in 0..self.nx {
@@ -395,26 +405,28 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
                             continue;
                         }
                         let reference = self.phi_reinit[idx];
-                        let sign =
-                            reference / scalar::sqrt(reference * reference + dx_min * dx_min);
+                        let sign = if reference > zero { one } else { -one };
                         let grad = self.godunov_gradient_magnitude(i, j, k, sign);
                         let candidate = old - dtau * sign * (grad - one);
                         // Do not create an additional sign-changing edge.
-                        let next = if (reference > zero && candidate > zero)
-                            || (reference < zero && candidate < zero)
+                        let next = if scalar::is_finite(candidate)
+                            && ((reference > zero && candidate > zero)
+                                || (reference < zero && candidate < zero))
                         {
                             candidate
                         } else {
                             old
                         };
                         self.phi[idx] = next;
-                        max_change = scalar::max(max_change, scalar::abs(next - old));
+                        if band[idx] <= 2 {
+                            sum_change += scalar::abs(next - old) / dx_min;
+                        }
                     }
                 }
             }
 
             self.last_reinitialization_iterations += 1;
-            if max_change / dx_min <= tol {
+            if sum_change / band_count <= tol {
                 break;
             }
         }

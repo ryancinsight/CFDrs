@@ -18,7 +18,8 @@ pub struct LevelSetConfig {
     pub band_width: f64,
     /// CFL number used to set the reinitialization pseudo-time step (capped at 0.5).
     pub cfl_number: f64,
-    /// Maximum iterate change divided by minimum grid spacing for reinitialization convergence.
+    /// Mean iterate change divided by minimum grid spacing, over free cells
+    /// within two axial neighbor layers of the original interface.
     pub tolerance: f64,
     /// Maximum iterations for reinitialization. `0` disables reinitialization.
     pub max_iterations: usize,
