@@ -16,9 +16,9 @@ pub struct LevelSetConfig {
     pub reinitialization_interval: usize,
     /// Narrow band width
     pub band_width: f64,
-    /// CFL number used to set the reinitialization pseudo-time step.
+    /// CFL number used to set the reinitialization pseudo-time step (capped at 0.5).
     pub cfl_number: f64,
-    /// Convergence tolerance for reinitialization.
+    /// Maximum iterate change divided by minimum grid spacing for reinitialization convergence.
     pub tolerance: f64,
     /// Maximum iterations for reinitialization. `0` disables reinitialization.
     pub max_iterations: usize,

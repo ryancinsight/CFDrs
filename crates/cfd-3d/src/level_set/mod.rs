@@ -5,13 +5,14 @@
 //!
 //! # Theorem — Signed-Distance Invariant Under Reinitialization
 //!
-//! The reinitialization PDE converges to a steady state satisfying
-//! $|\nabla \phi| = 1$ while preserving the zero-level set location, so interface
-//! geometry is maintained while restoring numerical conditioning.
+//! Godunov reinitialization conditions the signed-distance field while
+//! anchoring the original linearly interpolated grid-edge crossings.
+//! It is not an exactly conservative volume transport scheme.
 
 mod advection;
 mod boundary;
 pub mod config;
+mod reinitialization;
 pub mod solver;
 mod weno;
 
