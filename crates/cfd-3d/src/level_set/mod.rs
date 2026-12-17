@@ -10,6 +10,7 @@
 //! geometry is maintained while restoring numerical conditioning.
 
 mod advection;
+mod boundary;
 pub mod config;
 pub mod solver;
 mod weno;
