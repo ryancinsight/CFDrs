@@ -1,19 +1,27 @@
 //! Time integration validation results.
 
-use eunomia::RealField;
+use aequitas::systems::si::quantities::Time;
+use cfd_core::time::{self, Instant};
+use eunomia::{FloatElement, RealField};
 use serde::{Deserialize, Serialize};
 
 /// Result of a time integration validation test
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TimeIntegrationResult<T: RealField + Copy> {
+#[serde(bound(
+    serialize = "T: serde::Serialize + FloatElement",
+    deserialize = "T: serde::Deserialize<'de> + FloatElement"
+))]
+pub struct TimeIntegrationResult<T: RealField + FloatElement + Copy> {
     /// Name of the integration method
     pub method_name: String,
     /// Name of the test problem
     pub test_problem: String,
     /// Time step size used
     pub dt: T,
-    /// Final time
-    pub final_time: T,
+    /// Final simulation time point, stored as SI seconds.
+    #[serde(serialize_with = "time::serialize_instant")]
+    #[serde(deserialize_with = "time::deserialize_instant")]
+    pub final_time: Instant<T>,
     /// Number of time steps
     pub n_steps: usize,
     /// Global error at final time
@@ -26,7 +34,7 @@ pub struct TimeIntegrationResult<T: RealField + Copy> {
     pub computed_order: Option<T>,
 }
 
-impl<T: RealField + Copy> TimeIntegrationResult<T> {
+impl<T: RealField + FloatElement + Copy> TimeIntegrationResult<T> {
     /// Create a result
     pub fn create(
         method_name: String,
@@ -42,7 +50,10 @@ impl<T: RealField + Copy> TimeIntegrationResult<T> {
             method_name,
             test_problem,
             dt,
-            final_time,
+            final_time: match Instant::new(Time::from_base(final_time)) {
+                Ok(instant) => instant,
+                Err(error) => unreachable!("validation final time must be finite: {error}"),
+            },
             n_steps,
             global_error,
             passed,

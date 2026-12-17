@@ -103,7 +103,9 @@ impl CheckpointValidator {
 
     /// Check mass conservation (divergence-free condition)
     pub fn check_mass_conservation<T: RealField>(checkpoint: &Checkpoint<T>, tolerance: T) -> bool {
-        let (ny, nx) = checkpoint.dimensions();
+        let dims = checkpoint.dimensions();
+        let ny = dims.ny;
+        let nx = dims.nx;
         let (domain_x, domain_y) = checkpoint.metadata.domain_size;
 
         let Some(nx_f64) = usize_to_exact_f64(nx) else {
@@ -113,8 +115,8 @@ impl CheckpointValidator {
             return false;
         };
 
-        let dx = <T as FloatElement>::from_f64(domain_x / nx_f64);
-        let dy = <T as FloatElement>::from_f64(domain_y / ny_f64);
+        let dx = <T as FloatElement>::from_f64(domain_x.into_base() / nx_f64);
+        let dy = <T as FloatElement>::from_f64(domain_y.into_base() / ny_f64);
         let central_difference =
             <T as FloatElement>::from_f64(numerical_constants::CENTRAL_DIFFERENCE_FACTOR);
 

@@ -16,6 +16,7 @@ categories = ["science", "simulation"]
 aequitas = { workspace = true, features = ["serde"] }
 proteus.workspace = true
 horae-civil-time.workspace = true
+horae-time.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 tracing.workspace = true

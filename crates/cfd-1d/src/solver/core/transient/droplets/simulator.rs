@@ -13,6 +13,7 @@ use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::FluidTrait;
 use eunomia::{FloatElement, NumericElement};
+use horae::time::Instant;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::EdgeRef;
 use std::collections::HashMap;
@@ -57,7 +58,7 @@ impl TransientDropletSimulator {
         network: &Network<T, F>,
         injections: Vec<DropletInjection<T>>,
         composition_events: Vec<InletCompositionEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         flow_events: Vec<EdgeFlowEvent<T>>,
     ) -> Result<Vec<DropletTrackingState<T>>> {
         Self::simulate_with_flow_events_and_policy(
@@ -78,7 +79,7 @@ impl TransientDropletSimulator {
         network: &Network<T, F>,
         injections: Vec<DropletInjection<T>>,
         composition_events: Vec<InletCompositionEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         flow_events: Vec<EdgeFlowEvent<T>>,
         split_policy: DropletSplitPolicy<T>,
     ) -> Result<Vec<DropletTrackingState<T>>> {
@@ -105,7 +106,7 @@ impl TransientDropletSimulator {
         network: &Network<T, F>,
         injections: Vec<DropletInjection<T>>,
         composition_events: Vec<InletCompositionEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
     ) -> Result<Vec<DropletTrackingState<T>>> {
         Self::simulate_with_pressure_events_and_policy(
@@ -123,7 +124,7 @@ impl TransientDropletSimulator {
         network: &Network<T, F>,
         injections: Vec<DropletInjection<T>>,
         composition_events: Vec<InletCompositionEvent<T>>,
-        timepoints: Vec<Time<T>>,
+        timepoints: Vec<Instant<T>>,
         pressure_events: Vec<PressureBoundaryEvent<T>>,
         split_policy: DropletSplitPolicy<T>,
     ) -> Result<Vec<DropletTrackingState<T>>> {
@@ -175,8 +176,9 @@ impl TransientDropletSimulator {
 
         composition_states.sort_by(|a, b| {
             a.time
+                .into_time()
                 .into_base()
-                .partial_cmp(&b.time.into_base())
+                .partial_cmp(&b.time.into_time().into_base())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
 
@@ -190,12 +192,12 @@ impl TransientDropletSimulator {
         let mut active: HashMap<i32, ActiveDroplet<T>> = HashMap::new();
         let mut output = Vec::with_capacity(composition_states.len());
 
-        let first_time = composition_states[0].time.into_base();
+        let first_time = composition_states[0].time.into_time().into_base();
         let mut previous_time = first_time;
         let mut state_network = network.clone();
 
         for state in &composition_states {
-            let state_time = state.time.into_base();
+            let state_time = state.time.into_time().into_base();
             let dt = (state_time - previous_time).max(T::ZERO);
             previous_time = state_time;
             for (edge_idx, flow_rate) in &state.edge_flow_rates {
@@ -209,7 +211,7 @@ impl TransientDropletSimulator {
                 });
 
                 if entry.state == DropletState::Injection
-                    && state_time >= injection.injection_time.into_base()
+                    && state_time >= injection.injection_time.into_time().into_base()
                 {
                     entry.state = DropletState::Network;
                     entry.branches = vec![DropletBranch {
@@ -290,7 +292,10 @@ impl TransientDropletSimulator {
             }
 
             output.push(DropletTrackingState {
-                time: Time::from_base(state_time),
+                time: match Instant::new(Time::from_base(state_time)) {
+                    Ok(instant) => instant,
+                    Err(error) => unreachable!("droplet snapshot time must be finite: {error}"),
+                },
                 droplets: snapshots,
             });
         }

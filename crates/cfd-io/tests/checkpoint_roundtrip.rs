@@ -1,7 +1,11 @@
 #![allow(missing_docs)]
 //! Bit-exact roundtrip tests for [`CheckpointManager`]
 
-use cfd_io::checkpoint::{Checkpoint, CheckpointManager, CheckpointMetadata, CompressionStrategy};
+use aequitas::systems::si::quantities::{Length, Time};
+use cfd_io::checkpoint::{
+    Checkpoint, CheckpointManager, CheckpointMetadata, CompressionStrategy, GridDims,
+};
+use horae::time::Instant;
 use leto::Array2;
 use proptest::prelude::*;
 use std::f64::consts::E;
@@ -10,6 +14,14 @@ use tempfile::tempdir;
 fn matrix_from_rows<const R: usize, const C: usize>(rows: [[f64; C]; R]) -> Array2<f64> {
     Array2::from_shape_vec([R, C], rows.into_iter().flatten().collect())
         .expect("test matrix shape and values must match")
+}
+
+fn instant(seconds: f64) -> Instant<f64> {
+    Instant::new(Time::from_base(seconds)).expect("finite checkpoint time")
+}
+
+fn metres(value: f64) -> Length<f64> {
+    Length::from_base(value)
 }
 
 fn assert_array_eq(left: &Array2<f64>, right: &Array2<f64>) {
@@ -24,7 +36,12 @@ fn checkpoint_roundtrip_no_compression() {
 
     let ny = 10;
     let nx = 10;
-    let metadata = CheckpointMetadata::new(1.234, 100, (ny, nx), (1.0, 1.0));
+    let metadata = CheckpointMetadata::new(
+        instant(1.234),
+        100,
+        GridDims { nx, ny },
+        (metres(1.0), metres(1.0)),
+    );
 
     let u = Array2::from_elem([ny, nx], 1.0);
     let v = Array2::from_elem([ny, nx], 2.0);
@@ -36,7 +53,10 @@ fn checkpoint_roundtrip_no_compression() {
     let loaded = manager.load(&path).expect("checkpoint load");
 
     assert_eq!(loaded.metadata.iteration, 100);
-    assert_eq!(loaded.metadata.time.to_bits(), 1.234f64.to_bits());
+    assert_eq!(
+        loaded.metadata.time.into_time().into_base().to_bits(),
+        1.234f64.to_bits()
+    );
     assert_array_eq(&loaded.u_velocity, &u);
     assert_array_eq(&loaded.v_velocity, &v);
     assert_array_eq(&loaded.pressure, &p);
@@ -51,7 +71,12 @@ fn checkpoint_roundtrip_zstd() {
 
     let ny = 5;
     let nx = 5;
-    let metadata = CheckpointMetadata::new(E, 200, (ny, nx), (2.0, 2.0));
+    let metadata = CheckpointMetadata::new(
+        instant(E),
+        200,
+        GridDims { nx, ny },
+        (metres(2.0), metres(2.0)),
+    );
 
     let u = matrix_from_rows([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0], [9.0, 10.0]]);
     let v = matrix_from_rows([[10.0, 9.0], [8.0, 7.0], [6.0, 5.0], [4.0, 3.0], [2.0, 1.0]]);
@@ -63,7 +88,10 @@ fn checkpoint_roundtrip_zstd() {
     let loaded = manager.load(&path).expect("checkpoint load");
 
     assert_eq!(loaded.metadata.iteration, 200);
-    assert_eq!(loaded.metadata.time.to_bits(), E.to_bits());
+    assert_eq!(
+        loaded.metadata.time.into_time().into_base().to_bits(),
+        E.to_bits()
+    );
     assert_array_eq(&loaded.u_velocity, &u);
     assert_array_eq(&loaded.v_velocity, &v);
     assert_array_eq(&loaded.pressure, &p);
@@ -86,11 +114,14 @@ proptest::proptest! {
 
         let ny = n;
         let nx = n;
+        let Ok(time) = Instant::new(Time::from_base(time)) else {
+            return Ok(());
+        };
         let metadata = CheckpointMetadata::new(
             time,
             iteration,
-            (ny, nx),
-            (1.0, 1.0),
+            GridDims { nx, ny },
+            (metres(1.0), metres(1.0)),
         );
 
         let u = Array2::from_shape_vec([ny, nx], u_data.clone()).expect("u array shape");
@@ -106,7 +137,10 @@ proptest::proptest! {
         let loaded = manager.load(&path).expect("checkpoint load");
 
         prop_assert_eq!(loaded.metadata.iteration, iteration);
-        prop_assert_eq!(loaded.metadata.time.to_bits(), time.to_bits());
+        prop_assert_eq!(
+            loaded.metadata.time.into_time().into_base().to_bits(),
+            time.into_time().into_base().to_bits()
+        );
         prop_assert_eq!(loaded.u_velocity.shape(), u.shape());
         prop_assert_eq!(loaded.v_velocity.shape(), v.shape());
         prop_assert_eq!(loaded.pressure.shape(), p.shape());

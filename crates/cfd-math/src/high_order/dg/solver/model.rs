@@ -7,7 +7,21 @@ use crate::error::Result;
 use cfd_core::error::{Error, ErrorContext};
 use leto::{Array1, Array2};
 use leto_ops::legendre_poly;
-use std::time::Instant;
+use std::time::Instant as WallClock;
+
+use aequitas::systems::si::quantities::Time;
+use horae::time::Instant;
+
+fn seconds(instant: Instant<f64>) -> f64 {
+    instant.into_time().into_base()
+}
+
+fn instant_at(value: f64) -> Instant<f64> {
+    match Instant::new(Time::from_base(value)) {
+        Ok(instant) => instant,
+        Err(error) => unreachable!("DG simulation time must be finite: {error}"),
+    }
+}
 
 /// Solver for time-dependent PDEs using DG methods
 pub struct DGSolver {
@@ -17,8 +31,8 @@ pub struct DGSolver {
     pub integrator: Integrator,
     /// Time integration parameters
     pub params: TimeIntegrationParams,
-    /// Current time
-    pub t: f64,
+    /// Current simulation time point.
+    pub t: Instant<f64>,
     /// Current time step
     pub dt: f64,
     /// Current solution
@@ -44,7 +58,7 @@ impl DGSolver {
             dg_op,
             integrator,
             params,
-            t: 0.0,
+            t: instant_at(0.0),
             dt: 0.0,
             u: matrix_zeros(0, 0),
             step_count: 0,
@@ -69,7 +83,7 @@ impl DGSolver {
             .compute_initial_dt()
             .context("computing initial time step for DG solver")?;
 
-        self.t = 0.0;
+        self.t = instant_at(0.0);
         self.step_count = 0;
         self.nfev = 0;
         self.njev = 0;
@@ -154,7 +168,9 @@ impl DGSolver {
             ));
         }
 
-        if self.t >= self.params.t_final {
+        let t = seconds(self.t);
+        let t_final = seconds(self.params.t_final);
+        if t >= t_final {
             return Ok(TimeStepResult {
                 t: self.t,
                 dt: 0.0,
@@ -168,11 +184,12 @@ impl DGSolver {
             });
         }
 
-        let _t_start = Instant::now();
+        let _t_start = WallClock::now();
 
-        // Adjust time step to hit t_final exactly
-        let dt = if self.t + self.dt > self.params.t_final {
-            self.params.t_final - self.t
+        // Adjust time step to hit t_final exactly. The arithmetic stays on the
+        // stored seconds so the step is the same f64 the untyped solver used.
+        let dt = if t + self.dt > t_final {
+            t_final - t
         } else {
             self.dt
         };
@@ -181,7 +198,7 @@ impl DGSolver {
         let jac_dyn = jac.map(|j| j as &dyn Fn(f64, &Array2<f64>) -> Result<Array2<f64>>);
         let (u_new, error) = self
             .integrator
-            .step(self.t, dt, &self.u, f, jac_dyn)
+            .step(t, dt, &self.u, f, jac_dyn)
             .context("performing DG time integration step")?;
 
         // Update statistics
@@ -190,7 +207,7 @@ impl DGSolver {
 
         // Accept the step
         self.u = u_new;
-        self.t += dt;
+        self.t = instant_at(t + dt);
         self.step_count += 1;
 
         // Update time step for next iteration
@@ -207,11 +224,11 @@ impl DGSolver {
         // Output progress
         if self.params.verbose
             && (self.step_count.is_multiple_of(self.params.output_interval)
-                || self.t >= self.params.t_final)
+                || seconds(self.t) >= t_final)
         {
             tracing::info!(
                 step = self.step_count,
-                time = self.t,
+                time = seconds(self.t),
                 dt,
                 solution_norm = matrix_norm(&self.u),
                 "DG step"
@@ -243,12 +260,12 @@ impl DGSolver {
             ));
         }
 
-        let start_time = Instant::now();
+        let start_time = WallClock::now();
 
         if self.params.verbose {
             tracing::info!(
                 method = ?self.params.method,
-                final_time = self.params.t_final,
+                final_time = seconds(self.params.t_final),
                 initial_dt = self.dt,
                 max_steps = self.params.max_steps,
                 "Starting DG time integration"
@@ -256,20 +273,22 @@ impl DGSolver {
         }
 
         // Main time-stepping loop
-        while self.t < self.params.t_final && self.step_count < self.params.max_steps {
+        while seconds(self.t) < seconds(self.params.t_final)
+            && self.step_count < self.params.max_steps
+        {
             let result = self
                 .step(&f, jac.as_ref())
                 .context("advancing DG solution in time")?;
 
             if !result.converged {
                 if self.params.verbose {
-                    tracing::warn!(time = self.t, "DG time step failed");
+                    tracing::warn!(time = seconds(self.t), "DG time step failed");
                 }
 
                 if self.dt <= self.params.dt_min {
                     return Err(Error::Solver(format!(
                         "Time step too small at t = {}",
-                        self.t
+                        seconds(self.t)
                     )));
                 }
 
@@ -292,7 +311,7 @@ impl DGSolver {
         if self.params.verbose {
             tracing::info!(
                 elapsed_seconds = elapsed.as_secs_f64(),
-                final_time = self.t,
+                final_time = seconds(self.t),
                 time_steps = self.step_count,
                 rejected_steps = self.nrejected,
                 function_evaluations = self.nfev,
@@ -302,7 +321,9 @@ impl DGSolver {
             );
         }
 
-        if self.t < self.params.t_final && self.step_count >= self.params.max_steps {
+        if seconds(self.t) < seconds(self.params.t_final)
+            && self.step_count >= self.params.max_steps
+        {
             return Err(Error::Solver(format!(
                 "Maximum number of time steps ({}) reached",
                 self.params.max_steps
