@@ -19,6 +19,7 @@ use cfd_1d::solver::core::{
     DropletInjection, EdgeFlowEvent, InletCompositionEvent, MixtureComposition,
     PressureBoundaryEvent, TransientCompositionSimulator, TransientDropletSimulator,
 };
+use horae::time::Instant;
 use std::collections::HashMap;
 
 fn fraction(value: f64) -> Dimensionless<f64> {
@@ -32,12 +33,12 @@ fn concentration(map: &HashMap<i32, Dimensionless<f64>>, fluid_id: i32) -> f64 {
         .unwrap_or(0.0)
 }
 
-fn time(value: f64) -> Time<f64> {
-    Time::from_base(value)
+fn instant(value: f64) -> Instant<f64> {
+    Instant::new(Time::from_base(value)).expect("finite test instant")
 }
 
-fn timepoints(values: &[f64]) -> Vec<Time<f64>> {
-    values.iter().copied().map(time).collect()
+fn timepoints(values: &[f64]) -> Vec<Instant<f64>> {
+    values.iter().copied().map(instant).collect()
 }
 
 fn flow(value: f64) -> VolumetricFlowRate<f64> {
@@ -71,19 +72,19 @@ fn pressure_event_flow_ratio_matches_hagen_poiseuille_scaling() {
     network.set_pressure(outlet, Pressure::from_base(0.0));
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
 
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             pressure: pressure(1000.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: inlet.index(),
             pressure: pressure(2000.0),
         },
@@ -121,12 +122,12 @@ fn junction_mixing_matches_flow_weighted_mass_conservation() {
 
     let composition_events = vec![
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             mixture: pure(10),
         },
         InletCompositionEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             mixture: pure(20),
         },
@@ -136,12 +137,12 @@ fn junction_mixing_matches_flow_weighted_mass_conservation() {
     // streams entering junction and produce analytical 4:1 flow split.
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in1.index(),
             pressure: pressure(3.0),
         },
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: in2.index(),
             pressure: pressure(2.0),
         },
@@ -175,13 +176,13 @@ fn droplet_advection_matches_velocity_relation_dx_equals_q_over_a_dt() {
     let network = Network::new(graph, fluid);
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
 
     let flow_events = vec![EdgeFlowEvent {
-        time: time(0.0),
+        time: instant(0.0),
         edge_index: edge.index(),
         flow_rate: flow(0.5),
     }];
@@ -190,7 +191,7 @@ fn droplet_advection_matches_velocity_relation_dx_equals_q_over_a_dt() {
         droplet_id: 99,
         fluid_id: 1,
         volume: volume(1e-6),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: edge.index(),
         relative_position: fraction(0.1),
     }];
@@ -232,19 +233,19 @@ fn pressure_event_validation_operates_in_laminar_reynolds_range() {
     }
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
 
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             pressure: pressure(1000.0),
         },
         PressureBoundaryEvent {
-            time: time(1.0),
+            time: instant(1.0),
             node_index: inlet.index(),
             pressure: pressure(2000.0),
         },
@@ -282,19 +283,19 @@ fn flow_event_validation_operates_in_laminar_reynolds_range() {
     let network = Network::new(graph, fluid.clone());
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
 
     let flow_events = vec![
         EdgeFlowEvent {
-            time: time(0.0),
+            time: instant(0.0),
             edge_index: edge.index(),
             flow_rate: flow(1.0e-9),
         },
         EdgeFlowEvent {
-            time: time(1.0),
+            time: instant(1.0),
             edge_index: edge.index(),
             flow_rate: flow(2.0e-9),
         },

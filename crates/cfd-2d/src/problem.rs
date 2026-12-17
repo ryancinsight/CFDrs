@@ -19,6 +19,7 @@ use crate::scalar;
 use cfd_core::CfdScalar;
 use cfd_core::physics::boundary::BoundaryCondition;
 use cfd_core::physics::fluid::ConstantPropertyFluid;
+use cfd_core::time::Instant;
 use eunomia::FloatElement;
 use leto::geometry::Vector2;
 use std::collections::HashMap;
@@ -147,8 +148,8 @@ pub struct IncompressibleFlowSolution<T: CfdScalar + FloatElement + Copy> {
     pub iterations: usize,
     /// Final residual
     pub residual: T,
-    /// Simulation time (for transient)
-    pub time: T,
+    /// Simulation time point.
+    pub time: Instant<T>,
 }
 
 impl<T: CfdScalar + FloatElement + Copy> IncompressibleFlowSolution<T> {
@@ -158,7 +159,7 @@ impl<T: CfdScalar + FloatElement + Copy> IncompressibleFlowSolution<T> {
         pressure: Array2D<T>,
         iterations: usize,
         residual: T,
-        time: T,
+        time: Instant<T>,
     ) -> Self {
         Self {
             velocity,
@@ -222,7 +223,13 @@ mod tests {
         let mut pressure = Array2D::new(2, 2, -2.0);
         pressure[(1, 0)] = 7.0;
 
-        let solution = IncompressibleFlowSolution::new(velocity, pressure, 3, 1.0e-6, 0.1);
+        let solution = IncompressibleFlowSolution::new(
+            velocity,
+            pressure,
+            3,
+            1.0e-6,
+            cfd_core::time::instant_from_seconds(0.1).expect("finite test time"),
+        );
 
         assert_eq!(solution.max_velocity_magnitude(), 5.0);
         assert_eq!(solution.max_pressure(), 7.0);

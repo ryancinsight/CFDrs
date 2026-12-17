@@ -17,7 +17,7 @@ exclude = []
 resolver = "3"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 authors = ["Ryan Clanton <ryan@clanton.dev>"]
 license = "MIT OR Apache-2.0"
@@ -33,6 +33,10 @@ categories = ["science", "simulation"]
 
 [workspace.dependencies]
 horae-civil-time = { version = "0.1.0", features = ["serde"] }
+# horae-time 0.4.0 is the published Instant/StepSize that links aequitas 0.5,
+# the single aequitas revision this workspace can resolve (harmonia-coupling
+# 0.1.5). The library name is `horae`.
+horae-time = { version = "0.4.0", default-features = false, features = ["std"] }
 # Core dependencies
 thiserror = "1.0"
 hashbrown = "0.15"
@@ -74,9 +78,9 @@ proptest = "1.4"
 criterion = "0.5"
 
 # Internal crates
-cfd-core = { version = "0.3.0", path = "crates/cfd-core", default-features = false }
-cfd-math = { version = "0.3.0", path = "crates/cfd-math" }
-cfd-io = { version = "0.3.0", path = "crates/cfd-io" }
+cfd-core = { version = "0.4.0", path = "crates/cfd-core", default-features = false }
+cfd-math = { version = "0.4.0", path = "crates/cfd-math" }
+cfd-io = { version = "0.4.0", path = "crates/cfd-io" }
 gaia-cartesian = "0.1.6"
 # Use the published sources shared by the RITK and Athena adapters.
 cfd-mesh = { version = "0.8.2", package = "gaia-mesh" }
@@ -117,12 +121,12 @@ harmonia = { package = "harmonia-coupling", version = "0.1.5", default-features 
 # (Levenberg-Marquardt) solver calibrates turbulence model constants against
 # DNS reference profiles in cfd-2d/physics/turbulence/constants_validation.
 coeus-optim = { version = "0.14.0" }
-cfd-schematics = { version = "0.3.0", path = "crates/cfd-schematics" }
-cfd-schematic-mesh = { version = "0.3.0", path = "crates/cfd-schematic-mesh" }
-cfd-1d = { version = "0.3.0", path = "crates/cfd-1d" }
-cfd-2d = { version = "0.3.0", path = "crates/cfd-2d" }
-cfd-3d = { version = "0.3.0", path = "crates/cfd-3d" }
-cfd-validation = { version = "0.3.0", path = "crates/cfd-validation" }
+cfd-schematics = { version = "0.4.0", path = "crates/cfd-schematics" }
+cfd-schematic-mesh = { version = "0.4.0", path = "crates/cfd-schematic-mesh" }
+cfd-1d = { version = "0.4.0", path = "crates/cfd-1d" }
+cfd-2d = { version = "0.4.0", path = "crates/cfd-2d" }
+cfd-3d = { version = "0.4.0", path = "crates/cfd-3d" }
+cfd-validation = { version = "0.4.0", path = "crates/cfd-validation" }
 
 [workspace.lints.rust]
 # Floor: warn. Per-crate `#![deny(missing_docs)]` is the strict escalation

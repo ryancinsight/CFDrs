@@ -41,8 +41,11 @@ pub const SIGMA_INCIPIENT: f64 = 1.2;
 /// Critical cavitation number for choked flow
 pub const SIGMA_CRITICAL: f64 = 1.0;
 
-/// Plesset-Chapman erosion model constants
-/// Material erosion coefficient for steel (m³/N²·Hz·s)
+/// Plesset-Chapman erosion model constants.
+///
+/// Steel erosion coefficient, metres per pascal to the power
+/// [`EROSION_PRESSURE_EXPONENT`] per collapse cycle. Multiplying by the
+/// collapse frequency (Hz) yields the mean depth-of-penetration rate (m/s).
 pub const EROSION_COEFFICIENT_STEEL: f64 = 5e-13;
 
 /// Pressure exponent for erosion (typical range 2.0-2.5)

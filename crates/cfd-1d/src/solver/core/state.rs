@@ -15,9 +15,10 @@
 //! Thus, the primary prognostic variable solved for is the nodal pressure field $\mathbf{P}$.
 
 use crate::domain::network::Network;
-use aequitas::systems::si::quantities::{Pressure, Time, VolumetricFlowRate};
+use aequitas::systems::si::quantities::{Pressure, VolumetricFlowRate};
 use cfd_core::CfdScalar;
 use cfd_core::physics::fluid::FluidTrait;
+use horae::time::Instant;
 /// State representation for a 1D network
 #[derive(Debug, Clone)]
 pub struct NetworkState<T: CfdScalar + Copy> {
@@ -25,8 +26,8 @@ pub struct NetworkState<T: CfdScalar + Copy> {
     pub pressures: Vec<Pressure<T>>,
     /// Edge flow rates
     pub flow_rates: Vec<VolumetricFlowRate<T>>,
-    /// Time for transient simulations
-    pub time: Time<T>,
+    /// Simulation time point.
+    pub time: Instant<T>,
 }
 
 impl<T: CfdScalar + Copy> NetworkState<T> {
@@ -36,7 +37,8 @@ impl<T: CfdScalar + Copy> NetworkState<T> {
         Self {
             pressures: vec![Pressure::from_base(T::ZERO); num_nodes],
             flow_rates: vec![VolumetricFlowRate::from_base(T::ZERO); num_edges],
-            time: Time::from_base(T::ZERO),
+            time: Instant::new(aequitas::systems::si::quantities::Time::from_base(T::ZERO))
+                .unwrap_or_else(|_| unreachable!("zero seconds is a finite simulation instant")),
         }
     }
 
@@ -64,17 +66,18 @@ impl<T: CfdScalar + Copy> NetworkState<T> {
         Self {
             pressures,
             flow_rates,
-            time: Time::from_base(T::ZERO),
+            time: Instant::new(aequitas::systems::si::quantities::Time::from_base(T::ZERO))
+                .unwrap_or_else(|_| unreachable!("zero seconds is a finite simulation instant")),
         }
     }
 
-    /// Get time
-    pub fn time(&self) -> Time<T> {
+    /// Simulation time point.
+    pub fn time(&self) -> Instant<T> {
         self.time
     }
 
-    /// Set time
-    pub fn set_time(&mut self, time: Time<T>) {
+    /// Set the simulation time point.
+    pub fn set_time(&mut self, time: Instant<T>) {
         self.time = time;
     }
 }
@@ -83,6 +86,7 @@ impl<T: CfdScalar + Copy> NetworkState<T> {
 mod tests {
     use super::NetworkState;
     use aequitas::systems::si::quantities::{Pressure, Time, VolumetricFlowRate};
+    use horae::time::Instant;
 
     #[test]
     fn new_allocates_leto_state_vectors_with_zero_values() {
@@ -90,7 +94,10 @@ mod tests {
 
         assert_eq!(state.pressures.len(), 3);
         assert_eq!(state.flow_rates.len(), 2);
-        assert_eq!(state.time(), Time::from_base(0.0));
+        assert_eq!(
+            state.time(),
+            Instant::new(Time::from_base(0.0)).expect("finite epoch")
+        );
         assert_eq!(
             (0..state.pressures.len())
                 .map(|idx| state.pressures[idx])
@@ -111,7 +118,7 @@ mod tests {
         state.pressures[0] = Pressure::from_base(101_325.0);
         state.pressures[1] = Pressure::from_base(99_000.0);
         state.flow_rates[0] = VolumetricFlowRate::from_base(0.25);
-        state.set_time(Time::from_base(1.5));
+        state.set_time(Instant::new(Time::from_base(1.5)).expect("finite test time"));
 
         let cloned = state.clone();
 
@@ -120,6 +127,9 @@ mod tests {
         assert_eq!(cloned.pressures[0], Pressure::from_base(101_325.0));
         assert_eq!(cloned.pressures[1], Pressure::from_base(99_000.0));
         assert_eq!(cloned.flow_rates[0], VolumetricFlowRate::from_base(0.25));
-        assert_eq!(cloned.time(), Time::from_base(1.5));
+        assert_eq!(
+            cloned.time(),
+            Instant::new(Time::from_base(1.5)).expect("finite test time")
+        );
     }
 }

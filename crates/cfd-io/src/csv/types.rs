@@ -1,13 +1,26 @@
 //! CSV data types and structures
 
-use eunomia::RealField;
-use serde::{Deserialize, Serialize};
+use aequitas::systems::si::quantities::Time;
+use cfd_core::time::{self, Instant};
+use eunomia::{FloatElement, RealField};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Generic CSV record
+/// One CSV sample.
+///
+/// Simulation time and the iteration count are separate fields. A single
+/// scalar used to mean either, so a restart could read an iteration as seconds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CsvRecord<T: RealField> {
-    /// Time or iteration number
-    pub time: T,
+#[serde(bound(
+    serialize = "T: serde::Serialize + FloatElement",
+    deserialize = "T: serde::Deserialize<'de> + FloatElement"
+))]
+pub struct CsvRecord<T: RealField + FloatElement> {
+    /// Simulation time point, stored as SI seconds.
+    #[serde(serialize_with = "time::serialize_instant")]
+    #[serde(deserialize_with = "time::deserialize_instant")]
+    pub time: Instant<T>,
+    /// Iteration count. This is not a time.
+    pub iteration: usize,
     /// Data values
     pub values: Vec<T>,
 }
@@ -29,9 +42,15 @@ pub struct FieldData<T: RealField> {
 
 /// Time series data structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TimeSeriesData<T: RealField> {
-    /// Time values
-    pub time: Vec<T>,
+#[serde(bound(
+    serialize = "T: serde::Serialize + FloatElement",
+    deserialize = "T: serde::Deserialize<'de> + FloatElement"
+))]
+pub struct TimeSeriesData<T: RealField + FloatElement> {
+    /// Simulation time points, stored as SI seconds.
+    #[serde(serialize_with = "serialize_instants")]
+    #[serde(deserialize_with = "deserialize_instants")]
+    pub time: Vec<Instant<T>>,
     /// Data columns
     pub data: Vec<Vec<T>>,
     /// Column headers
@@ -72,9 +91,9 @@ impl<T: RealField> FieldData<T> {
     }
 }
 
-impl<T: RealField> TimeSeriesData<T> {
+impl<T: RealField + FloatElement> TimeSeriesData<T> {
     /// Create new time series data
-    pub fn new(time: Vec<T>, data: Vec<Vec<T>>, headers: Vec<String>) -> Self {
+    pub fn new(time: Vec<Instant<T>>, data: Vec<Vec<T>>, headers: Vec<String>) -> Self {
         Self {
             time,
             data,
@@ -105,4 +124,27 @@ impl<T: RealField> TimeSeriesData<T> {
 
         Some(self.data.iter().map(|col| col[index]).collect())
     }
+}
+
+fn serialize_instants<S, T>(times: &[Instant<T>], serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+    T: FloatElement + Serialize,
+{
+    let seconds: Vec<&T> = times
+        .iter()
+        .map(|instant| instant.as_time().as_base())
+        .collect();
+    seconds.serialize(serializer)
+}
+
+fn deserialize_instants<'de, D, T>(deserializer: D) -> Result<Vec<Instant<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: FloatElement + Deserialize<'de>,
+{
+    Vec::<T>::deserialize(deserializer)?
+        .into_iter()
+        .map(|seconds| Instant::new(Time::from_base(seconds)).map_err(serde::de::Error::custom))
+        .collect()
 }
