@@ -110,7 +110,7 @@ pub struct LevelSetSolver<T: CfdScalar> {
     phi: Vec<T>,
     /// Previous timestep / working buffer for double-buffering
     phi_previous: Vec<T>,
-    /// Reinitialization reference buffer (stores φ₀ for S(φ₀) sign function)
+    /// Reinitialization reference buffer (stores anchored values and frozen phase signs)
     phi_reinit: Vec<T>,
     /// Velocity field
     velocity: Vec<Vector3<T>>,
@@ -152,11 +152,9 @@ impl<T: CfdScalar + FloatElement> LevelSetSolver<T> {
     /// - any of `nx`/`ny`/`nz` is zero (the WENO5-Z stencil and narrow-band
     ///   indexing assume at least one cell in each direction),
     /// - `dx`/`dy`/`dz` is non-finite or non-positive (the WENO5-Z
-    ///   reconstruction divides by Δx³, the Sussman reinitialization uses
-    ///   `Δx²` in the smoothed sign function, and the CFL bound at line 48
-    ///   uses `Δx`/`Δy`/`Δz`),
+    ///   reconstruction and reinitialization divide by cell spacing),
     /// - `config.cfl_number` is non-finite or non-positive (the reinitialization
-    ///   pseudo-time step is `Δτ = cfl * min(Δx,Δy,Δz)`),
+    ///   pseudo-time step is `Δτ = min(cfl, 0.5) * min(Δx,Δy,Δz) / 3`),
     /// - `config.tolerance` is non-finite or non-positive,
     /// - `config.band_width` is non-finite or non-positive when
     ///   `config.use_narrow_band` is enabled.
