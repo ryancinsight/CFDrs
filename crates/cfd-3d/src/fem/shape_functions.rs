@@ -38,7 +38,7 @@ pub struct LagrangeTet10<T: cfd_mesh::domain::core::Scalar + RealField + Copy> {
     p1_gradients: Matrix3x4<T>,
 }
 
-impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> LagrangeTet10<T> {
+impl<T: cfd_mesh::domain::core::Scalar + RealField + Copy> LagrangeTet10<T> {
     /// Create new P2 shape functions from elemental P1 gradients
     pub fn new(p1_gradients: Matrix3x4<T>) -> Self {
         Self { p1_gradients }

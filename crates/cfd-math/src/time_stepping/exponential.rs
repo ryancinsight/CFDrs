@@ -261,8 +261,8 @@ enum PhiFunction {
 impl PhiFunction {
     fn next_denominator<T: RealScalar>(self, iteration: usize) -> T {
         match self {
-            Self::Phi1 => <T as FloatElement>::from_f64((iteration + 2) as f64),
-            Self::Phi2 => <T as FloatElement>::from_f64((iteration + 3) as f64),
+            Self::Phi1 => <T as FloatElement>::from_count(iteration + 2),
+            Self::Phi2 => <T as FloatElement>::from_count(iteration + 3),
         }
     }
 }
