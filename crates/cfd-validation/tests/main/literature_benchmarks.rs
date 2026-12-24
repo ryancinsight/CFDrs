@@ -274,10 +274,49 @@ fn test_reynolds_number_laminar_criterion_white_2006() {
         reynolds
     );
 
-    // Verify Reynolds number calculation
-    // For Poiseuille flow with u_max, diameter 2R: Re = ρ * u_max * 2R / μ
-    let expected_re = density * u_max * (2.0 * radius) / viscosity;
+    // Re = ρUD/μ with the average velocity U = Q/(πR²) = G·R²/(8μ) = 0.0125 m/s
+    // and D = 0.02 m gives 250; the previous expectation used u_max = 2U.
+    let average_velocity = pressure_grad_mag * radius.powi(2) / (8.0 * viscosity);
+    let expected_re = density * average_velocity * (2.0 * radius) / viscosity;
+    assert_relative_eq!(expected_re, 250.0, epsilon = 1.0e-10);
     assert_relative_eq!(reynolds, expected_re, epsilon = 1.0e-10);
+    assert_relative_eq!(
+        flow.reynolds_number_centerline(MassDensity::from_base(density))
+            .into_base(),
+        500.0,
+        epsilon = 1.0e-10
+    );
+}
+
+/// Test the plane-channel Reynolds number on the hydraulic diameter
+///
+/// # Reference
+/// White, F.M. (2006). "Viscous Fluid Flow": for a plane channel of gap 2h the
+/// hydraulic diameter is 4h and the average velocity is 2·u_max/3.
+#[test]
+fn test_reynolds_number_parallel_plates_hydraulic_diameter() {
+    // u_max = G·h²/(2μ) = 0.05 m/s, so Re_Dh = ρ(2u_max/3)(4h)/μ = 4000/3.
+    let flow = poiseuille_flow(0.05, 0.01, 1.0, 1.0e-3, PoiseuilleGeometry::Plates);
+    let density = MassDensity::from_base(1000.0);
+    assert_relative_eq!(
+        flow.reynolds_number(density).into_base(),
+        4000.0 / 3.0,
+        epsilon = 1.0e-10
+    );
+    assert_relative_eq!(
+        flow.reynolds_number_centerline(density).into_base(),
+        1000.0,
+        epsilon = 1.0e-10
+    );
+    // The same Reynolds number follows from the flow rate alone: Re = 2ρQ'/μ.
+    let PoiseuilleFlowRate::PerWidth(per_width) = flow.flow_rate() else {
+        panic!("plate geometry must return flow per unit width");
+    };
+    assert_relative_eq!(
+        2.0 * 1000.0 * per_width.into_base() / 1.0e-3,
+        4000.0 / 3.0,
+        epsilon = 1.0e-10
+    );
 }
 
 /// Test wall shear stress calculation

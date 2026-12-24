@@ -2,6 +2,15 @@
 //!
 //! This module provides exact analytical solutions for various fluid flow problems
 //! that can be used to validate numerical CFD solvers.
+//!
+//! # Pressure-gradient convention
+//!
+//! Every pressure-driven solution ([`CouetteFlow`], [`PoiseuilleFlow`],
+//! [`PowerLawPoiseuille`], [`CassonPoiseuille`] and [`WomersleyFlow`]) takes the
+//! *driving* pressure gradient `G = −dp/dx`. Positive `G` means that the
+//! pressure falls along `+x` and pushes the fluid towards `+x`, and
+//! [`AnalyticalSolution::pressure`] returns `p(x) = −G·x` relative to the inlet.
+//! Pass `−dp/dx`, not `dp/dx`.
 
 pub mod blasius;
 pub mod couette;
@@ -21,8 +30,16 @@ pub use stokes::StokesFlow;
 pub use taylor_green::TaylorGreenVortex;
 pub use womersley::WomersleyFlow;
 
-use eunomia::RealField;
+use crate::scalar;
+use eunomia::{NumericElement, RealField};
 use leto::geometry::Vector3;
+
+/// Radial position `√(y² + z²)` in a pipe of radius `radius` along the x-axis,
+/// or `None` outside the pipe.
+fn pipe_radius<T: NumericElement>(y: T, z: T, radius: T) -> Option<T> {
+    let r = scalar::sqrt(y * y + z * z);
+    (r <= radius).then_some(r)
+}
 
 /// Trait for analytical solutions
 pub trait AnalyticalSolution<T: RealField + Copy> {
