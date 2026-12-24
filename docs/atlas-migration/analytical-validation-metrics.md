@@ -55,7 +55,14 @@ symbols in `linear_solver/block_preconditioner.rs:26-28` and the missing
 `CouetteFlow` stores wall velocity, gap height, pressure gradient, and
 dynamic viscosity as Aequitas `Velocity`, `Length`, `PressureGradient`, and
 `DynamicViscosity`. Its shear rate, wall stress, and Reynolds number return
-`ReciprocalTime`, `Pressure`, and `Dimensionless` respectively.
+`ReciprocalTime`, `Pressure`, and `Dimensionless` respectively. The wall
+stresses are separate methods because a pressure gradient makes them differ.
+
+Every pressure-driven reference flow takes the driving gradient `G = −dp/dx`
+and returns `p(x) = −G·x`. The convention is part of the public documentation
+of `cfd_validation::analytical`, and
+`tests/main/analytical_governing_equations.rs` substitutes each flow into the
+momentum equation, so velocity and pressure cannot drift apart.
 
 `PoiseuilleFlow` stores its maximum velocity, characteristic length, pressure
 gradient, and viscosity with the same typed boundary. Its velocity and
@@ -121,14 +128,14 @@ viscosity, and density with Aequitas `Length`, `Velocity`,
 enstrophy return `Dimensionless`, `ReciprocalTime`, and
 `ReciprocalTimeSquared`.
 
-The explicit `TaylorGreenDimension` branch prevents a dimensional mismatch in
-kinetic energy. Two-dimensional solutions return
-`TaylorGreenKineticEnergy::PerDepth(Force)` because their energy is per unit
-depth; three-dimensional solutions return
-`TaylorGreenKineticEnergy::Volumetric(Energy)`. The analytical and mesh
-boundaries extract base scalars only for trigonometric formulas and coordinate
-arrays. The 3D DNS benchmark converts its typed analytic result at the
-benchmark/report boundary.
+Dimensionality is part of the type. `TaylorGreenVortex` is the
+two-dimensional exact solution and returns its kinetic energy per unit depth as
+`Force`. `TaylorGreen3dInitial` is the three-dimensional initial condition and
+returns `Energy`; it does not implement `AnalyticalSolution` because no closed
+form exists for `t > 0`. `EthierSteinmanFlow` is the exact time-dependent
+three-dimensional reference. The analytical and mesh boundaries extract base
+scalars only for trigonometric formulas and coordinate arrays. The 3D DNS
+benchmark converts its typed reference energy at the benchmark/report boundary.
 
 The model remains real-valued under Eunomia `RealField`; no complex or
 imaginary-unit quantity applies. Aequitas owns `ReciprocalTimeSquared` rather

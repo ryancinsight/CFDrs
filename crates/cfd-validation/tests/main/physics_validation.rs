@@ -8,7 +8,6 @@ use aequitas::systems::si::quantities::{
     DynamicViscosity, KinematicViscosity, Length, PressureGradient, Time, Velocity,
 };
 use cfd_validation::analytical::poiseuille::{PoiseuilleFlowRate, PoiseuilleGeometry};
-use cfd_validation::analytical::taylor_green::TaylorGreenKineticEnergy;
 use cfd_validation::analytical::{
     AnalyticalSolution, CouetteFlow, PoiseuilleFlow, TaylorGreenVortex,
 };
@@ -113,12 +112,6 @@ fn validate_taylor_green_decay() {
     let k = std::f64::consts::PI / (2.0 * std::f64::consts::PI);
     let expected_ratio = (-4.0 * 0.1 * k * k * t).exp();
 
-    let TaylorGreenKineticEnergy::PerDepth(e0) = e0 else {
-        panic!("2D Taylor-Green energy must be reported per depth");
-    };
-    let TaylorGreenKineticEnergy::PerDepth(e1) = e1 else {
-        panic!("2D Taylor-Green energy must be reported per depth");
-    };
     assert_relative_eq!(
         e1.into_base() / e0.into_base(),
         expected_ratio,

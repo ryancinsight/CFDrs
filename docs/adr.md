@@ -110,6 +110,30 @@ UnifiedCompute → Backend selection (CPU/GPU/Hybrid)
 
 ## Recent Decisions
 
+### 2026-12-24: 3D Taylor-Green is an initial condition, not a solution [major] [arch]
+
+Context: `TaylorGreenVortex` implemented `AnalyticalSolution` for both
+dimensionalities. In 2D the curl of the advection term vanishes and the decaying
+vortex solves the Navier-Stokes equations. In 3D it does not vanish, so the
+decaying field returned for `t > 0` solved neither the Navier-Stokes equations
+nor, with its non-uniform pressure, the Stokes equations.
+
+Decision: make the distinction a type. `TaylorGreenVortex` is the 2D solution.
+`TaylorGreen3dInitial` exposes the initial velocity, pressure, energy and
+enstrophy, and `viscous_decay_energy` as a named short-time reference for the
+DNS benchmark. `EthierSteinmanFlow` supplies an exact 3D reference for `t > 0`.
+This supersedes the `TaylorGreenDimension` and `TaylorGreenKineticEnergy` enums
+of the 2026-07-31 decision: each type now has one energy dimension, so no
+runtime tag is needed.
+
+Rejected alternative: keep one type and describe the 3D case as a Stokes-limit
+solution in its documentation. `AnalyticalSolution::evaluate` cannot refuse a
+time, so a solver comparison at finite Reynolds number would still compile and
+measure the model instead of the solver.
+
+Consequences: external callers of the 3D constructor and of the energy enum must
+migrate as described in the changelog.
+
 ### 2026-09-03: Canonical serpentine shape inference [arch][perf]
 
 Context: the legacy geometry generator and selective-tree generator each

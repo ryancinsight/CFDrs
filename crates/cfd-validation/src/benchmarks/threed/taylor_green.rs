@@ -1,16 +1,19 @@
 //! 3D Taylor-Green vortex benchmark with Apollo-backed periodic DNS.
 //!
-//! This benchmark bridges the analytical Taylor-Green solution in
-//! `cfd-validation` with the Apollo-backed pseudospectral DNS stepper in
-//! `cfd-3d`. It records an energy history and a spectrum history so the
-//! validation layer can exercise both the time integrator and the FFT-backed
-//! diagnostics on the same run.
+//! This benchmark starts the Apollo-backed pseudospectral DNS stepper in
+//! `cfd-3d` from the Taylor-Green initial condition in `cfd-validation`. It
+//! records an energy history and a spectrum history so the validation layer can
+//! exercise both the time integrator and the FFT-backed diagnostics on the same
+//! run.
+//!
+//! The three-dimensional vortex has no closed form for `t > 0`. The energy
+//! reference is therefore the viscous decay curve
+//! [`TaylorGreen3dInitial::viscous_decay_energy`], which departs from the
+//! Navier-Stokes energy only at third order in time: a reference for runs that
+//! stay short compared with one eddy turnover.
 
 use super::super::{Benchmark, BenchmarkConfig, BenchmarkResult};
-use crate::analytical::AnalyticalSolution;
-use crate::analytical::taylor_green::{
-    TaylorGreenDimension, TaylorGreenKineticEnergy, TaylorGreenVortex,
-};
+use crate::analytical::TaylorGreen3dInitial;
 use aequitas::systems::si::quantities::{KinematicViscosity, Length, MassDensity, Time, Velocity};
 use cfd_3d::spectral::{
     KineticEnergySpectrum, PeriodicPseudospectralDns3D, PeriodicPseudospectralDnsConfig,
@@ -185,15 +188,30 @@ pub struct TaylorGreenCheckpoint {
     /// Physical time of the checkpoint.
     pub time: f64,
     /// Numerically measured kinetic energy.
+    ///
+    /// Integrated over one vortex cell `L³`, like the reference.
     pub numerical_energy: f64,
-    /// Analytic kinetic energy at the same time.
+    /// Kinetic energy of the viscous decay reference at the same time.
     pub analytic_energy: f64,
-    /// Relative energy error against the analytic decay curve.
+    /// Relative energy error against the viscous decay reference.
     pub relative_energy_error: f64,
     /// Dominant shell in the isotropic spectrum.
     pub dominant_shell: usize,
     /// Full kinetic-energy spectrum snapshot.
     pub spectrum: KineticEnergySpectrum,
+}
+
+impl TaylorGreenCheckpoint {
+    /// Ratio of the reference energy to the measured energy.
+    fn energy_scale(&self) -> f64 {
+        self.analytic_energy / self.numerical_energy
+    }
+}
+
+/// Whether the initial energies agree to rounding, as they must because three or
+/// more samples per period integrate the initial condition exactly.
+fn energy_scale_is_unity(energy_scale: f64) -> bool {
+    (energy_scale - 1.0).abs() < 1.0e-10
 }
 
 /// Collection of Taylor-Green checkpoint data.
@@ -243,12 +261,11 @@ impl TaylorGreenBenchmark3D {
         runtime: &BenchmarkConfig<f64>,
     ) -> Result<TaylorGreenBenchmarkReport> {
         let config = self.config.with_runtime_overrides(runtime);
-        let solution = TaylorGreenVortex::create(
+        let solution = TaylorGreen3dInitial::create(
             Length::from_base(config.length_scale),
             Velocity::from_base(config.velocity_scale),
             KinematicViscosity::from_base(config.kinematic_viscosity),
             MassDensity::from_base(config.density),
-            TaylorGreenDimension::ThreeD,
         );
 
         let dns = PeriodicPseudospectralDns3D::new(PeriodicPseudospectralDnsConfig::new(
@@ -276,22 +293,12 @@ impl TaylorGreenBenchmark3D {
             }
         }
 
-        let energy_scale = history.checkpoints.first().map_or(1.0, |checkpoint| {
-            if checkpoint.numerical_energy.abs() > f64::EPSILON {
-                checkpoint.analytic_energy / checkpoint.numerical_energy
-            } else {
-                1.0
-            }
-        });
-
-        for checkpoint in &mut history.checkpoints {
-            checkpoint.relative_energy_error = if checkpoint.analytic_energy.abs() > f64::EPSILON {
-                ((checkpoint.numerical_energy * energy_scale) - checkpoint.analytic_energy).abs()
-                    / checkpoint.analytic_energy.abs()
-            } else {
-                0.0
-            };
-        }
+        // Diagnostic only: both energies are absolute, so this is 1 to rounding
+        // unless the sampled field, the spectrum or the reference is misnormalized.
+        let energy_scale = history
+            .checkpoints
+            .first()
+            .map_or(f64::NAN, TaylorGreenCheckpoint::energy_scale);
 
         let elapsed = start.elapsed().as_secs_f64();
         let mut result = BenchmarkResult::new(self.name());
@@ -299,19 +306,19 @@ impl TaylorGreenBenchmark3D {
         result.values = history
             .checkpoints
             .iter()
-            .map(|checkpoint| checkpoint.numerical_energy * energy_scale)
+            .map(|checkpoint| checkpoint.numerical_energy)
             .collect();
         result.errors = history
             .checkpoints
             .iter()
             .map(|checkpoint| checkpoint.relative_energy_error)
             .collect();
-        result.convergence = Self::energy_deltas(&history, energy_scale);
+        result.convergence = Self::energy_deltas(&history);
 
         if let Some(initial) = history.checkpoints.first() {
             result.metrics.insert(
                 "Initial Numerical Energy".to_string(),
-                initial.numerical_energy * energy_scale,
+                initial.numerical_energy,
             );
             result.metrics.insert(
                 "Initial Analytic Energy".to_string(),
@@ -322,7 +329,7 @@ impl TaylorGreenBenchmark3D {
         if let Some(final_checkpoint) = history.final_checkpoint() {
             result.metrics.insert(
                 "Final Numerical Energy".to_string(),
-                final_checkpoint.numerical_energy * energy_scale,
+                final_checkpoint.numerical_energy,
             );
             result.metrics.insert(
                 "Final Analytic Energy".to_string(),
@@ -411,15 +418,7 @@ impl TaylorGreenBenchmark3D {
 
     fn initial_velocity_field(
         config: &TaylorGreenBenchmarkConfig,
-        solution: &TaylorGreenVortex<f64>,
-    ) -> VelocityField<f64> {
-        Self::velocity_field_at_time(config, solution, 0.0)
-    }
-
-    fn velocity_field_at_time(
-        config: &TaylorGreenBenchmarkConfig,
-        solution: &TaylorGreenVortex<f64>,
-        time: f64,
+        solution: &TaylorGreen3dInitial<f64>,
     ) -> VelocityField<f64> {
         let (lx, ly, lz) = config.domain_lengths();
         let (nx, ny, nz) = config.dimensions;
@@ -431,10 +430,7 @@ impl TaylorGreenBenchmark3D {
                 let y = ly * j as f64 / ny as f64;
                 for i in 0..nx {
                     let x = lx * i as f64 / nx as f64;
-                    let velocity = solution.evaluate(x, y, z, time);
-                    components.push(leto::geometry::Vector3::new(
-                        velocity.x, velocity.y, velocity.z,
-                    ));
+                    components.push(solution.velocity(x, y, z));
                 }
             }
         }
@@ -449,14 +445,18 @@ impl TaylorGreenBenchmark3D {
         step: usize,
         time: f64,
         velocity: &VelocityField<f64>,
-        solution: &TaylorGreenVortex<f64>,
+        solution: &TaylorGreen3dInitial<f64>,
     ) -> Result<TaylorGreenCheckpoint> {
         let spectrum = kinetic_energy_spectrum(velocity)?;
-        let numerical_energy = spectrum.total_energy * solution.density.into_base();
-        let analytic_energy = match solution.kinetic_energy(Time::from_base(time)) {
-            TaylorGreenKineticEnergy::PerDepth(value) => value.into_base(),
-            TaylorGreenKineticEnergy::Volumetric(value) => value.into_base(),
-        };
+        // The spectrum sums `|u|²/2` over the samples; its mean times `ρL³` is the
+        // energy of one vortex cell, the volume that the reference reports.
+        let samples = velocity.components.len() as f64;
+        let numerical_energy = spectrum.total_energy / samples
+            * solution.density.into_base()
+            * solution.length_scale.into_base().powi(3);
+        let analytic_energy = solution
+            .viscous_decay_energy(Time::from_base(time))
+            .into_base();
         let relative_energy_error = if analytic_energy.abs() > f64::EPSILON {
             (numerical_energy - analytic_energy).abs() / analytic_energy.abs()
         } else {
@@ -484,13 +484,13 @@ impl TaylorGreenBenchmark3D {
         })
     }
 
-    fn energy_deltas(history: &TaylorGreenBenchmarkHistory, energy_scale: f64) -> Vec<f64> {
+    fn energy_deltas(history: &TaylorGreenBenchmarkHistory) -> Vec<f64> {
         let mut deltas = Vec::with_capacity(history.checkpoints.len());
         if let Some(first) = history.checkpoints.first() {
             deltas.push(0.0);
-            let mut previous = first.numerical_energy * energy_scale;
+            let mut previous = first.numerical_energy;
             for checkpoint in history.checkpoints.iter().skip(1) {
-                let current = checkpoint.numerical_energy * energy_scale;
+                let current = checkpoint.numerical_energy;
                 deltas.push((current - previous).abs());
                 previous = current;
             }
@@ -501,7 +501,9 @@ impl TaylorGreenBenchmark3D {
     /// Validate the benchmark-specific energy history.
     #[must_use]
     pub fn validate_history(&self, history: &TaylorGreenBenchmarkHistory) -> bool {
-        let Some(final_checkpoint) = history.final_checkpoint() else {
+        let (Some(initial_checkpoint), Some(final_checkpoint)) =
+            (history.checkpoints.first(), history.final_checkpoint())
+        else {
             return false;
         };
 
@@ -511,7 +513,8 @@ impl TaylorGreenBenchmark3D {
             .map(|checkpoint| checkpoint.relative_energy_error)
             .fold(0.0, f64::max);
 
-        max_relative_error <= self.config.validation_tolerance
+        energy_scale_is_unity(initial_checkpoint.energy_scale())
+            && max_relative_error <= self.config.validation_tolerance
             && final_checkpoint.numerical_energy.is_finite()
             && final_checkpoint.analytic_energy.is_finite()
             && history
@@ -546,25 +549,24 @@ impl Benchmark<f64> for TaylorGreenBenchmark3D {
 
     fn reference_solution(&self) -> Option<BenchmarkResult<f64>> {
         let mut reference = BenchmarkResult::new(self.name());
-        let solution = TaylorGreenVortex::create(
+        let solution = TaylorGreen3dInitial::create(
             Length::from_base(self.config.length_scale),
             Velocity::from_base(self.config.velocity_scale),
             KinematicViscosity::from_base(self.config.kinematic_viscosity),
             MassDensity::from_base(self.config.density),
-            TaylorGreenDimension::ThreeD,
         );
         reference.metrics.insert(
             "Initial Analytic Energy".to_string(),
-            match solution.kinetic_energy(Time::from_base(0.0)) {
-                TaylorGreenKineticEnergy::PerDepth(value) => value.into_base(),
-                TaylorGreenKineticEnergy::Volumetric(value) => value.into_base(),
-            },
+            solution.kinetic_energy().into_base(),
         );
         Some(reference)
     }
 
     fn validate(&self, result: &BenchmarkResult<f64>) -> Result<bool> {
         let Some(final_relative_error) = result.metrics.get("Final Relative Energy Error") else {
+            return Ok(false);
+        };
+        let Some(energy_scale) = result.metrics.get("Energy Scale Factor") else {
             return Ok(false);
         };
         let Some(initial_energy) = result.metrics.get("Initial Numerical Energy") else {
@@ -582,6 +584,7 @@ impl Benchmark<f64> for TaylorGreenBenchmark3D {
             *final_energy <= *initial_energy * (1.0 + self.config.validation_tolerance);
 
         Ok(finite_history
+            && energy_scale_is_unity(*energy_scale)
             && final_relative_error.is_finite()
             && *final_relative_error <= self.config.validation_tolerance
             && decays_overall)
@@ -642,6 +645,59 @@ mod tests {
     }
 
     #[test]
+    fn benchmark_energies_are_absolute() {
+        // ρ, U and L all differ from 1 so that a missing factor cannot hide.
+        let (length, speed, density) = (1.5, 2.0, 3.0);
+        let mut benchmark = TaylorGreenBenchmark3D::new(
+            TaylorGreenBenchmarkConfig::new(
+                (8, 8, 8),
+                length,
+                speed,
+                0.03,
+                density,
+                0.001,
+                0.01,
+                1,
+                1.0e-3,
+            )
+            .expect("benchmark config should be valid"),
+        );
+        let runtime = BenchmarkConfig {
+            resolution: 8,
+            tolerance: 1.0e-3,
+            max_iterations: 32,
+            reynolds_number: 100.0,
+            time_step: None,
+            parallel: false,
+        };
+
+        let mut report = benchmark
+            .run_with_report(&runtime)
+            .expect("Taylor-Green benchmark should run");
+
+        // E₀ = ρU²L³/8, the integral of ρ|u|²/2 over [0, L]³.
+        let expected = density * speed * speed * length.powi(3) / 8.0;
+        let initial = report.history.checkpoints[0].numerical_energy;
+        assert!((initial / expected - 1.0).abs() < 1.0e-12);
+        assert!((report.result.values[0] / expected - 1.0).abs() < 1.0e-12);
+        assert!(benchmark.validate_history(&report.history));
+        assert!(benchmark.validate(&report.result).expect("computable"));
+
+        // The defect of issue #664: a reference energy low by two must fail
+        // whatever tolerance is configured for the decay curve.
+        benchmark.config.validation_tolerance = 1.0e3;
+        for checkpoint in &mut report.history.checkpoints {
+            checkpoint.analytic_energy *= 0.5;
+        }
+        report
+            .result
+            .metrics
+            .insert("Energy Scale Factor".to_string(), 0.5);
+        assert!(!benchmark.validate_history(&report.history));
+        assert!(!benchmark.validate(&report.result).expect("computable"));
+    }
+
+    #[test]
     fn benchmark_trait_adapter_runs_through_validation_framework() {
         let benchmark = TaylorGreenBenchmark3D::default();
         let runtime = BenchmarkConfig {
@@ -669,12 +725,11 @@ mod tests {
     #[test]
     fn benchmark_initial_condition_matches_analytical_taylor_green() {
         let benchmark = TaylorGreenBenchmark3D::default();
-        let solution = TaylorGreenVortex::create(
+        let solution = TaylorGreen3dInitial::create(
             Length::from_base(benchmark.config.length_scale),
             Velocity::from_base(benchmark.config.velocity_scale),
             KinematicViscosity::from_base(benchmark.config.kinematic_viscosity),
             MassDensity::from_base(benchmark.config.density),
-            TaylorGreenDimension::ThreeD,
         );
         let config = benchmark.config.clone();
         let field = TaylorGreenBenchmark3D::initial_velocity_field(&config, &solution);

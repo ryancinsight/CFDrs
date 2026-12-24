@@ -38,9 +38,10 @@ src/
     poiseuille.rs           Exact: u(y) = U_max(1 − (2y/H)²)
     couette.rs              Exact: u(y) = U_wall · y/H
     womersley.rs            Pulsatile: u(r,t) via Womersley functions J₀/J₁
-    taylor_green.rs         Decaying vortex: u(x,y,t) = cos(x)sin(y)e^{-2νt}
+    taylor_green.rs         2D decaying vortex: u(x,y,t) = cos(kx)sin(ky)e^{-2νk²t}; 3D initial condition
+    ethier_steinman.rs      Exact time-dependent 3D Navier-Stokes solution
     blasius.rs              Laminar boundary layer (Blasius self-similar)
-    stokes.rs               Stokes flow: u = (∇p/2μ)(R²−r²) and oscillatory Stokes
+    stokes.rs               Creeping flow past a sphere: velocity, pressure, drag, stream function
     utils.rs                L2/Linf error helpers; grid convergence utilities
 
   manufactured/
