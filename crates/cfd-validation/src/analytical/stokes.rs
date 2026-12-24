@@ -13,7 +13,14 @@ use std::f64::consts::PI;
 
 /// Stokes flow around a sphere
 ///
-/// Analytical solution for creeping flow (Re << 1) around a sphere.
+/// Creeping flow of a uniform stream `U` along `+x` past a sphere of radius `a`
+/// at the origin. The fields solve the Stokes equations, i.e. Navier-Stokes
+/// without inertia, so they describe a real flow only for `Re ≪ 1`:
+///
+/// ```text
+/// u = U·[(1 − 3a/(4r) − a³/(4r³))·e_x − (3a/(4r) − 3a³/(4r³))·(x/r²)·(x, y, z)]
+/// p = −(3/2)·μ·U·a·x/r³
+/// ```
 pub struct StokesFlow<T: RealField + Copy> {
     /// Sphere radius
     pub sphere_radius: Length<T>,
@@ -54,16 +61,14 @@ impl<T: RealField + Copy + FloatElement> StokesFlow<T> {
         )
     }
 
-    /// Get the drag coefficient
+    /// Get the Stokes drag coefficient `C_D = 24/Re`
+    ///
+    /// It grows without bound as `Re → 0` and is infinite for a fluid at rest,
+    /// because the dynamic pressure it is normalized by vanishes.
     pub fn drag_coefficient(&self) -> Dimensionless<T> {
-        let reynolds = self.reynolds_number().into_base();
-        if reynolds > <T as FloatElement>::from_f64(0.01) {
-            // Stokes drag coefficient: CD = 24/Re
-            Dimensionless::from_base(<T as FloatElement>::from_f64(24.0) / reynolds)
-        } else {
-            // Avoid division by very small number
-            Dimensionless::from_base(<T as FloatElement>::from_f64(2400.0))
-        }
+        Dimensionless::from_base(
+            <T as FloatElement>::from_f64(24.0) / self.reynolds_number().into_base(),
+        )
     }
 
     /// Get Reynolds number based on sphere diameter
@@ -98,63 +103,30 @@ impl<T: RealField + Copy + FloatElement> StokesFlow<T> {
 
 impl<T: RealField + Copy + FloatElement> AnalyticalSolution<T> for StokesFlow<T> {
     fn evaluate(&self, x: T, y: T, z: T, _t: T) -> Vector3<T> {
-        // Convert to spherical coordinates (r, θ, φ)
         let r = scalar::sqrt(x * x + y * y + z * z);
-
-        let sphere_radius = self.sphere_radius.into_base();
-        let free_stream_velocity = self.free_stream_velocity.into_base();
-
-        if r < sphere_radius {
+        let a = self.sphere_radius.into_base();
+        if r < a {
             // Inside sphere: no flow
             return Vector3::zeros();
         }
 
-        let a = sphere_radius;
-        let u_inf = free_stream_velocity;
-
-        // For simplicity, assume flow in x-direction
-        // u_r = U∞ * cos(θ) * (1 - 3a/(2r) + a³/(2r³))
-        // u_θ = -U∞ * sin(θ) * (1 - 3a/(4r) - a³/(4r³))
-
-        let cos_theta = if r > scalar::zero::<T>() {
-            x / r
-        } else {
-            scalar::zero::<T>()
-        };
-        let sin_theta = if r > scalar::zero::<T>() {
-            scalar::sqrt(y * y + z * z) / r
-        } else {
-            scalar::zero::<T>()
-        };
-
-        let three_halves = <T as FloatElement>::from_f64(1.5);
-        let half = <T as FloatElement>::from_f64(0.5);
+        // With s = a/r the two coefficients of the vector form factor as
+        //   1 − 3s/4 − s³/4 = (1 − s)(1 + (s + s²)/4)
+        //   3s/4 − 3s³/4    = (1 − s)·3(s + s²)/4
+        // so no-slip at s = 1 is exact instead of a cancellation.
+        let one = scalar::one::<T>();
         let quarter = <T as FloatElement>::from_f64(0.25);
+        let three = <T as FloatElement>::from_f64(3.0);
+        let s = a / r;
+        let correction = quarter * (s + s * s);
+        let slip = self.free_stream_velocity.into_base() * (one - s);
+        let radial = -three * slip * correction * x / (r * r);
 
-        // Radial velocity component
-        let u_r = u_inf
-            * cos_theta
-            * (scalar::one::<T>() - three_halves * a / r + half * a * a * a / (r * r * r));
-
-        // Tangential velocity component
-        let u_theta = -u_inf
-            * sin_theta
-            * (scalar::one::<T>()
-                - three_halves * quarter * a / r
-                - quarter * a * a * a / (r * r * r));
-
-        // Convert from spherical (r, θ, φ) to Cartesian coordinates (x, y, z)
-        // Full transformation with proper handling of all spherical angles
-        let phi = scalar::atan2(z, y); // Azimuthal angle in x-y plane
-        let cos_phi = scalar::cos(phi);
-        let sin_phi = scalar::sin(phi);
-
-        // Complete spherical to Cartesian velocity transformation
-        let u_x = u_r * sin_theta * cos_phi - u_theta * cos_theta * cos_phi;
-        let u_y = u_r * sin_theta * sin_phi - u_theta * cos_theta * sin_phi;
-        let u_z = u_r * cos_theta + u_theta * sin_theta;
-
-        Vector3::new(u_x, u_y, u_z)
+        Vector3::new(
+            slip * (one + correction) + radial * x,
+            radial * y,
+            radial * z,
+        )
     }
 
     fn pressure(&self, x: T, y: T, z: T, _t: T) -> T {

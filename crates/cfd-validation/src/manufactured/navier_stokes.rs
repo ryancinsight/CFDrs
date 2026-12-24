@@ -273,7 +273,16 @@ impl<T: RealField + Copy + FloatElement> ManufacturedSolution<T> for TaylorGreen
     }
 }
 
-/// Taylor-Green vortex solution for 2D Navier-Stokes
+/// Taylor-Green vortex solution for 2D Navier-Stokes at unit density
+///
+/// ```text
+/// u =  sin(kx)·cos(ky)·e^(−2νk²t)
+/// v = −cos(kx)·sin(ky)·e^(−2νk²t)
+/// p =  ¼·(cos 2kx + cos 2ky)·e^(−4νk²t)
+/// ```
+///
+/// The pressure sign belongs to this phase of the vortex. It is negative for the
+/// `u = cos(kx)·sin(ky)` phase of [`TaylorGreenVortex`](crate::analytical::TaylorGreenVortex).
 #[derive(Clone, Copy)]
 pub struct TaylorGreenManufactured<T: RealField + Copy> {
     /// Kinematic viscosity
@@ -303,17 +312,17 @@ impl<T: RealField + Copy + FloatElement> TaylorGreenManufactured<T> {
         let decay =
             scalar::exp(-<T as FloatElement>::from_f64(4.0) * self.nu * self.k * self.k * t);
         let quarter = <T as FloatElement>::from_f64(0.25);
-        -quarter
+        quarter
             * (scalar::cos(<T as FloatElement>::from_f64(2.0) * self.k * x)
                 + scalar::cos(<T as FloatElement>::from_f64(2.0) * self.k * y))
             * decay
     }
 
-    /// Get vorticity
+    /// Get vorticity `ω = ∂v/∂x − ∂u/∂y`
     pub fn vorticity(&self, x: T, y: T, t: T) -> T {
         let decay =
             scalar::exp(-<T as FloatElement>::from_f64(2.0) * self.nu * self.k * self.k * t);
-        -<T as FloatElement>::from_f64(2.0)
+        <T as FloatElement>::from_f64(2.0)
             * self.k
             * scalar::sin(self.k * x)
             * scalar::sin(self.k * y)
