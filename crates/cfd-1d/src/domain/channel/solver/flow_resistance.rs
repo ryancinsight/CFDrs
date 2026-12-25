@@ -38,7 +38,6 @@
 //! - Beskok, A. & Karniadakis, G. E. (1999). Microscale Thermophys. Eng. 3(1), 43–77.
 //! - Schlichting, H. (1979). *Boundary-Layer Theory*, 7th ed.
 
-use super::shape_factors::poiseuille_number;
 use crate::domain::channel::flow::{Channel, FlowRegime, FlowState, NumericalParameters};
 use crate::domain::channel::geometry::ChannelGeometry;
 use crate::physics::resistance::models::{DarcyWeisbachModel, FlowConditions, ResistanceModel};
@@ -151,13 +150,10 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
     /// `R = Po · μ · L / (2 · A · D_h²)`
     /// where `Po = f·Re` is the Poiseuille number (shape-dependent).
     pub fn laminar_resistance(&self, fluid: &ConstantPropertyFluid<T>) -> Result<T> {
-        let area = self.geometry.area().into_base();
-        let dh = self.geometry.hydraulic_diameter().into_base();
-        let po = poiseuille_number(&self.geometry.cross_section);
-        let resistance =
-            po * fluid.dynamic_viscosity().into_base() * self.geometry.length.into_base()
-                / ((T::ONE + T::ONE) * area * dh * dh);
-        Ok(resistance)
+        Ok(self
+            .geometry
+            .laminar_section()
+            .resistance(fluid.dynamic_viscosity().into_base()))
     }
 
     /// Transitional flow resistance (2300 ≤ Re ≤ 4000).

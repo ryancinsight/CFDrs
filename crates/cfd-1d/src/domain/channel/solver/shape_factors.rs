@@ -20,6 +20,17 @@
 //! | Circular                 | 64 (exact)          |
 //! | Square (AR = 1)          | 56.908              |
 //! | Infinite plates (AR → ∞) | 96                  |
+//! | Ellipse (b/a = 1/2)      | 67.293              |
+//! | Flat ellipse (b/a → 0)   | 8π² = 78.957        |
+//!
+//! ## Elliptical ducts
+//!
+//! With semi-axes `a ≥ b`, `u = G a²b²/(2μ(a²+b²))·(1 − x²/a² − y²/b²)` solves
+//! `μ∇²u = −G` with no slip, so `Q = π a³b³ G/(4μ(a²+b²))` and
+//!
+//! ```text
+//! Po = 8 D_h² (a² + b²)/(a² b²),   D_h = π b/E(m),   m = 1 − (b/a)²
+//! ```
 //!
 //! ## Rectangular and trapezoidal ducts
 //!
@@ -37,75 +48,77 @@
 //!   heat transfer in the combined entry region of non-circular ducts.
 //!   *ASME J. Heat Transfer*, 124(2), 260–267.
 
+use super::geometry_impls::complete_elliptic_integrals;
 use crate::domain::channel::cross_section::CrossSection;
-use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
-
 use crate::physics::resistance::models::rectangular_duct_poiseuille_number;
+use cfd_core::CfdScalar;
+use eunomia::FloatElement;
+
+/// A cross-section reduced to what its laminar flow depends on besides size.
+enum LaminarShape<T> {
+    /// Circle, also assumed for custom and degenerate cross-sections
+    Round,
+    /// Rectangle with short-to-long side ratio `ε ∈ (0, 1]`
+    Rectangle(T),
+    /// Ellipse with minor-to-major axis ratio `r ∈ (0, 1]`
+    Ellipse(T),
+}
+
+impl<T: CfdScalar> LaminarShape<T> {
+    fn of(cross_section: &CrossSection<T>) -> Self {
+        match cross_section {
+            CrossSection::Circular { .. } | CrossSection::Custom { .. } => Self::Round,
+            CrossSection::Rectangular { width, height } => {
+                Self::from_sides(width.into_base(), height.into_base(), Self::Rectangle)
+            }
+            CrossSection::Elliptical {
+                major_axis,
+                minor_axis,
+            } => Self::from_sides(
+                major_axis.into_base(),
+                minor_axis.into_base(),
+                Self::Ellipse,
+            ),
+            // Muzychka & Yovanovich (2002): the rectangle of equal mean width.
+            CrossSection::Trapezoidal {
+                top_width,
+                bottom_width,
+                height,
+            } => {
+                let mean_width =
+                    (top_width.into_base() + bottom_width.into_base()) / (T::ONE + T::ONE);
+                Self::from_sides(mean_width, height.into_base(), Self::Rectangle)
+            }
+        }
+    }
+
+    fn from_sides(first: T, second: T, shape: impl FnOnce(T) -> Self) -> Self {
+        let (long, short) = if first >= second {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        if short <= T::ZERO {
+            return Self::Round;
+        }
+        shape(short / long)
+    }
+}
 
 /// Compute the Poiseuille number `Po = f·Re` for a given cross-section shape.
 ///
 /// Dispatches to the appropriate analytical formula based on cross-section type.
 ///
 /// See module-level documentation for the governing theorems and references.
-pub fn poiseuille_number<T: CfdScalar + Copy + SafeFromF64>(cross_section: &CrossSection<T>) -> T {
-    match cross_section {
-        CrossSection::Circular { .. } => {
-            // Exact Hagen-Poiseuille: Po = 64
-            T::from_f64_or_one(64.0)
-        }
-        CrossSection::Rectangular { width, height } => {
-            // Exact series solution for rectangular ducts
-            let width = width.into_base();
-            let height = height.into_base();
-            let (a, b) = if width >= height {
-                (width, height)
-            } else {
-                (height, width)
-            };
-            if b <= T::ZERO {
-                return T::from_f64_or_one(64.0);
-            }
-            rectangular_duct_poiseuille_number(b / a)
-        }
-        CrossSection::Elliptical {
-            major_axis,
-            minor_axis,
-        } => {
-            // Exact Stokes solution: Po = 2π(a² + b²) / (a·b)
-            // (Dryden, Murnaghan & Bateman 1932)
-            let two = T::ONE + T::ONE;
-            let a = major_axis.into_base() / two;
-            let b = minor_axis.into_base() / two;
-            if a <= T::ZERO || b <= T::ZERO {
-                return T::from_f64_or_one(64.0);
-            }
-            T::from_f64_or_one(2.0 * std::f64::consts::PI) * (a * a + b * b) / (a * b)
-        }
-        CrossSection::Trapezoidal {
-            top_width,
-            bottom_width,
-            height,
-        } => {
-            // Muzychka & Yovanovich (2002) equivalent rectangle method:
-            // use mean width as the effective rectangular width.
-            let top_width = top_width.into_base();
-            let bottom_width = bottom_width.into_base();
-            let height = height.into_base();
-            let avg_width = (top_width + bottom_width) / (T::ONE + T::ONE);
-            if height <= T::ZERO || avg_width <= T::ZERO {
-                return T::from_f64_or_one(64.0);
-            }
-            let (a, b) = if avg_width >= height {
-                (avg_width, height)
-            } else {
-                (height, avg_width)
-            };
-            rectangular_duct_poiseuille_number(b / a)
-        }
-        CrossSection::Custom { .. } => {
-            // For custom cross-sections, assume circular (Po = 64).
-            T::from_f64_or_one(64.0)
+pub fn poiseuille_number<T: CfdScalar>(cross_section: &CrossSection<T>) -> T {
+    match LaminarShape::of(cross_section) {
+        LaminarShape::Round => <T as FloatElement>::from_f64(64.0),
+        LaminarShape::Rectangle(epsilon) => rectangular_duct_poiseuille_number(epsilon),
+        LaminarShape::Ellipse(ratio) => {
+            // Po = 8 D_h² (a² + b²)/(a² b²) with D_h = π b/E
+            let (_, e) = complete_elliptic_integrals(ratio);
+            let pi_over_e = T::pi() / e;
+            <T as FloatElement>::from_f64(8.0) * pi_over_e * pi_over_e * (T::ONE + ratio * ratio)
         }
     }
 }
@@ -114,6 +127,7 @@ pub fn poiseuille_number<T: CfdScalar + Copy + SafeFromF64>(cross_section: &Cros
 mod tests {
     use super::*;
     use aequitas::systems::si::quantities::Length;
+    use eunomia::assert_relative_eq;
 
     fn rectangle(width: f64, height: f64) -> CrossSection<f64> {
         CrossSection::Rectangular {
@@ -181,5 +195,40 @@ mod tests {
         );
         let rotated: f64 = poiseuille_number(&rectangle(0.001, 0.002));
         assert!((rotated - expected).abs() < 1e-12);
+    }
+
+    fn ellipse(major: f64, minor: f64) -> CrossSection<f64> {
+        CrossSection::Elliptical {
+            major_axis: Length::from_base(major),
+            minor_axis: Length::from_base(minor),
+        }
+    }
+
+    /// `8π²(1 + r²)/E(1 − r²)²` with SciPy's `ellipe`; the circle gives 64 and
+    /// `r = 1/2` gives four times Shah & London's Fanning `f·Re` = 16.823.
+    #[test]
+    fn elliptical_po_matches_the_exact_solution() {
+        for (ratio, expected) in [
+            (1.0, 64.0),
+            (0.9, 64.088_473_994_008_21),
+            (0.5, 67.293_214_480_505_54),
+            (0.25, 72.959_836_876_700_8),
+            (0.1, 77.255_464_613_003_18),
+            (0.01, 78.921_384_090_967_68),
+        ] {
+            for section in [ellipse(1.0e-4, ratio * 1.0e-4), ellipse(ratio, 1.0)] {
+                assert_relative_eq!(poiseuille_number(&section), expected, max_relative = 1e-14);
+            }
+        }
+    }
+
+    #[test]
+    fn shape_factors_evaluate_in_single_precision() {
+        let duct = |major: f32, minor: f32| CrossSection::Elliptical {
+            major_axis: Length::from_base(major),
+            minor_axis: Length::from_base(minor),
+        };
+        let po: f32 = poiseuille_number(&duct(2.0, 1.0));
+        assert_relative_eq!(po, 67.293_21, max_relative = 1e-6);
     }
 }

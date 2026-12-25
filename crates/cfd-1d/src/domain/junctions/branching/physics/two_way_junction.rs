@@ -3,7 +3,7 @@
 //! Implements the junction flow model governing pressure and flow distribution
 //! at a bifurcation point.
 
-use crate::domain::channel::{Channel, CrossSection};
+use crate::domain::channel::{Channel, LaminarSection};
 use cfd_core::CfdScalar;
 use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Error;
@@ -26,12 +26,16 @@ use super::two_way_solution::TwoWayBranchSolution;
 ///
 /// **Pressure relationship:**
 /// ```text
-/// ΔP_i = P_0 - P_i = (128 μ_i Q_i L_i) / (π D_i^4)  [Poiseuille]
+/// ΔP_i = P_0 - P_i = Po_i μ_i Q_i L_i / (2 A_i D_h,i²)
 /// ```
 ///
-/// For non-Newtonian fluids, viscosity depends on shear rate in each branch:
+/// where `Po` is the Poiseuille number of the cross-section. A circular branch
+/// has `Po = 64`, which gives the Hagen-Poiseuille law `128 μ Q L / (π D⁴)`.
+///
+/// For non-Newtonian fluids, viscosity depends on the wall shear rate in each
+/// branch, averaged over the wetted perimeter:
 /// ```text
-/// γ̇_i = (32 Q_i) / (π D_i^3)
+/// γ̇_i = Po_i Q_i / (8 A_i D_h,i)          [circular: 32 Q_i / (π D_i³)]
 /// ```
 ///
 /// # References
@@ -71,96 +75,6 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
         }
     }
 
-    /// Get hydraulic diameter from a channel's cross section
-    pub(crate) fn hydraulic_diameter(channel: &Channel<T>) -> T {
-        match &channel.geometry.cross_section {
-            CrossSection::Circular { diameter } => diameter.into_base(),
-            CrossSection::Rectangular { width, height } => {
-                let four = T::from_f64_or_one(4.0);
-                let two = T::from_f64_or_one(2.0);
-                let width = width.into_base();
-                let height = height.into_base();
-                let area = width * height;
-                let perimeter = two * (width + height);
-                four * area / perimeter
-            }
-            CrossSection::Elliptical {
-                major_axis,
-                minor_axis,
-            } => {
-                let pi = T::from_f64_or_one(std::f64::consts::PI);
-                let two = T::from_f64_or_one(2.0);
-                let four = T::from_f64_or_one(4.0);
-
-                let a_val = major_axis.into_base() / two;
-                let b_val = minor_axis.into_base() / two;
-
-                let (a, b) = if a_val > b_val {
-                    (a_val, b_val)
-                } else {
-                    (b_val, a_val)
-                };
-
-                if a == b || b == T::from_f64_or_one(0.0) {
-                    return two * a;
-                }
-
-                let m = T::from_f64_or_one(1.0) - (b * b) / (a * a);
-
-                let mut a_n = T::from_f64_or_one(1.0);
-                let mut b_n = <T as NumericElement>::sqrt(T::from_f64_or_one(1.0) - m);
-                let mut c_n = <T as NumericElement>::sqrt(m);
-
-                let mut sum = c_n * c_n / two;
-                let mut power = T::from_f64_or_one(1.0);
-                let tolerance = T::from_f64_or_one(1e-14);
-
-                for _ in 0..20 {
-                    let a_next = (a_n + b_n) / two;
-                    let b_next = <T as NumericElement>::sqrt(a_n * b_n);
-                    let c_next = (a_n - b_n) / two;
-
-                    a_n = a_next;
-                    b_n = b_next;
-                    c_n = c_next;
-
-                    sum += power * c_n * c_n;
-                    power *= two;
-
-                    if c_n < tolerance || c_n == T::from_f64_or_one(0.0) {
-                        break;
-                    }
-                }
-
-                let e_m = (pi / (two * a_n)) * (T::from_f64_or_one(1.0) - sum);
-                let perimeter = four * a * e_m;
-                let area = pi * a * b;
-                four * area / perimeter
-            }
-            CrossSection::Trapezoidal {
-                top_width,
-                bottom_width,
-                height,
-            } => {
-                let two = T::from_f64_or_one(2.0);
-                let four = T::from_f64_or_one(4.0);
-                let top_width = top_width.into_base();
-                let bottom_width = bottom_width.into_base();
-                let height = height.into_base();
-                let area = (top_width + bottom_width) * height / two;
-                let side_length = <T as NumericElement>::sqrt(
-                    <T as FloatElement>::powi(top_width - bottom_width, 2) / four
-                        + <T as FloatElement>::powi(height, 2),
-                );
-                let perimeter = top_width + bottom_width + two * side_length;
-                four * area / perimeter
-            }
-            CrossSection::Custom {
-                hydraulic_diameter, ..
-            } => hydraulic_diameter.into_base(),
-        }
-    }
-
     /// Validate the two-way branch satisfies Murray's law (D_0^3 = D_1^3 + D_2^3)
     ///
     /// Returns deviation from Murray's law as a fraction:
@@ -169,9 +83,9 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
     /// ```
     pub fn murray_law_deviation(&self) -> T {
         let three = T::from_f64_or_one(3.0);
-        let d0 = Self::hydraulic_diameter(&self.parent);
-        let d1 = Self::hydraulic_diameter(&self.daughter1);
-        let d2 = Self::hydraulic_diameter(&self.daughter2);
+        let d0 = self.parent.geometry.hydraulic_diameter().into_base();
+        let d1 = self.daughter1.geometry.hydraulic_diameter().into_base();
+        let d2 = self.daughter2.geometry.hydraulic_diameter().into_base();
         let d0_cubed = <T as FloatElement>::powf(d0, three);
         let d1_cubed = <T as FloatElement>::powf(d1, three);
         let d2_cubed = <T as FloatElement>::powf(d2, three);
@@ -179,32 +93,19 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
             / d0_cubed.max(T::from_f64_or_one(1e-10))
     }
 
-    /// Calculate shear rate in a channel for given volumetric flow rate
-    ///
-    /// ```text
-    /// γ̇_wall = (32 Q) / (π D^3)
-    /// ```
-    pub(crate) fn shear_rate(q: T, channel: &Channel<T>) -> T {
-        let d = Self::hydraulic_diameter(channel);
-        let pi = T::from_f64_or_one(std::f64::consts::PI);
-        let thirty_two = T::from_f64_or_one(32.0);
-        (thirty_two * <T as NumericElement>::abs(q)) / (pi * d * d * d)
-    }
-
     /// Calculate apparent viscosity in a channel for given flow rate.
     ///
     /// For non-Newtonian fluids, viscosity depends on wall shear rate via
     /// the constitutive model (Casson, Carreau-Yasuda, etc.).
-    pub(crate) fn apparent_viscosity<F: FluidTrait<T>>(
+    pub(super) fn apparent_viscosity<F: FluidTrait<T>>(
         fluid: &F,
         q: T,
-        channel: &Channel<T>,
+        section: &LaminarSection<T>,
         temperature: T,
         pressure: T,
     ) -> T {
-        let gamma = Self::shear_rate(q, channel);
         fluid
-            .viscosity_at_shear(gamma, temperature, pressure)
+            .viscosity_at_shear(section.wall_shear_rate(q), temperature, pressure)
             .map_or_else(
                 |_| {
                     fluid.properties_at(temperature, pressure).map_or_else(
@@ -216,11 +117,14 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
             )
     }
 
-    /// Calculate pressure drop across a channel using Hagen-Poiseuille equation.
+    /// Calculate pressure drop across a channel in fully developed laminar flow.
     ///
     /// ```text
-    /// ΔP = (128 μ Q L) / (π D^4)
+    /// ΔP = Po μ Q L / (2 A D_h²)
     /// ```
+    ///
+    /// `Po` is the Poiseuille number of the channel's cross-section; a circular
+    /// channel gives the Hagen-Poiseuille law `128 μ Q L / (π D⁴)`.
     pub fn pressure_drop<F: cfd_core::physics::fluid::FluidTrait<T>>(
         fluid: &F,
         q: T,
@@ -228,18 +132,25 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
         temperature: T,
         pressure: T,
     ) -> T {
-        let one_two_eight = T::from_f64_or_one(128.0);
-        let pi = T::from_f64_or_one(std::f64::consts::PI);
-        let mu = Self::apparent_viscosity(
+        let section = channel.geometry.laminar_section();
+        Self::section_pressure_drop(fluid, q, &section, temperature, pressure)
+    }
+
+    /// [`Self::pressure_drop`] for an already evaluated cross-section.
+    pub(super) fn section_pressure_drop<F: FluidTrait<T>>(
+        fluid: &F,
+        q: T,
+        section: &LaminarSection<T>,
+        temperature: T,
+        pressure: T,
+    ) -> T {
+        section.resistance(Self::apparent_viscosity(
             fluid,
-            <T as NumericElement>::abs(q),
-            channel,
+            q,
+            section,
             temperature,
             pressure,
-        );
-        let d = Self::hydraulic_diameter(channel);
-        let l = channel.geometry.length.into_base();
-        (one_two_eight * mu * q * l) / (pi * d * d * d * d)
+        )) * q
     }
 
     fn validate_split_ratio(&self) -> Result<(), Error> {
@@ -253,7 +164,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
     }
 
     fn daughter_pressure_residual<F: FluidTrait<T>>(
-        &self,
+        daughters: &[LaminarSection<T>; 2],
         fluid: &F,
         q_1: T,
         q_parent: T,
@@ -261,8 +172,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
         pressure: T,
     ) -> T {
         let q_2 = q_parent - q_1;
-        let dp_1 = Self::pressure_drop(fluid, q_1, &self.daughter1, temperature, pressure);
-        let dp_2 = Self::pressure_drop(fluid, q_2, &self.daughter2, temperature, pressure);
+        let dp_1 = Self::section_pressure_drop(fluid, q_1, &daughters[0], temperature, pressure);
+        let dp_2 = Self::section_pressure_drop(fluid, q_2, &daughters[1], temperature, pressure);
         dp_1 - dp_2
     }
 
@@ -283,15 +194,19 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
 
         let orientation = if q_parent >= T::ZERO { T::ONE } else { -T::ONE };
         let tolerances = ScalarSolveTolerances::for_flow_interval(q_parent_magnitude);
+        let daughters =
+            [&self.daughter1, &self.daughter2].map(|channel| channel.geometry.laminar_section());
 
-        let lower_residual = self.daughter_pressure_residual(
+        let lower_residual = Self::daughter_pressure_residual(
+            &daughters,
             fluid,
             T::ZERO,
             q_parent_magnitude,
             temperature,
             pressure,
         );
-        let upper_residual = self.daughter_pressure_residual(
+        let upper_residual = Self::daughter_pressure_residual(
+            &daughters,
             fluid,
             q_parent_magnitude,
             q_parent_magnitude,
@@ -316,7 +231,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
             Some(self.flow_split_ratio * q_parent_magnitude),
             tolerances,
             |q_1| {
-                self.daughter_pressure_residual(
+                Self::daughter_pressure_residual(
+                    &daughters,
                     fluid,
                     q_1,
                     q_parent_magnitude,
@@ -350,9 +266,11 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
             }));
         }
 
+        let section_1 = self.daughter1.geometry.laminar_section();
+        let section_2 = self.daughter2.geometry.laminar_section();
         let dp_parent = Self::pressure_drop(&fluid, q_parent, &self.parent, temperature, pressure);
-        let dp_1 = Self::pressure_drop(&fluid, q_1, &self.daughter1, temperature, pressure);
-        let dp_2 = Self::pressure_drop(&fluid, q_2, &self.daughter2, temperature, pressure);
+        let dp_1 = Self::section_pressure_drop(&fluid, q_1, &section_1, temperature, pressure);
+        let dp_2 = Self::section_pressure_drop(&fluid, q_2, &section_2, temperature, pressure);
 
         let p_junction = p_parent - dp_parent;
         let p_1 = p_junction - dp_1;
@@ -361,10 +279,10 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
         let junction_pressure_error = <T as NumericElement>::abs(p_1 - p_2)
             / (<T as NumericElement>::abs(p_junction) + T::from_f64_or_one(1.0));
 
-        let gamma_1 = Self::shear_rate(q_1, &self.daughter1);
-        let gamma_2 = Self::shear_rate(q_2, &self.daughter2);
-        let mu_1 = Self::apparent_viscosity(&fluid, q_1, &self.daughter1, temperature, pressure);
-        let mu_2 = Self::apparent_viscosity(&fluid, q_2, &self.daughter2, temperature, pressure);
+        let gamma_1 = section_1.wall_shear_rate(q_1);
+        let gamma_2 = section_2.wall_shear_rate(q_2);
+        let mu_1 = Self::apparent_viscosity(&fluid, q_1, &section_1, temperature, pressure);
+        let mu_2 = Self::apparent_viscosity(&fluid, q_2, &section_2, temperature, pressure);
 
         Ok(TwoWayBranchSolution {
             q_parent,

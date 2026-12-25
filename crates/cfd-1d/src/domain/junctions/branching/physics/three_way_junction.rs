@@ -3,7 +3,7 @@
 //! Generalizes the two-way branch formulation to a three-way split
 //! (one parent to three daughters).
 
-use crate::domain::channel::Channel;
+use crate::domain::channel::{Channel, LaminarSection};
 use cfd_core::CfdScalar;
 use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Error;
@@ -60,10 +60,10 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
     /// ```
     pub fn murray_law_deviation(&self) -> T {
         let three = T::from_f64_or_one(3.0);
-        let d0 = TwoWayBranchJunction::hydraulic_diameter(&self.parent);
-        let d1 = TwoWayBranchJunction::hydraulic_diameter(&self.daughter1);
-        let d2 = TwoWayBranchJunction::hydraulic_diameter(&self.daughter2);
-        let d3 = TwoWayBranchJunction::hydraulic_diameter(&self.daughter3);
+        let d0 = self.parent.geometry.hydraulic_diameter().into_base();
+        let d1 = self.daughter1.geometry.hydraulic_diameter().into_base();
+        let d2 = self.daughter2.geometry.hydraulic_diameter().into_base();
+        let d3 = self.daughter3.geometry.hydraulic_diameter().into_base();
         let d0_cubed = <T as FloatElement>::powf(d0, three);
         let daughters_sum = <T as FloatElement>::powf(d1, three)
             + <T as FloatElement>::powf(d2, three)
@@ -92,44 +92,15 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
         Ok(())
     }
 
-    fn daughter_pressure_drop<F: FluidTrait<T>>(
-        &self,
-        fluid: &F,
-        daughter_index: usize,
-        flow_rate: T,
-        temperature: T,
-        pressure: T,
-    ) -> T {
-        match daughter_index {
-            0 => TwoWayBranchJunction::pressure_drop(
-                fluid,
-                flow_rate,
-                &self.daughter1,
-                temperature,
-                pressure,
-            ),
-            1 => TwoWayBranchJunction::pressure_drop(
-                fluid,
-                flow_rate,
-                &self.daughter2,
-                temperature,
-                pressure,
-            ),
-            2 => TwoWayBranchJunction::pressure_drop(
-                fluid,
-                flow_rate,
-                &self.daughter3,
-                temperature,
-                pressure,
-            ),
-            _ => T::ZERO,
-        }
+    /// Hydraulic factors of the daughters, evaluated once per solve.
+    fn daughter_sections(&self) -> [LaminarSection<T>; 3] {
+        [&self.daughter1, &self.daughter2, &self.daughter3]
+            .map(|channel| channel.geometry.laminar_section())
     }
 
     fn flow_for_common_pressure_drop<F: FluidTrait<T>>(
-        &self,
+        daughter: &LaminarSection<T>,
         fluid: &F,
-        daughter_index: usize,
         target_dp: T,
         q_parent: T,
         temperature: T,
@@ -143,35 +114,35 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
         let upper = q_parent;
         let tolerances = ScalarSolveTolerances::for_target(target_dp, q_parent);
         bisect_monotone_target(lower, upper, target_dp, tolerances, |flow_rate| {
-            self.daughter_pressure_drop(fluid, daughter_index, flow_rate, temperature, pressure)
+            TwoWayBranchJunction::section_pressure_drop(
+                fluid,
+                flow_rate,
+                daughter,
+                temperature,
+                pressure,
+            )
         })
     }
 
     fn total_flow_for_common_pressure_drop<F: FluidTrait<T>>(
-        &self,
+        daughters: &[LaminarSection<T>; 3],
         fluid: &F,
         target_dp: T,
         q_parent: T,
         temperature: T,
         pressure: T,
     ) -> T {
-        self.flow_for_common_pressure_drop(fluid, 0, target_dp, q_parent, temperature, pressure)
-            + self.flow_for_common_pressure_drop(
-                fluid,
-                1,
-                target_dp,
-                q_parent,
-                temperature,
-                pressure,
-            )
-            + self.flow_for_common_pressure_drop(
-                fluid,
-                2,
-                target_dp,
-                q_parent,
-                temperature,
-                pressure,
-            )
+        daughters.iter().fold(T::ZERO, |total, daughter| {
+            total
+                + Self::flow_for_common_pressure_drop(
+                    daughter,
+                    fluid,
+                    target_dp,
+                    q_parent,
+                    temperature,
+                    pressure,
+                )
+        })
     }
 
     fn solve_pressure_balanced_flows<F: FluidTrait<T>>(
@@ -188,14 +159,21 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
         }
         let orientation = if q_parent >= T::ZERO { T::ONE } else { -T::ONE };
 
+        let daughters = self.daughter_sections();
         let lower_dp = T::ZERO;
-        let mut upper_dp = self
-            .daughter_pressure_drop(fluid, 0, q_parent_magnitude, temperature, pressure)
-            .max(self.daughter_pressure_drop(fluid, 1, q_parent_magnitude, temperature, pressure))
-            .max(self.daughter_pressure_drop(fluid, 2, q_parent_magnitude, temperature, pressure));
+        let mut upper_dp = daughters.iter().fold(T::ZERO, |largest, daughter| {
+            largest.max(TwoWayBranchJunction::section_pressure_drop(
+                fluid,
+                q_parent_magnitude,
+                daughter,
+                temperature,
+                pressure,
+            ))
+        });
 
         let target_sum = q_parent_magnitude;
-        let mut upper_sum = self.total_flow_for_common_pressure_drop(
+        let mut upper_sum = Self::total_flow_for_common_pressure_drop(
+            &daughters,
             fluid,
             upper_dp,
             q_parent_magnitude,
@@ -207,7 +185,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
                 break;
             }
             upper_dp *= T::from_f64_or_one(2.0);
-            upper_sum = self.total_flow_for_common_pressure_drop(
+            upper_sum = Self::total_flow_for_common_pressure_drop(
+                &daughters,
                 fluid,
                 upper_dp,
                 q_parent_magnitude,
@@ -231,7 +210,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
             q_parent_magnitude,
             tolerances,
             |target_dp| {
-                self.total_flow_for_common_pressure_drop(
+                Self::total_flow_for_common_pressure_drop(
+                    &daughters,
                     fluid,
                     target_dp,
                     q_parent_magnitude,
@@ -241,17 +221,17 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
             },
         );
 
-        let q_1 = self.flow_for_common_pressure_drop(
+        let q_1 = Self::flow_for_common_pressure_drop(
+            &daughters[0],
             fluid,
-            0,
             final_dp,
             q_parent_magnitude,
             temperature,
             pressure,
         );
-        let q_2 = self.flow_for_common_pressure_drop(
+        let q_2 = Self::flow_for_common_pressure_drop(
+            &daughters[1],
             fluid,
-            1,
             final_dp,
             q_parent_magnitude,
             temperature,
@@ -290,27 +270,13 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
             temperature,
             pressure,
         );
-        let dp_1 = TwoWayBranchJunction::pressure_drop(
-            &fluid,
-            q_1,
-            &self.daughter1,
-            temperature,
-            pressure,
-        );
-        let dp_2 = TwoWayBranchJunction::pressure_drop(
-            &fluid,
-            q_2,
-            &self.daughter2,
-            temperature,
-            pressure,
-        );
-        let dp_3 = TwoWayBranchJunction::pressure_drop(
-            &fluid,
-            q_3,
-            &self.daughter3,
-            temperature,
-            pressure,
-        );
+        let [section_1, section_2, section_3] = self.daughter_sections();
+        let pressure_drop = |q: T, section: &LaminarSection<T>| {
+            TwoWayBranchJunction::section_pressure_drop(&fluid, q, section, temperature, pressure)
+        };
+        let dp_1 = pressure_drop(q_1, &section_1);
+        let dp_2 = pressure_drop(q_2, &section_2);
+        let dp_3 = pressure_drop(q_3, &section_3);
 
         let p_junction = p_parent - dp_parent;
         let p_1 = p_junction - dp_1;
@@ -322,31 +288,16 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
         let junction_pressure_error = <T as NumericElement>::abs(p_max - p_min)
             / (<T as NumericElement>::abs(p_junction) + T::from_f64_or_one(1.0));
 
-        let gamma_1 = TwoWayBranchJunction::shear_rate(q_1, &self.daughter1);
-        let gamma_2 = TwoWayBranchJunction::shear_rate(q_2, &self.daughter2);
-        let gamma_3 = TwoWayBranchJunction::shear_rate(q_3, &self.daughter3);
+        let gamma_1 = section_1.wall_shear_rate(q_1);
+        let gamma_2 = section_2.wall_shear_rate(q_2);
+        let gamma_3 = section_3.wall_shear_rate(q_3);
 
-        let mu_1 = TwoWayBranchJunction::apparent_viscosity(
-            &fluid,
-            q_1,
-            &self.daughter1,
-            temperature,
-            pressure,
-        );
-        let mu_2 = TwoWayBranchJunction::apparent_viscosity(
-            &fluid,
-            q_2,
-            &self.daughter2,
-            temperature,
-            pressure,
-        );
-        let mu_3 = TwoWayBranchJunction::apparent_viscosity(
-            &fluid,
-            q_3,
-            &self.daughter3,
-            temperature,
-            pressure,
-        );
+        let viscosity = |q: T, section: &LaminarSection<T>| {
+            TwoWayBranchJunction::apparent_viscosity(&fluid, q, section, temperature, pressure)
+        };
+        let mu_1 = viscosity(q_1, &section_1);
+        let mu_2 = viscosity(q_2, &section_2);
+        let mu_3 = viscosity(q_3, &section_3);
 
         Ok(ThreeWayBranchSolution {
             q_parent,

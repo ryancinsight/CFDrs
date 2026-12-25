@@ -203,7 +203,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingNetworkSolver<T> {
     /// # Formula (for individual two-way branch junction)
     ///
     /// ```text
-    /// R = ΔP / Q = (128 μ L) / (π D^4)
+    /// R = ΔP / Q = Po μ L / (2 A D_h²)      [circular: 128 μ L / (π D⁴)]
     /// ```
     pub fn two_way_branch_resistance<F: FluidTrait<T> + NonNewtonianFluid<T> + Copy>(
         &self,

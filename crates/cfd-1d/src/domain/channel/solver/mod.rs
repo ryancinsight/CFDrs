@@ -1,12 +1,13 @@
 //! Channel flow solver implementations.
 //!
-//! This module decomposes channel flow computation into three sub-modules
+//! This module decomposes channel flow computation into four sub-modules
 //! following the Single Responsibility Principle:
 //!
 //! | Module | Responsibility |
 //! |--------|---------------|
 //! | [`geometry_impls`] | `ChannelGeometry` cross-section methods (`area`, `D_h`, `P`) |
 //! | [`shape_factors`] | Poiseuille number `Po = f·Re` for each cross-section shape |
+//! | [`laminar_section`] | Resistance and wall shear of one channel per unit flow |
 //! | [`flow_resistance`] | `Channel` resistance computation (Stokes/laminar/turbulent/slip) |
 //!
 //! # Governing Physics
@@ -22,7 +23,10 @@
 
 mod flow_resistance;
 mod geometry_impls;
+mod laminar_section;
 pub mod shape_factors;
+
+pub(crate) use laminar_section::LaminarSection;
 
 #[cfg(test)]
 mod tests;
