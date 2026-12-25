@@ -17,24 +17,38 @@
 //! where:
 //! - $C_w$ is the WALE model constant (typically 0.5)
 //! - $\Delta$ is the filter width
-//! - $\bar{S}_{ij}$ is the resolved strain rate tensor
+//! - $\bar{S}_{ij} \bar{S}_{ij}$ is the contraction of the resolved strain rate tensor
+//!   (without the factor 2 of the Smagorinsky $|S|^2$)
 //! - $S_{ij}^d$ is the traceless symmetric part of the square of the velocity gradient tensor
 //!
 //! ### WALE Tensor $S_{ij}^d$
 //!
-//! The WALE tensor is computed as:
+//! With $g_{ij} = \partial u_i / \partial x_j$ and $g^2_{ij} = g_{ik} g_{kj}$:
 //!
 //! ```math
-//! S_{ij}^d = \frac{1}{2} (\partial_i u_j + \partial_j u_i)^2 - \frac{1}{3} \delta_{ij} (\partial_k u_l)^2
+//! S_{ij}^d = \frac{1}{2} (g^2_{ij} + g^2_{ji}) - \frac{1}{3} \delta_{ij} g^2_{kk}
 //! ```
 //!
-//! This formulation ensures that $S_{ij}^d$ vanishes at walls and provides better
-//! representation of near-wall turbulence structures.
+//! ### Planar flow
+//!
+//! The model is three-dimensional. This module evaluates it for a planar gradient,
+//! that is with zero third row and column, and keeps the component
+//! $S_{zz}^d = -g^2_{kk}/3$ that the three-dimensional trace leaves behind. The
+//! result equals the three-dimensional model on the same flow. The trace is not
+//! replaced by $\frac{1}{2} g^2_{kk}$: a divergence-free planar gradient has
+//! $g^2 = -\det(g) I$, so that variant is zero for every incompressible flow.
+//!
+//! The closure is zero in pure shear. It is not zero in solid rotation, where the
+//! operator is $(2/3)^{1/4} \Omega \approx 0.90\,\Omega$ (Baya Toda et al. 2010,
+//! table 1). At a wall, $\nu_{sgs} \propto y^3$ from the off-diagonal part of
+//! $g^2$. That part is proportional to the divergence in planar flow, so an
+//! incompressible planar flow has $\nu_{sgs} \propto y^6$.
 //!
 //! ## References
 //!
-//! - Nicoud, F. & Ducros, F. (1999). Subgrid-scale stress modelling based on the square of the velocity gradient tensor. Flow, Turbulence and Combustion, 62(1), 183-200.
+//! - Nicoud, F. & Ducros, F. (1999). Subgrid-scale stress modelling based on the square of the velocity gradient tensor. Flow, Turbulence and Combustion, 62(3), 183-200.
 //! - Ducros, F., et al. (1998). Wall-adapting local eddy-viscosity model. AIAA Paper 98-0714.
+//! - Baya Toda, H., et al. (2010). A subgrid-scale model based on singular values for LES in complex geometries. CTR Proceedings of the Summer Program 2010.
 //!
 //! # Theorem
 //! The turbulence model must satisfy the realizability conditions for the Reynolds stress tensor.
@@ -108,42 +122,43 @@ impl<T: RealField + Copy> WaleModel<T> {
         let (du_dx, du_dy, dv_dx, dv_dy) =
             self.velocity_gradients(velocity_u, velocity_v, i, j, dx, dy)?;
 
-        // Compute strain rate tensor components
-        let s_xx = du_dx;
-        let s_xy = T::from_f64(0.5) * (du_dy + dv_dx);
-        let s_yy = dv_dy;
+        Ok(self.viscosity_from_gradient(&[[du_dx, du_dy], [dv_dx, dv_dy]], delta))
+    }
 
-        // Strain rate magnitude squared: |S|² = 2*S_ij*S_ij
-        let strain_mag_sq = T::from_f64(2.0) * (s_xx * s_xx + s_xy * s_xy + s_yy * s_yy);
-
-        // Compute WALE tensor S_ij^d
-        let wale_tensor_mag_sq = self.wale_tensor_magnitude_squared(du_dx, du_dy, dv_dx, dv_dy);
-
-        // Avoid division by zero
-        let epsilon = T::from_f64(1e-12);
-
-        // WALE SGS viscosity formula
-        let delta_sq = delta * delta;
-        let c_w_delta_sq = self.c_w * self.c_w * delta_sq;
-
-        if wale_tensor_mag_sq <= epsilon {
-            // Near walls where WALE tensor vanishes, fall back to small constant
-            Ok(T::ZERO)
-        } else {
-            // Full WALE formula
-            let numerator = wale_tensor_mag_sq * NumericElement::sqrt(wale_tensor_mag_sq); // (S^d_ij S^d_ij)^{3/2}
-            let denominator_base = strain_mag_sq * NumericElement::sqrt(strain_mag_sq); // (|S|²)^{5/2}
-            let wale_term =
-                wale_tensor_mag_sq * NumericElement::sqrt(NumericElement::sqrt(wale_tensor_mag_sq)); // (S^d_ij S^d_ij)^{5/4}
-
-            let denominator = denominator_base + wale_term;
-
-            if denominator > epsilon {
-                Ok(c_w_delta_sq * numerator / denominator)
-            } else {
-                Ok(T::ZERO)
-            }
+    /// WALE SGS viscosity for one planar velocity gradient.
+    ///
+    /// # Arguments
+    /// * `gradient` - `[[∂u/∂x, ∂u/∂y], [∂v/∂x, ∂v/∂y]]`
+    /// * `delta` - Filter width
+    ///
+    /// # Theorem -- Evaluation Without Fractional Powers
+    ///
+    /// Let `t = (S^d:S^d)^{1/4}` and `s = (S:S)^{1/2}`, both in `1/s`. Then
+    ///
+    /// ```text
+    /// nu = (C_w Delta)^2 t^6 / (s^5 + t^5) = (C_w Delta)^2 t / (1 + (s/t)^5)
+    /// ```
+    ///
+    /// **Proof.** Substitute `S^d:S^d = t^4` and `S:S = s^2` in the definition and
+    /// divide both terms by `t^5`. The quotient `s/t` is dimensionless, so `nu`
+    /// scales with the gradient and no absolute threshold is needed: `t = 0` is
+    /// pure shear, uniform flow or no flow, where `nu = 0`.
+    #[must_use]
+    pub fn viscosity_from_gradient(&self, gradient: &[[T; 2]; 2], delta: T) -> T {
+        let [[du_dx, du_dy], [dv_dx, dv_dy]] = *gradient;
+        let wale_contraction = Self::wale_tensor_magnitude_squared(du_dx, du_dy, dv_dx, dv_dy);
+        let wale_rate = NumericElement::sqrt(NumericElement::sqrt(wale_contraction));
+        if wale_rate <= T::ZERO {
+            return T::ZERO;
         }
+
+        let shear = du_dy + dv_dx;
+        let strain_rate =
+            NumericElement::sqrt(du_dx * du_dx + dv_dy * dv_dy + T::from_f64(0.5) * shear * shear);
+        let quotient = strain_rate / wale_rate;
+        let quotient_sq = quotient * quotient;
+        let width = self.c_w * delta;
+        width * width * wale_rate / (T::ONE + quotient_sq * quotient_sq * quotient)
     }
 
     /// Compute velocity gradients using central and one-sided differences.
@@ -247,7 +262,11 @@ impl<T: RealField + Copy> WaleModel<T> {
     ///
     /// |S^d|² = S_ij^d S_ij^d where
     /// S_ij^d = (1/2)(∂_i u_k ∂_k u_j + ∂_j u_k ∂_k u_i) - (1/3)δ_ij ∂_k u_l ∂_l u_k
-    fn wale_tensor_magnitude_squared(&self, du_dx: T, du_dy: T, dv_dx: T, dv_dy: T) -> T {
+    ///
+    /// The sum runs over three dimensions: S_zz^d = -(1/3) ∂_k u_l ∂_l u_k is not
+    /// zero in planar flow.
+    #[inline]
+    fn wale_tensor_magnitude_squared(du_dx: T, du_dy: T, dv_dx: T, dv_dy: T) -> T {
         // Velocity gradient tensor G_ij = ∂u_i/∂x_j
         let g_xx = du_dx;
         let g_xy = du_dy;
@@ -269,12 +288,13 @@ impl<T: RealField + Copy> WaleModel<T> {
         let trace_s2 = s2_xx + s2_yy;
 
         // WALE tensor: S_ij^d = S²_ij - (1/3)δ_ij tr(S²)
-        let sd_xx = s2_xx - T::from_f64(1.0 / 3.0) * trace_s2;
+        let sd_zz = -T::from_f64(1.0 / 3.0) * trace_s2;
+        let sd_xx = s2_xx + sd_zz;
         let sd_xy = s2_xy; // Off-diagonal terms unchanged
-        let sd_yy = s2_yy - T::from_f64(1.0 / 3.0) * trace_s2;
+        let sd_yy = s2_yy + sd_zz;
 
         // Magnitude squared: S^d_ij S^d_ij
-        sd_xx * sd_xx + T::from_f64(2.0) * sd_xy * sd_xy + sd_yy * sd_yy
+        sd_xx * sd_xx + T::from_f64(2.0) * sd_xy * sd_xy + sd_yy * sd_yy + sd_zz * sd_zz
     }
 }
 
@@ -301,9 +321,8 @@ mod tests {
             .sgs_viscosity(&velocity_u, &velocity_v, 2, 2, 0.1, 0.1, 0.1)
             .expect("invariant: valid WALE test grid");
 
-        // Should be positive but small for this simple case
-        assert!(nu_sgs >= 0.0);
-        assert!(nu_sgs < 1e-3); // Small value expected
+        // u = y is pure shear: g² = 0, so the WALE tensor and the viscosity vanish.
+        assert_eq!(nu_sgs, 0.0);
     }
 
     #[test]
@@ -318,6 +337,26 @@ mod tests {
 
         // At walls, WALE tensor should vanish, giving zero viscosity
         assert_relative_eq!(nu_sgs_wall, 0.0, epsilon = 1e-10);
+    }
+
+    /// Near a wall at `y = 0` the reference derives `ν ∝ y³`. It needs the
+    /// off-diagonal part of `g²`, which a divergence-free planar flow does not
+    /// have; there `S^d:S^d ∝ y⁴` and `ν ∝ y⁶`.
+    #[test]
+    fn near_wall_scaling() {
+        let model = WaleModel::<f64>::new();
+        let slope = |gradient: &dyn Fn(f64) -> [[f64; 2]; 2]| {
+            let viscosity = |y: f64| model.viscosity_from_gradient(&gradient(y), 1.0);
+            (viscosity(1e-3) / viscosity(1e-4)).log10()
+        };
+        // u = (1.3 + x) y at x = 0, v = 0
+        assert_relative_eq!(slope(&|y| [[y, 1.3], [0.0, 0.0]]), 3.0, epsilon = 1e-4);
+        // u = y f, v = −y² f'/2 with f = 1.165, f' = 0.8, f'' = 1
+        assert_relative_eq!(
+            slope(&|y| [[0.8 * y, 1.165], [-0.5 * y * y, -0.8 * y]]),
+            6.0,
+            epsilon = 1e-4
+        );
     }
 
     #[test]
