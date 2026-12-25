@@ -50,6 +50,9 @@ fn pipe_radius<T: NumericElement>(y: T, z: T, radius: T) -> Option<T> {
 /// type names, at every point of the domain and every time `t ≥ 0`. A field
 /// that is only an initial condition, such as [`TaylorGreen3dInitial`], does
 /// not implement this trait.
+///
+/// [`BlasiusBoundaryLayer`] does not meet this contract yet: its transverse
+/// velocity falls to zero for `η ≥ 8` instead of approaching its limit.
 pub trait AnalyticalSolution<T: RealField + Copy> {
     /// Evaluate the solution at given coordinates and time
     fn evaluate(&self, x: T, y: T, z: T, t: T) -> Vector3<T>;

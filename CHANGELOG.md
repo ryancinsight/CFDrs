@@ -37,9 +37,11 @@
   channel solver used a 5-term polynomial fit. All four now call
   `rectangular_duct_poiseuille_number`.
 
-- [patch] `cfd-validation` reference flows now satisfy the equations they
-  claim to solve, and a shared residual test substitutes each of them into
-  momentum and continuity. Reported values change as follows:
+- [patch] Seven `cfd-validation` reference flows now satisfy the equations
+  they claim to solve, and a shared residual test substitutes them into
+  momentum and continuity. The test does not cover `BlasiusBoundaryLayer`,
+  whose transverse velocity is wrong for `η ≥ 8`, or
+  `PolynomialNavierStokesMMS` (#676). Reported values change as follows:
   - `CouetteFlow`: the pressure-driven part of the velocity flows down the
     gradient returned by `pressure()` (#668). `lower_wall_shear_stress` and
     `upper_wall_shear_stress` name the wall; `wall_shear_stress` is
