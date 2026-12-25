@@ -5,11 +5,12 @@
 //! formula in the doc comment of the constant that holds them.
 
 use aequitas::systems::si::quantities::{
-    DynamicViscosity, Length, MassDensity, Pressure, SpecificHeatCapacity, ThermalConductivity,
-    Velocity,
+    DynamicViscosity, Length, MassDensity, Pressure, PressureGradient, ReciprocalTime,
+    SpecificHeatCapacity, ThermalConductivity, Time, Velocity,
 };
 use cfd_1d::domain::channel::{Channel, ChannelGeometry, CrossSection};
 use cfd_1d::domain::junctions::branching::{ThreeWayBranchJunction, TwoWayBranchJunction};
+use cfd_1d::physics::vascular::womersley::{WomersleyFlow, WomersleyProfile};
 use cfd_core::physics::fluid::ConstantPropertyFluid;
 use cfd_core::physics::fluid::blood::CassonBlood;
 use eunomia::assert_relative_eq;
@@ -53,6 +54,142 @@ fn ellipse(major: f64, minor: f64) -> CrossSection<f64> {
     CrossSection::Elliptical {
         major_axis: Length::from_base(major),
         minor_axis: Length::from_base(minor),
+    }
+}
+
+// ── Womersley impedance ─────────────────────────────────────────────────────
+
+const RADIUS: f64 = 3.0e-3;
+const VESSEL_LENGTH: f64 = 0.1;
+const BLOOD_DENSITY: f64 = 1060.0;
+const BLOOD_VISCOSITY: f64 = 3.5e-3;
+
+fn vessel(alpha: f64) -> WomersleyFlow<f64> {
+    let omega = alpha * alpha * BLOOD_VISCOSITY / (BLOOD_DENSITY * RADIUS * RADIUS);
+    WomersleyFlow::new(
+        Length::from_base(RADIUS),
+        Length::from_base(VESSEL_LENGTH),
+        MassDensity::from_base(BLOOD_DENSITY),
+        DynamicViscosity::from_base(BLOOD_VISCOSITY),
+        ReciprocalTime::from_base(omega),
+        Pressure::from_base(133.0),
+        PressureGradient::from_base(-1000.0),
+    )
+}
+
+/// `μL/(πR⁴)`, the scale in which the steady resistance is 8.
+fn impedance_scale() -> f64 {
+    BLOOD_VISCOSITY * VESSEL_LENGTH / (PI * RADIUS.powi(4))
+}
+
+fn scaled_impedance(alpha: f64) -> f64 {
+    vessel(alpha).impedance_magnitude().into_base() / impedance_scale()
+}
+
+/// `(α, |Z|·πR⁴/(μL))` from the Bessel solution
+/// `Z = iωρL/(πR²(1 − F₁₀))`, `F₁₀ = 2J₁(z)/(z J₀(z))`, `z = α i^{3/2}`:
+///
+/// ```python
+/// from scipy.special import jve
+/// z = a*np.exp(0.75j*np.pi); abs(1j*a*a/(1 - 2*jve(1, z)/(z*jve(0, z))))
+/// ```
+const BESSEL_IMPEDANCE: [(f64, f64); 13] = [
+    (0.5, 8.007_374_901_02),
+    (0.999, 8.116_689_419_88),
+    (1.0, 8.117_153_797_18),
+    (1.001, 8.117_619_541_63),
+    (1.5, 8.575_813_651_39),
+    (2.0, 9.697_724_257_55),
+    (3.0, 14.589_106_654_4),
+    (5.0, 33.085_865_699_2),
+    (10.0, 115.160_847_911),
+    (20.0, 429.293_240_197),
+    (100.0, 10_142.423_125_0),
+    (1.0e3, 1_001_415.213_74),
+    (1.0e4, 100_014_143.136),
+];
+
+#[test]
+fn womersley_impedance_matches_the_bessel_solution() {
+    for (alpha, expected) in BESSEL_IMPEDANCE {
+        assert_relative_eq!(scaled_impedance(alpha), expected, max_relative = 1e-11);
+    }
+}
+
+/// `|Z|` runs from a constant to `α²`, so between neighbouring `α` it never
+/// falls and never grows faster than `α²`. A step, such as the former factor
+/// of eight at `α = 1`, breaks one bound or the other. The magnitude also
+/// stays at or above the steady resistance.
+#[test]
+fn womersley_impedance_is_continuous_and_monotone_in_alpha() {
+    let steps = 4000;
+    let alpha_at = |i: i32| 10.0_f64.powf(-3.0 + 7.0 * f64::from(i) / f64::from(steps));
+    let slack = 1.0 + 1e-14;
+    let mut previous = scaled_impedance(alpha_at(0));
+    for i in 1..=steps {
+        let current = scaled_impedance(alpha_at(i));
+        let growth = current / previous;
+        let bound = (alpha_at(i) / alpha_at(i - 1)).powi(2);
+        assert!(
+            growth * slack >= 1.0 && growth <= bound * slack,
+            "|Z| changes by {growth} at α = {}, outside [1, {bound}]",
+            alpha_at(i)
+        );
+        assert!(current * slack >= 8.0, "|Z| below 8μL/(πR⁴): {current}");
+        previous = current;
+    }
+}
+
+/// For small `α`, `Z·πR⁴/(μL) = 8 + (4/3)iα² + O(α⁴)`: the magnitude leaves
+/// the steady resistance at order `α⁴` and equals it at `ω = 0`. The factor 4/3
+/// is the momentum correction factor of the parabolic profile.
+#[test]
+fn womersley_impedance_tends_to_the_steady_resistance() {
+    assert_eq!(scaled_impedance(0.0), 8.0);
+    for alpha in [1e-8, 1e-5, 1e-3, 1e-2] {
+        let excess = scaled_impedance(alpha) / 8.0 - 1.0;
+        assert!(
+            excess.abs() <= 0.02 * alpha.powi(4) + 1e-15,
+            "α = {alpha}: {excess}"
+        );
+        let reactance = vessel(alpha).complex_impedance().im.into_base() / impedance_scale();
+        assert_relative_eq!(
+            reactance / (alpha * alpha),
+            4.0 / 3.0,
+            max_relative = 0.01 * alpha.powi(4) + 1e-13
+        );
+    }
+}
+
+/// For `α → ∞`, `F₁₀ → 2/(α√i)`, hence `|Z|/(ωρL/(πR²)) = 1 + √2/α + O(α⁻²)`.
+#[test]
+fn womersley_impedance_tends_to_the_inertial_limit() {
+    for alpha in [1e2, 1e3, 1e4, 1e5] {
+        let ratio = scaled_impedance(alpha) / (alpha * alpha);
+        let remainder = ratio - 1.0 - 2.0_f64.sqrt() / alpha;
+        assert!(
+            remainder.abs() <= 2.0 / (alpha * alpha) + 1e-15,
+            "α = {alpha}: ratio {ratio}, remainder {remainder}"
+        );
+    }
+}
+
+/// `|Z| = ΔP/|Q|` with the amplitude of `Q` taken from two samples of
+/// `WomersleyProfile::flow_rate` a quarter period apart.
+#[test]
+fn womersley_impedance_is_pressure_over_the_profile_flow_rate() {
+    for alpha in [0.5, 1.0, 3.3, 12.0] {
+        let flow = vessel(alpha);
+        let profile: WomersleyProfile<f64> = flow.profile();
+        let quarter = 0.5 * PI / flow.omega.into_base();
+        let in_phase = profile.flow_rate(Time::from_base(0.0)).into_base();
+        let quadrature = profile.flow_rate(Time::from_base(quarter)).into_base();
+        let expected = 133.0 / in_phase.hypot(quadrature);
+        assert_relative_eq!(
+            flow.impedance_magnitude().into_base(),
+            expected,
+            max_relative = 1e-12
+        );
     }
 }
 
