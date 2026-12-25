@@ -37,6 +37,27 @@
   channel solver used a 5-term polynomial fit. All four now call
   `rectangular_duct_poiseuille_number`.
 
+- [patch] The subgrid-scale closures of `cfd-2d` now match their published
+  definitions. Eddy viscosities change in every LES run that uses them:
+  - `WaleModel` divides by `(S:S)^{5/2}` instead of `(2 S:S)^{3/2}` and keeps
+    `S^d_zz`, so `ν_sgs` scales with the velocity gradient. It was up to 270
+    times low near walls and 14 times high at high strain (#726). `WaleModel::viscosity_from_gradient` evaluates one gradient.
+  - `SigmaModel` is the σ-model. It returned `(C_σΔ)² Σg²`, in m²/s². The
+    σ-model is zero in planar flow, so a 2×2 gradient now gives exactly zero; a
+    3×3 gradient gives the full model. `sigma_invariant` returns `D_σ` (#729).
+  - `VremanModel` uses `β₃₃ = 0` in planar flow and applies the filter width
+    once. It assumed `β₃₃ = (β₁₁ + β₂₂)/2`, which made it dissipate in pure
+    shear, and it scaled with `Δ⁴` (#729).
+  - The dynamic Smagorinsky procedure is Germano-Lilly: a local, dimensionless
+    `C_s²` with `0 ≤ C_s ≤ 0.23`. It used `u² − û²` for the resolved stress and
+    left `Δ²` out of `M`, so the coefficient depended on the length unit and
+    decayed to zero when that ratio was negative. The stored field is `C_s²` and is applied once (#731).
+  - Viscosities in `LESTurbulenceModel` are kinematic. `SmagorinskyLES` returned
+    the subgrid part times the density; `get_viscosity` now returns `ν + ν_sgs`,
+    as `DetachedEddySimulation` does, and `get_turbulent_viscosity_field` returns
+    `ν_sgs`. At unit density the field is unchanged. `compute_sgs_viscosity`
+    still returns `ρν_sgs`, and its dynamic argument is `C_s²` (#731).
+
 - [patch] Five laminar closed forms in `cfd-1d` now match their exact
   solutions. Reported values change as follows:
   - `WomersleyFlow::impedance_magnitude` is the exact `|ΔP/Q|` for every
