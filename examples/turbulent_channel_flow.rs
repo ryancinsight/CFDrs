@@ -13,6 +13,7 @@
 //! The simulation solves the RANS equations with k-ω SST turbulence closure
 //! for fully developed turbulent channel flow between parallel plates.
 
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_2d::physics::turbulence::{KOmegaSSTModel, TurbulenceModel};
 use leto::geometry::Vector2;
 
@@ -27,8 +28,8 @@ fn main() {
     let re_tau = 395.0; // Friction Reynolds number
 
     // Fluid properties (air at standard conditions)
-    let density = 1.225; // [kg/m³]
     let molecular_viscosity = 1.5e-5; // [m²/s]
+    let nu = KinematicViscosity::from_base(molecular_viscosity);
 
     // Calculate friction velocity from Re_τ = u_τ * h / ν
     let u_tau = re_tau * molecular_viscosity / h;
@@ -133,10 +134,11 @@ fn main() {
         let nu_t = sst_model.turbulent_viscosity_with_limiter(
             k[idx],
             omega[idx],
-            density,
+            nu,
             strain_rate,
             f2,
-        ) / density; // Convert to kinematic viscosity
+        );
+        let nu_t = nu_t.into_base();
 
         let u_plus = velocity[idx][0] / u_tau;
 
@@ -168,24 +170,24 @@ fn main() {
     let velocity_gradient_wall = [[0.0, u_tau / (10.0 * dy)], [0.0, 0.0]];
     let velocity_gradient_core = [[0.0, u_tau / (50.0 * dy)], [0.0, 0.0]];
 
-    let nu_t_wall = sst_model.turbulent_viscosity(k[idx_wall], omega[idx_wall], density) / density;
-    let nu_t_core = sst_model.turbulent_viscosity(k[idx_core], omega[idx_core], density) / density;
+    let nu_t_wall = sst_model.turbulent_viscosity(k[idx_wall], omega[idx_wall], nu);
+    let nu_t_core = sst_model.turbulent_viscosity(k[idx_core], omega[idx_core], nu);
 
     let production_wall = sst_model.production_term(
         &velocity_gradient_wall,
-        nu_t_wall * density,
+        nu_t_wall,
         k[idx_wall],
         10.0 * dy,
-        molecular_viscosity,
+        nu,
     );
     let dissipation_wall = sst_model.dissipation_term(k[idx_wall], omega[idx_wall]);
 
     let production_core = sst_model.production_term(
         &velocity_gradient_core,
-        nu_t_core * density,
+        nu_t_core,
         k[idx_core],
         (ny as f64 * 0.5) * dy,
-        molecular_viscosity,
+        nu,
     );
     let dissipation_core = sst_model.dissipation_term(k[idx_core], omega[idx_core]);
 

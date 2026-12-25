@@ -6,6 +6,7 @@
 //! - k-ω SST model (Menter's Shear Stress Transport)
 //! - Spalart-Allmaras model (one-equation model for aerospace)
 
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_2d::fields::SimulationFields;
 use cfd_2d::grid::StructuredGrid2D;
 use cfd_2d::physics::turbulence::{
@@ -99,11 +100,10 @@ fn demonstrate_k_epsilon_model(
     // Typical values for moderate turbulence
     let k = 0.01; // Turbulent kinetic energy [m²/s²]
     let epsilon = 0.1; // Dissipation rate [m²/s³]
-    let _density = 1.0; // Density [kg/m³]
-    let molecular_viscosity = 1e-5;
+    let molecular_viscosity = KinematicViscosity::from_base(1e-5);
     let wall_distance = 0.01;
 
-    let nu_t = model.turbulent_viscosity(k, epsilon, _density);
+    let nu_t = model.turbulent_viscosity(k, epsilon, molecular_viscosity);
     let p_k = model.production_term(
         &[[0.0, 1.0], [0.0, 0.0]],
         nu_t,
@@ -117,7 +117,10 @@ fn demonstrate_k_epsilon_model(
     println!("  k = {:.4} m²/s² (turbulent kinetic energy)", k);
     println!("  ε = {:.4} m²/s³ (dissipation rate)", epsilon);
     println!("Model predictions:");
-    println!("  ν_t = {:.6} m²/s (turbulent viscosity)", nu_t);
+    println!(
+        "  ν_t = {:.6} m²/s (turbulent viscosity)",
+        nu_t.into_base()
+    );
     println!("  P_k = {:.6} m²/s³ (production)", p_k);
     println!("  ε = {:.6} m²/s³ (dissipation)", d_k);
     println!("Characteristics:");
@@ -139,17 +142,16 @@ fn demonstrate_k_omega_sst_model(
     // Typical values for moderate turbulence
     let k = 0.01; // Turbulent kinetic energy [m²/s²]
     let omega = 100.0; // Specific dissipation rate [1/s]
-    let _density = 1.0; // Density [kg/m³]
-    let molecular_viscosity = 1e-5;
+    let molecular_viscosity = KinematicViscosity::from_base(1e-5);
     let wall_distance = 0.01;
 
-    let nu_t = model.turbulent_viscosity(k, omega, _density);
+    let nu_t = model.turbulent_viscosity(k, omega, molecular_viscosity);
 
     // Test strain rate limiter (important for SST)
     let strain_rate_magnitude = 50.0; // High strain rate [1/s]
     let f2 = 0.5; // Mid-range blending function
     let nu_t_limited =
-        model.turbulent_viscosity_with_limiter(k, omega, _density, strain_rate_magnitude, f2);
+        model.turbulent_viscosity_with_limiter(k, omega, molecular_viscosity, strain_rate_magnitude, f2);
 
     let p_k = model.production_term(
         &[[0.0, 1.0], [0.0, 0.0]],
@@ -164,10 +166,13 @@ fn demonstrate_k_omega_sst_model(
     println!("  k = {:.4} m²/s² (turbulent kinetic energy)", k);
     println!("  ω = {:.1} 1/s (specific dissipation rate)", omega);
     println!("Model predictions:");
-    println!("  ν_t = {:.6} m²/s (turbulent viscosity)", nu_t);
+    println!(
+        "  ν_t = {:.6} m²/s (turbulent viscosity)",
+        nu_t.into_base()
+    );
     println!(
         "  ν_t_limited = {:.6} m²/s (with strain limiter)",
-        nu_t_limited
+        nu_t_limited.into_base()
     );
     println!("  P_k = {:.6} m²/s³ (production)", p_k);
     println!("  D_k = {:.6} m²/s³ (destruction)", d_k);
@@ -234,27 +239,32 @@ fn compare_model_predictions(
 
     // Common test conditions
     let k = 0.01;
-    let density = 1.0;
+    let molecular_viscosity = KinematicViscosity::from_base(1e-5);
     let strain_rate = 50.0;
 
     // k-ε model
     let k_eps_model = KEpsilonModel::new(10, 10);
     let epsilon = k_eps_model.dissipation_term(k, 0.0) * 0.1; // Approximate ε
-    let nu_t_k_eps = k_eps_model.turbulent_viscosity(k, epsilon, density);
+    let nu_t_k_eps = k_eps_model
+        .turbulent_viscosity(k, epsilon, molecular_viscosity)
+        .into_base();
 
     // k-ω SST model
     let k_omega_model = KOmegaSSTModel::new(10, 10);
     let omega = epsilon / (0.09 * k); // ω = ε / (C_μ * k)
-    let nu_t_k_omega = k_omega_model.turbulent_viscosity(k, omega, density);
+    let nu_t_k_omega = k_omega_model
+        .turbulent_viscosity(k, omega, molecular_viscosity)
+        .into_base();
     let nu_t_k_omega_limited =
-        k_omega_model.turbulent_viscosity_with_limiter(k, omega, density, strain_rate, 0.5);
+        k_omega_model
+        .turbulent_viscosity_with_limiter(k, omega, molecular_viscosity, strain_rate, 0.5)
+        .into_base();
 
     // SA model (approximate ν̃ from ν_t)
     let sa_model = SpalartAllmaras::<f64>::new(10, 10);
-    let molecular_viscosity = 1e-5;
     // ν̃ ≈ ν_t / fv1, but for comparison we'll use a typical value
     let nu_tilde = 1e-4;
-    let nu_t_sa = sa_model.eddy_viscosity(nu_tilde, molecular_viscosity);
+    let nu_t_sa = sa_model.eddy_viscosity(nu_tilde, molecular_viscosity.into_base());
 
     println!("Comparison for moderate turbulence conditions:");
     println!(

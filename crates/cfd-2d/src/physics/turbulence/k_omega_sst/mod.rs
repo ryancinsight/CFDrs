@@ -12,13 +12,19 @@
 //! |--------|---------------|
 //! | [`blending`] | F1/F2 blending functions, cross-diffusion, coefficient blending |
 //! | [`limiter`] | Menter (2003) SST production limiter |
+//! | [`wall_specific_dissipation`] | ω on a smooth wall |
 //! | [`KOmegaSSTModel`] | `KOmegaSSTModel` struct and `TurbulenceModel` trait impl |
 //!
 //! ## Governing Equations
 //!
-//! **k equation**: `∂k/∂t + Uⱼ ∂k/∂xⱼ = ∂/∂xⱼ[(ν + νₜ/σₖ) ∂k/∂xⱼ] + Pₖ − β* k ω`
+//! The model is the 2003 version, in kinematic form: the density is divided out of
+//! every term.
 //!
-//! **ω equation**: `∂ω/∂t + Uⱼ ∂ω/∂xⱼ = ∂/∂xⱼ[(ν + νₜ/σω) ∂ω/∂xⱼ] + γ Pₖ/νₜ − β ω² + CD_kω`
+//! **k equation**: `∂k/∂t + Uⱼ ∂k/∂xⱼ = ∂/∂xⱼ[(ν + σₖ νₜ) ∂k/∂xⱼ] + P̃ₖ − β* k ω`
+//!
+//! **ω equation**: `∂ω/∂t + Uⱼ ∂ω/∂xⱼ = ∂/∂xⱼ[(ν + σω νₜ) ∂ω/∂xⱼ] + γ P̃ₖ/νₜ − β ω² + 2(1 − F₁) σω₂ ∇k·∇ω/ω`
+//!
+//! **Production**: `P̃ₖ = min(νₜ S², 10 β* k ω)` with `S = √(2 SᵢⱼSᵢⱼ)`
 //!
 //! **Eddy viscosity**: `νₜ = a₁ k / max(a₁ ω, S F₂)` (Bradshaw assumption)
 //!
@@ -36,9 +42,11 @@
 pub mod blending;
 pub mod limiter;
 mod model;
+mod wall;
 
 pub use limiter::limit_production;
 pub use model::KOmegaSSTModel;
+pub use wall::wall_specific_dissipation;
 
 #[cfg(test)]
 mod tests;

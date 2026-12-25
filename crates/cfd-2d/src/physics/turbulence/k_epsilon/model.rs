@@ -5,10 +5,15 @@
 
 use super::kato_launder;
 use super::realizable;
+use crate::physics::turbulence::boundary_conditions::{
+    TurbulenceBoundaryCondition, TurbulenceBoundaryManager,
+};
 use crate::physics::turbulence::constants::{
     C_MU, C1_EPSILON, C2_EPSILON, EPSILON_MIN, K_MIN, SIGMA_EPSILON, SIGMA_K,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
+use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::{
     error::{Error, Result},
     physics::constants::mathematical::numeric::{ONE_HALF, TWO},
@@ -58,6 +63,8 @@ pub struct KEpsilonModel<T: RealField> {
     pub(crate) k_scratch: Vec<T>,
     /// Scratch buffer for epsilon values at previous timestep.
     pub(crate) eps_scratch: Vec<T>,
+    /// Boundary condition of each side, see [`Self::set_boundaries`].
+    boundaries: Vec<(String, TurbulenceBoundaryCondition<T>)>,
 }
 
 impl<T: RealField> KEpsilonModel<T> {
@@ -99,6 +106,15 @@ impl<T: RealField> KEpsilonModel<T> {
             use_kato_launder: false,
             k_scratch: vec![T::ZERO; n],
             eps_scratch: vec![T::ZERO; n],
+            boundaries: ["west", "east", "south", "north"]
+                .map(|side| {
+                    let wall_treatment = WallTreatment::new(WallFunction::Standard);
+                    (
+                        side.to_string(),
+                        TurbulenceBoundaryCondition::Wall { wall_treatment },
+                    )
+                })
+                .into(),
         })
     }
 
@@ -175,64 +191,58 @@ impl<T: RealField> KEpsilonModel<T> {
         <T as NumericElement>::sqrt(T::from_f64(TWO) * s_squared)
     }
 
+    /// Set the boundary condition of each side of the grid.
+    ///
+    /// The sides are called `"west"`, `"east"`, `"south"` and `"north"`. A side that
+    /// is not listed keeps the values the caller stores in `k` and `ε`. A new model
+    /// has a wall with the standard wall function on all four sides.
+    pub fn set_boundaries(&mut self, boundaries: Vec<(String, TurbulenceBoundaryCondition<T>)>) {
+        self.boundaries = boundaries;
+    }
+
     /// Apply boundary conditions using the boundary condition system.
-    pub(crate) fn apply_boundary_conditions(&self, k: &mut [T], epsilon: &mut [T]) {
-        use crate::physics::turbulence::boundary_conditions::{
-            TurbulenceBoundaryCondition, TurbulenceBoundaryManager,
-        };
-        use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
-
-        let manager = TurbulenceBoundaryManager::new(self.nx, self.ny, T::ONE, T::ONE);
-
-        let boundaries = vec![
-            (
-                "west".to_string(),
-                TurbulenceBoundaryCondition::Wall {
-                    wall_treatment: WallTreatment::new(WallFunction::Standard),
-                },
-            ),
-            (
-                "east".to_string(),
-                TurbulenceBoundaryCondition::Wall {
-                    wall_treatment: WallTreatment::new(WallFunction::Standard),
-                },
-            ),
-            (
-                "south".to_string(),
-                TurbulenceBoundaryCondition::Wall {
-                    wall_treatment: WallTreatment::new(WallFunction::Standard),
-                },
-            ),
-            (
-                "north".to_string(),
-                TurbulenceBoundaryCondition::Wall {
-                    wall_treatment: WallTreatment::new(WallFunction::Standard),
-                },
-            ),
-        ];
-
-        manager.apply_k_epsilon_boundaries(k, epsilon, &boundaries);
+    pub(crate) fn apply_boundary_conditions(
+        &self,
+        k: &mut [T],
+        epsilon: &mut [T],
+        velocity: &[Vector2<T>],
+        molecular_viscosity: KinematicViscosity<T>,
+        dx: T,
+        dy: T,
+    ) {
+        TurbulenceBoundaryManager::new(self.nx, self.ny, dx, dy).apply_k_epsilon_boundaries(
+            k,
+            epsilon,
+            velocity,
+            molecular_viscosity,
+            &self.boundaries,
+        );
     }
 }
 
 impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
-    fn turbulent_viscosity(&self, k: T, epsilon: T, density: T) -> T {
+    fn turbulent_viscosity(
+        &self,
+        k: T,
+        epsilon: T,
+        _molecular_viscosity: KinematicViscosity<T>,
+    ) -> KinematicViscosity<T> {
         let eps_min = T::from_f64(EPSILON_MIN);
-        density * self.c_mu * k * k / epsilon.max_scalar(eps_min)
+        KinematicViscosity::from_base(self.c_mu * k * k / epsilon.max_scalar(eps_min))
     }
 
     fn production_term(
         &self,
         velocity_gradient: &[[T; 2]; 2],
-        turbulent_viscosity: T,
+        turbulent_viscosity: KinematicViscosity<T>,
         _turbulence_variable: T,
         _wall_distance: T,
-        _molecular_viscosity: T,
+        _molecular_viscosity: KinematicViscosity<T>,
     ) -> T {
         // P_k = ν_t · |S|² where strain_rate() returns |S| = sqrt(2·S_ij·S_ij)
         // Reference: Launder & Spalding (1974), Eq. (2.5)
         let strain = self.strain_rate(velocity_gradient);
-        turbulent_viscosity * strain * strain
+        turbulent_viscosity.into_base() * strain * strain
     }
 
     fn dissipation_term(&self, _k: T, epsilon: T) -> T {
@@ -244,12 +254,12 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
         k: &mut [T],
         epsilon: &mut [T],
         velocity: &[Vector2<T>],
-        density: T,
-        molecular_viscosity: T,
+        molecular_viscosity: KinematicViscosity<T>,
         dt: T,
         dx: T,
         dy: T,
     ) -> Result<()> {
+        let nu = molecular_viscosity.into_base();
         let nx = self.nx;
         let ny = self.ny;
 
@@ -287,32 +297,24 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
                 // Calculate turbulent viscosity
                 let nu_t = if self.use_realizable {
                     let c_mu_local = realizable::realizable_c_mu(self, &grad, k_prev, eps_prev);
-                    density * c_mu_local * k_prev * k_prev / eps_prev.max_scalar(eps_min)
+                    KinematicViscosity::from_base(
+                        c_mu_local * k_prev * k_prev / eps_prev.max_scalar(eps_min),
+                    )
                 } else {
-                    self.turbulent_viscosity(k_prev, eps_prev, density)
+                    self.turbulent_viscosity(k_prev, eps_prev, molecular_viscosity)
                 };
 
                 // Production term
                 let p_k = if self.use_kato_launder {
-                    let grad_f64 = [
-                        [
-                            <T as NumericElement>::to_f64(grad[0][0]),
-                            <T as NumericElement>::to_f64(grad[0][1]),
-                        ],
-                        [
-                            <T as NumericElement>::to_f64(grad[1][0]),
-                            <T as NumericElement>::to_f64(grad[1][1]),
-                        ],
-                    ];
-                    let nu_t_f64 = <T as NumericElement>::to_f64(nu_t);
-                    T::from_f64(kato_launder::kato_launder_production(&grad_f64, nu_t_f64))
+                    kato_launder::kato_launder_production(&grad, nu_t.into_base())
                 } else {
                     self.production_term(&grad, nu_t, k_prev, T::ZERO, molecular_viscosity)
                 };
 
                 // Diffusion terms
-                let nu_eff_k = molecular_viscosity + nu_t / self.sigma_k;
-                let nu_eff_eps = molecular_viscosity + nu_t / self.sigma_epsilon;
+                let nu_t = nu_t.into_base();
+                let nu_eff_k = nu + nu_t / self.sigma_k;
+                let nu_eff_eps = nu + nu_t / self.sigma_epsilon;
 
                 // k equation diffusion
                 let diff_k_x =
@@ -344,7 +346,7 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
         }
 
         // Apply boundary conditions
-        self.apply_boundary_conditions(k, epsilon);
+        self.apply_boundary_conditions(k, epsilon, velocity, molecular_viscosity, dx, dy);
 
         Ok(())
     }

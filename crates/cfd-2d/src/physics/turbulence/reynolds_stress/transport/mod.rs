@@ -25,6 +25,7 @@ use super::model::ReynoldsStressModel;
 use super::production::production_term as prod_term;
 use super::tensor::ReynoldsStressTensor;
 use crate::physics::turbulence::constants::EPSILON_MIN;
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::Result;
 use eunomia::RealField;
 use leto::Array2;
@@ -188,23 +189,29 @@ impl<T> TurbulenceModel<T> for ReynoldsStressModel<T>
 where
     T: RealField,
 {
-    fn turbulent_viscosity(&self, k: T, epsilon: T, _density: T) -> T {
-        self.c_mu * k * k / epsilon
+    fn turbulent_viscosity(
+        &self,
+        k: T,
+        epsilon: T,
+        _molecular_viscosity: KinematicViscosity<T>,
+    ) -> KinematicViscosity<T> {
+        KinematicViscosity::from_base(self.c_mu * k * k / epsilon)
     }
 
     fn production_term(
         &self,
         velocity_gradient: &[[T; 2]; 2],
-        turbulent_viscosity: T,
+        turbulent_viscosity: KinematicViscosity<T>,
         _turbulence_variable: T,
         _wall_distance: T,
-        _molecular_viscosity: T,
+        _molecular_viscosity: KinematicViscosity<T>,
     ) -> T {
+        // |S|² = 2 S_ij S_ij with S_12 = (∂u/∂y + ∂v/∂x)/2
         let s11 = velocity_gradient[0][0];
-        let s12 = velocity_gradient[0][1];
         let s22 = velocity_gradient[1][1];
-        let strain_sq = Self::c(2.0) * (s11 * s11 + Self::c(2.0) * s12 * s12 + s22 * s22);
-        turbulent_viscosity * strain_sq
+        let shear = velocity_gradient[0][1] + velocity_gradient[1][0];
+        let strain_sq = Self::c(2.0) * (s11 * s11 + s22 * s22) + shear * shear;
+        turbulent_viscosity.into_base() * strain_sq
     }
 
     fn dissipation_term(&self, _k: T, epsilon: T) -> T {
@@ -216,8 +223,7 @@ where
         _k: &mut [T],
         _epsilon_or_omega: &mut [T],
         _velocity: &[Vector2<T>],
-        _density: T,
-        _molecular_viscosity: T,
+        _molecular_viscosity: KinematicViscosity<T>,
         _dt: T,
         _dx: T,
         _dy: T,

@@ -54,7 +54,7 @@ pub fn cbrt<T: RealField>(x: T) -> T {
 /// boundary manager.
 #[instrument(skip(dx, dy))]
 pub fn wall_distance_field_2d<T: RealField>(nx: usize, ny: usize, dx: T, dy: T) -> Vec<T> {
-    TurbulenceBoundaryManager::new(nx, ny, dx, dy).wall_distances
+    TurbulenceBoundaryManager::new(nx, ny, dx, dy).wall_distances()
 }
 
 #[cfg(test)]
@@ -91,6 +91,6 @@ mod tests {
         let distances = wall_distance_field_2d(4, 3, 0.2_f64, 0.1_f64);
         let manager = TurbulenceBoundaryManager::new(4, 3, 0.2_f64, 0.1_f64);
 
-        assert_eq!(distances, manager.wall_distances);
+        assert_eq!(distances, manager.wall_distances());
     }
 }

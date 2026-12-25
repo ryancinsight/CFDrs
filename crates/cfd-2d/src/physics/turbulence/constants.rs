@@ -16,6 +16,9 @@ pub const KAPPA: f64 = cfd_core::physics::constants::physics::fluid::VON_KARMAN;
 /// Roughness parameter for smooth walls
 pub const E_WALL_FUNCTION: f64 = 9.793;
 
+/// Intercept B of the smooth log-law `u⁺ = ln(y⁺)/κ + B` in the wall functions
+pub const LOG_LAW_INTERCEPT: f64 = 5.5;
+
 /// k-ε model constants
 pub const C_MU: f64 = 0.09;
 /// First closure coefficient for turbulent kinetic energy production (Launder & Spalding 1974)
@@ -27,7 +30,12 @@ pub const SIGMA_K: f64 = 1.0;
 /// Turbulent dissipation rate Schmidt number (Launder & Spalding 1974)
 pub const SIGMA_EPSILON: f64 = 1.3;
 
-/// SST model constants (Menter 1994)
+/// Bradshaw constant a₁ of the SST model
+///
+/// The SST constants are those of the 2003 version (Menter, Kuntz & Langtry 2003):
+/// strain-rate limiter, `10 β* k ω` production limit in both equations, `CD_kω`
+/// floor 1e-10, and the two γ below. The other constants did not change from
+/// Menter (1994).
 pub const SST_ALPHA_1: f64 = 0.31;
 /// First closure coefficient for turbulent kinetic energy dissipation (Menter 1994)
 pub const SST_BETA_1: f64 = 0.075;
@@ -35,10 +43,13 @@ pub const SST_BETA_1: f64 = 0.075;
 pub const SST_BETA_2: f64 = 0.0828;
 /// Universal closure coefficient for turbulent kinetic energy (Menter 1994)
 pub const SST_BETA_STAR: f64 = 0.09;
-/// γ₁ = β₁/β* - σω₁κ²/√β* (Menter 1994 Eq. 11)
-pub const SST_GAMMA_1: f64 = 0.5532; // = 0.075/0.09 - 0.5*0.41²/√0.09
-/// γ₂ = β₂/β* - σω₂κ²/√β* (Menter 1994 Eq. 11)
-pub const SST_GAMMA_2: f64 = 0.4403; // = 0.0828/0.09 - 0.856*0.41²/√0.09
+/// Production coefficient γ₁ of the ω equation (Menter, Kuntz & Langtry 2003)
+///
+/// The log layer fixes `γ = β/β* - σ_ω κ²/√β*`. That is 0.5532 for κ = 0.41, the
+/// value of Menter (1994); 5/9 corresponds to κ = 0.408.
+pub const SST_GAMMA_1: f64 = 5.0 / 9.0;
+/// Production coefficient γ₂ of the ω equation (Menter, Kuntz & Langtry 2003)
+pub const SST_GAMMA_2: f64 = 0.44;
 /// Turbulent kinetic energy diffusion coefficient for inner region (Menter 1994)
 pub const SST_SIGMA_K1: f64 = 0.85;
 /// Turbulent kinetic energy diffusion coefficient for outer region (Menter 1994)
@@ -71,9 +82,9 @@ pub const Y_PLUS_BUFFER_END: f64 = 30.0;
 
 /// Wall function coefficients
 pub const K_VISC_COEFFICIENT: f64 = 11.0;
-/// Wall boundary condition coefficient for specific dissipation rate (Menter 1994)
+/// Coefficient 10·6 of the ω wall value `60 ν / (β₁ y₁²)` (Menter 1994)
 pub const OMEGA_WALL_COEFFICIENT: f64 = 60.0;
-/// Blending factor for SST model near-wall treatment (Menter 1994)
+/// Coefficient of the wall-function blending `Γ = −0.01 y⁺⁴/(1 + 5y⁺)` (Kader 1981)
 pub const BLENDING_FACTOR: f64 = 0.01;
 
 /// Spalart-Allmaras model constants (Spalart & Allmaras 1994)

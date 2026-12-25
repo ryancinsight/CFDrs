@@ -42,11 +42,14 @@ the near-wall region with the k-ε model in the free stream:
 
 ```text
 Dk/Dt  = P_k − β*kω + ∇·[(ν + σ_k νt) ∇k]
-Dω/Dt  = γ P_k/νt − β' ω² + ∇·[(ν + σ_ω νt) ∇ω] + CDkω
+Dω/Dt  = γ P_k/νt − β ω² + ∇·[(ν + σ_ω νt) ∇ω] + 2(1 − F₁) σ_ω2 ∇k·∇ω/ω
+νt     = a₁k / max(a₁ω, S F₂),   P_k = min(νt S², 10 β*kω)
 ```
 
-The cross-diffusion term CDkω activates in the transition zone.  
-Reference: Menter (1994), AIAA J. 32(8), 1598–1605.
+Every term is per unit mass, so the fluid density does not appear. The
+cross-diffusion term is active where `F₁ < 1`, and it can have either sign.  
+References: Menter (1994), AIAA J. 32(8), 1598–1605; Menter, Kuntz & Langtry
+(2003), Turbulence, Heat and Mass Transfer 4, 625–632.
 
 ## Generated Figure
 

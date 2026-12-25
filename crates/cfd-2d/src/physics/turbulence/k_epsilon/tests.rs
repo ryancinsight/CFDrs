@@ -1,11 +1,19 @@
 use super::kato_launder;
 use super::model::KEpsilonModel;
+use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryCondition;
 use crate::physics::turbulence::constants::{
     C_MU, C1_EPSILON, C2_EPSILON, EPSILON_MIN, REALIZABLE_A0, SIGMA_EPSILON, SIGMA_K,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
+use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
+use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::assert_relative_eq;
 use leto::geometry::Vector2;
+
+/// Kinematic viscosity in m²/s.
+fn viscosity(value: f64) -> KinematicViscosity<f64> {
+    KinematicViscosity::from_base(value)
+}
 
 #[test]
 fn test_new_model_initialization() {
@@ -24,10 +32,11 @@ fn test_turbulent_viscosity_positive() {
     let model = KEpsilonModel::<f64>::new(10, 10);
     let k = 1.0;
     let epsilon = 1.0;
-    let density = 1.0;
-    let nu_t = model.turbulent_viscosity(k, epsilon, density);
+    let nu_t = model
+        .turbulent_viscosity(k, epsilon, viscosity(1e-5))
+        .into_base();
     assert!(nu_t > 0.0);
-    assert_relative_eq!(nu_t, density * C_MU * k * k / epsilon, epsilon = 1e-10);
+    assert_relative_eq!(nu_t, C_MU * k * k / epsilon, epsilon = 1e-10);
 }
 
 #[test]
@@ -35,8 +44,9 @@ fn test_turbulent_viscosity_zero_epsilon() {
     let model = KEpsilonModel::<f64>::new(10, 10);
     let k = 1.0;
     let epsilon = 0.0;
-    let density = 1.0;
-    let nu_t = model.turbulent_viscosity(k, epsilon, density);
+    let nu_t = model
+        .turbulent_viscosity(k, epsilon, viscosity(1e-5))
+        .into_base();
     assert!(nu_t > 0.0);
     assert!(nu_t.is_finite());
 }
@@ -70,7 +80,7 @@ fn test_production_term_positive() {
     let model = KEpsilonModel::<f64>::new(10, 10);
     let grad = [[1.0, 0.0], [0.0, 1.0]];
     let nu_t = 0.1;
-    let p_k = model.production_term(&grad, nu_t, 0.0, 0.0, 1e-5);
+    let p_k = model.production_term(&grad, viscosity(nu_t), 0.0, 0.0, viscosity(1e-5));
     assert!(p_k > 0.0);
 }
 
@@ -79,7 +89,7 @@ fn test_production_term_zero_strain() {
     let model = KEpsilonModel::<f64>::new(10, 10);
     let grad = [[0.0, 0.0], [0.0, 0.0]];
     let nu_t = 0.1;
-    let p_k = model.production_term(&grad, nu_t, 0.0, 0.0, 1e-5);
+    let p_k = model.production_term(&grad, viscosity(nu_t), 0.0, 0.0, viscosity(1e-5));
     assert_relative_eq!(p_k, 0.0, epsilon = 1e-10);
 }
 
@@ -98,7 +108,8 @@ fn test_apply_boundary_conditions_enforces_positivity() {
     let mut k = vec![-1.0; 25];
     let mut epsilon = vec![-2.0; 25];
 
-    model.apply_boundary_conditions(&mut k, &mut epsilon);
+    let at_rest = vec![Vector2::zeros(); 25];
+    model.apply_boundary_conditions(&mut k, &mut epsilon, &at_rest, viscosity(1e-5), 0.1, 0.1);
 
     for &val in &k {
         assert!(val >= 0.0);
@@ -114,7 +125,8 @@ fn test_apply_boundary_conditions_wall_values() {
     let mut k = vec![1.0; 25];
     let mut epsilon = vec![1.0; 25];
 
-    model.apply_boundary_conditions(&mut k, &mut epsilon);
+    let at_rest = vec![Vector2::zeros(); 25];
+    model.apply_boundary_conditions(&mut k, &mut epsilon, &at_rest, viscosity(1e-5), 0.1, 0.1);
 
     // Bottom wall (j=0)
     for i in 0..5 {
@@ -130,6 +142,53 @@ fn test_apply_boundary_conditions_wall_values() {
     }
 }
 
+/// The model used to treat all four sides as walls, so it replaced the inlet values
+/// after every step.
+#[test]
+fn test_boundaries_other_than_walls() {
+    let mut model = KEpsilonModel::<f64>::new(6, 5);
+    let wall = || TurbulenceBoundaryCondition::Wall {
+        wall_treatment: WallTreatment::new(WallFunction::Standard),
+    };
+    model.set_boundaries(vec![
+        ("south".to_string(), wall()),
+        ("north".to_string(), wall()),
+        (
+            "west".to_string(),
+            TurbulenceBoundaryCondition::Inlet {
+                turbulence_intensity: 0.05,
+                turbulence_length_scale: 0.01,
+                reference_velocity: 2.0,
+            },
+        ),
+        ("east".to_string(), TurbulenceBoundaryCondition::Outlet),
+    ]);
+    let mut k = vec![0.01; 30];
+    let mut epsilon = vec![0.1; 30];
+    let velocity = vec![Vector2::new(2.0, 0.0); 30];
+    model
+        .update(
+            &mut k,
+            &mut epsilon,
+            &velocity,
+            viscosity(1e-5),
+            1e-3,
+            0.1,
+            0.1,
+        )
+        .expect("invariant: valid k-epsilon grid");
+
+    // k = 1.5 (I U)² and ε = C_μ^{3/4} k^{3/2}/l
+    let k_inlet: f64 = 1.5 * (0.05_f64 * 2.0).powi(2);
+    let epsilon_inlet = C_MU.powf(0.75) * k_inlet.powf(1.5) / 0.01;
+    for j in 1..4 {
+        assert_relative_eq!(k[j * 6], k_inlet, epsilon = 1e-15);
+        assert_relative_eq!(epsilon[j * 6], epsilon_inlet, epsilon = 1e-14);
+        assert_eq!(k[j * 6 + 5], k[j * 6 + 4]);
+        assert_eq!(epsilon[j * 6 + 5], epsilon[j * 6 + 4]);
+    }
+}
+
 #[test]
 fn test_update_maintains_positivity() {
     let mut model = KEpsilonModel::<f64>::new(5, 5);
@@ -137,7 +196,15 @@ fn test_update_maintains_positivity() {
     let mut epsilon = vec![0.1; 25];
     let velocity = vec![Vector2::new(0.0, 0.0); 25];
 
-    let result = model.update(&mut k, &mut epsilon, &velocity, 1.0, 1e-5, 0.001, 0.1, 0.1);
+    let result = model.update(
+        &mut k,
+        &mut epsilon,
+        &velocity,
+        viscosity(1e-5),
+        0.001,
+        0.1,
+        0.1,
+    );
 
     result.as_ref().expect("the k-epsilon update must succeed");
     for &val in &k {
@@ -182,7 +249,15 @@ fn test_update_with_uniform_flow() {
     let mut epsilon = vec![1.0; 25];
     let velocity = vec![Vector2::new(1.0, 0.0); 25];
 
-    let result = model.update(&mut k, &mut epsilon, &velocity, 1.0, 1e-5, 0.001, 0.1, 0.1);
+    let result = model.update(
+        &mut k,
+        &mut epsilon,
+        &velocity,
+        viscosity(1e-5),
+        0.001,
+        0.1,
+        0.1,
+    );
     result.as_ref().expect("the k-epsilon update must succeed");
 }
 
@@ -190,10 +265,13 @@ fn test_update_with_uniform_flow() {
 fn test_turbulent_viscosity_scales_with_k_squared() {
     let model = KEpsilonModel::<f64>::new(10, 10);
     let epsilon = 1.0;
-    let density = 1.0;
 
-    let nu_t_1 = model.turbulent_viscosity(1.0, epsilon, density);
-    let nu_t_2 = model.turbulent_viscosity(2.0, epsilon, density);
+    let nu_t_1 = model
+        .turbulent_viscosity(1.0, epsilon, viscosity(1e-5))
+        .into_base();
+    let nu_t_2 = model
+        .turbulent_viscosity(2.0, epsilon, viscosity(1e-5))
+        .into_base();
 
     assert_relative_eq!(nu_t_2 / nu_t_1, 4.0, epsilon = 1e-10);
 }
@@ -203,8 +281,8 @@ fn test_production_term_scales_with_turbulent_viscosity() {
     let model = KEpsilonModel::<f64>::new(10, 10);
     let grad = [[1.0, 0.0], [0.0, 1.0]];
 
-    let p_k_1 = model.production_term(&grad, 0.1, 0.0, 0.0, 1e-5);
-    let p_k_2 = model.production_term(&grad, 0.2, 0.0, 0.0, 1e-5);
+    let p_k_1 = model.production_term(&grad, viscosity(0.1), 0.0, 0.0, viscosity(1e-5));
+    let p_k_2 = model.production_term(&grad, viscosity(0.2), 0.0, 0.0, viscosity(1e-5));
 
     assert_relative_eq!(p_k_2 / p_k_1, 2.0, epsilon = 1e-10);
 }
@@ -233,7 +311,14 @@ fn test_k_epsilon_mms_validation() {
         }
     }
 
-    model.apply_boundary_conditions(&mut k_field, &mut epsilon_field);
+    model.apply_boundary_conditions(
+        &mut k_field,
+        &mut epsilon_field,
+        &vec![Vector2::zeros(); nx * ny],
+        viscosity(1e-5),
+        dx,
+        dy,
+    );
 
     let initial_k_sum: f64 = k_field.iter().sum();
     let initial_eps_sum: f64 = epsilon_field.iter().sum();
@@ -244,8 +329,7 @@ fn test_k_epsilon_mms_validation() {
             &mut k_field,
             &mut epsilon_field,
             &velocity,
-            1.0,
-            1e-5,
+            viscosity(1e-5),
             dt,
             dx,
             dy,
@@ -314,8 +398,7 @@ fn test_k_epsilon_numerical_stability() {
                 &mut k_field,
                 &mut epsilon_field,
                 &velocity,
-                1.0,
-                1e-5,
+                viscosity(1e-5),
                 dt,
                 dx,
                 dy,
@@ -391,7 +474,7 @@ fn test_production_dissipation_bounds() {
         let model = KEpsilonModel::<f64>::new(10, 10);
         let velocity_gradient = [[0.0, strain_rate], [0.0, 0.0]];
 
-        let production = model.production_term(&velocity_gradient, nu_t, k, 0.0, 1e-5);
+        let production = model.production_term(&velocity_gradient, viscosity(nu_t), k, 0.0, viscosity(1e-5));
         let dissipation = model.dissipation_term(k, epsilon);
         let ratio = production / dissipation.max(1e-12);
 
@@ -413,7 +496,9 @@ fn test_stochastic_robustness_extreme_conditions() {
         let k_val = rng.gen_range(1e-6..1e3);
         let eps_val = rng.gen_range(1e-6..1e3);
 
-        let nu_t = model.turbulent_viscosity(k_val, eps_val, 1.0);
+        let nu_t = model
+            .turbulent_viscosity(k_val, eps_val, viscosity(1e-5))
+            .into_base();
         assert!(
             nu_t.is_finite(),
             "Turbulence viscosity non-finite: k={k_val}, ε={eps_val}"
@@ -423,7 +508,7 @@ fn test_stochastic_robustness_extreme_conditions() {
         let strain_rate_magnitude = rng.gen_range(1e-3..1e3);
         let grad = [[0.0, strain_rate_magnitude], [0.0, 0.0]];
 
-        let production = model.production_term(&grad, 1e-3, k_val, 0.0, 1e-5);
+        let production = model.production_term(&grad, viscosity(1e-3), k_val, 0.0, viscosity(1e-5));
         assert!(production.is_finite(), "Production non-finite");
         assert!(production >= 0.0, "Negative production");
 
@@ -446,10 +531,18 @@ fn test_equilibrium_balance() {
     let target_k: f64 = 1.0;
 
     let strain_magnitude = target_epsilon / (C_MU.sqrt() * target_k);
-    let nu_t_eq = model.turbulent_viscosity(target_k, target_epsilon, 1.0);
+    let nu_t_eq = model
+        .turbulent_viscosity(target_k, target_epsilon, viscosity(1e-5))
+        .into_base();
     let velocity_gradient = [[0.0, strain_magnitude], [0.0, 0.0]];
 
-    let production = model.production_term(&velocity_gradient, nu_t_eq, target_k, 0.0, 1e-5);
+    let production = model.production_term(
+        &velocity_gradient,
+        viscosity(nu_t_eq),
+        target_k,
+        0.0,
+        viscosity(1e-5),
+    );
     let dissipation = model.dissipation_term(target_k, target_epsilon);
 
     let ratio = production / dissipation;
@@ -474,7 +567,14 @@ fn test_grid_size_independence() {
         let mut k_field = vec![1.0; n * n];
         let mut epsilon_field = vec![1.0; n * n];
 
-        model.apply_boundary_conditions(&mut k_field, &mut epsilon_field);
+        model.apply_boundary_conditions(
+            &mut k_field,
+            &mut epsilon_field,
+            &vec![Vector2::zeros(); n * n],
+            viscosity(1e-5),
+            dx,
+            dy,
+        );
 
         let velocity = vec![Vector2::new(0.0, 0.0); n * n];
         model
@@ -482,8 +582,7 @@ fn test_grid_size_independence() {
                 &mut k_field,
                 &mut epsilon_field,
                 &velocity,
-                1.0,
-                0.0,
+                viscosity(0.0),
                 0.001,
                 dx,
                 dy,
@@ -527,7 +626,8 @@ fn test_anisotropic_strain_response() {
     ];
 
     for gradient in &test_gradients {
-        let production = model.production_term(gradient, nu_t, 0.0, 0.0, 1e-5);
+        let production =
+            model.production_term(gradient, viscosity(nu_t), 0.0, 0.0, viscosity(1e-5));
         assert!(
             production.is_finite(),
             "Non-finite production for gradient {gradient:?}"
@@ -537,7 +637,8 @@ fn test_anisotropic_strain_response() {
             "Negative production for gradient {gradient:?}"
         );
 
-        let production_scaled = model.production_term(gradient, nu_t * 3.0, 0.0, 0.0, 1e-5);
+        let production_scaled =
+            model.production_term(gradient, viscosity(nu_t * 3.0), 0.0, 0.0, viscosity(1e-5));
         assert_relative_eq!(production_scaled / production, 3.0, epsilon = 1e-10);
     }
 }
@@ -622,17 +723,20 @@ fn test_realizable_standard_backward_compatible() {
 
     let k = 2.5;
     let epsilon = 1.5;
-    let density = 1.225;
 
-    let nu_t_standard = model_standard.turbulent_viscosity(k, epsilon, density);
-    let nu_t_expected = density * C_MU * k * k / epsilon;
+    let nu_t_standard = model_standard
+        .turbulent_viscosity(k, epsilon, viscosity(1e-5))
+        .into_base();
+    let nu_t_expected = C_MU * k * k / epsilon;
     assert_relative_eq!(nu_t_standard, nu_t_expected, epsilon = 1e-12);
 
     let mut model_disabled = KEpsilonModel::<f64>::new_realizable(10, 10);
     model_disabled.set_realizable(false);
     assert!(!model_disabled.is_realizable());
 
-    let nu_t_disabled = model_disabled.turbulent_viscosity(k, epsilon, density);
+    let nu_t_disabled = model_disabled
+        .turbulent_viscosity(k, epsilon, viscosity(1e-5))
+        .into_base();
     assert_relative_eq!(nu_t_disabled, nu_t_standard, epsilon = 1e-12);
 }
 
@@ -664,8 +768,7 @@ fn test_realizable_update_reduces_viscosity() {
             &mut k_std,
             &mut eps_std,
             &velocity,
-            1.0,
-            1e-5,
+            viscosity(1e-5),
             0.0001,
             0.1,
             0.1,
@@ -676,8 +779,7 @@ fn test_realizable_update_reduces_viscosity() {
             &mut k_real,
             &mut eps_real,
             &velocity,
-            1.0,
-            1e-5,
+            viscosity(1e-5),
             0.0001,
             0.1,
             0.1,
@@ -730,7 +832,7 @@ fn test_kato_launder_pure_shear() {
 /// For stagnation flow: P_KL = 0
 #[test]
 fn test_kato_launder_stagnation() {
-    let a = 10.0;
+    let a = 10.0_f64;
     let nu_t = 0.01;
     let grad = [[a, 0.0], [0.0, -a]];
 
@@ -758,7 +860,7 @@ fn test_kato_launder_vs_standard_ratio() {
 
     for grad in &test_grads {
         let p_kl = kato_launder::kato_launder_production(grad, nu_t);
-        let p_standard = model.production_term(grad, nu_t, 0.0, 0.0, 1e-5);
+        let p_standard = model.production_term(grad, viscosity(nu_t), 0.0, 0.0, viscosity(1e-5));
 
         assert!(
             p_kl <= p_standard + 1e-10,

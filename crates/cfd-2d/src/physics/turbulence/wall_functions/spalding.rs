@@ -27,7 +27,7 @@
 pub fn spalding_u_plus(y_plus: f64) -> f64 {
     const KAPPA_S: f64 = 0.41;
     const B_S: f64 = 5.0;
-    const EXP_NEG_KB: f64 = 0.1108031584; // exp(-0.41 * 5.0) precomputed
+    const EXP_NEG_KB: f64 = 0.128_734_903_587_804_23; // exp(-0.41 * 5.0)
     const TOL: f64 = 1e-10;
     const MAX_ITER: usize = 50;
 

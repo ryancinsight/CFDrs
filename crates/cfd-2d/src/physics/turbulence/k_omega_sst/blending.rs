@@ -1,6 +1,9 @@
 //! SST blending functions and cross-diffusion computation.
 //!
-//! # SST Blending Functions (Menter 1994)
+//! # SST Blending Functions (Menter, Kuntz & Langtry 2003)
+//!
+//! All quantities are kinematic: the published form with every density divided
+//! out.
 //!
 //! ## Theorem: F1 Blending Function
 //!
@@ -8,17 +11,22 @@
 //! k-ω (near-wall) and k-ε (freestream) behavior:
 //!
 //! ```text
-//! F₁ = tanh(min[max(√k / (β* ω y), 500ν / (y² ω)), 4ρσ_ω₂ k / (CD_kω y²)]⁴)
+//! F₁ = tanh(arg₁⁴),  arg₁ = min[max(√k / (β* ω y), 500ν / (y² ω)), 4σ_ω₂ k / (CD_kω y²)]
 //! ```
 //!
 //! where the cross-diffusion term is:
 //! ```text
-//! CD_kω = max(2ρ σ_ω₂ (1/ω) (∂k/∂xⱼ)(∂ω/∂xⱼ), 10⁻²⁰)
+//! CD_kω = max(2σ_ω₂ (1/ω) (∂k/∂xⱼ)(∂ω/∂xⱼ), 10⁻¹⁰)
 //! ```
 //!
-//! **Proof**: F₁ → 1 near the wall (activating k-ω constants) because
-//! `√k / (β* ω y)` ~ `O(1)` in the viscous sublayer, while F₁ → 0 in the
-//! freestream where `y → ∞`. The `tanh` ensures smooth transition.
+//! The floor belongs to `arg₁` alone. The ω equation uses the cross-diffusion
+//! itself, which may be negative; see [`cross_diffusion`].
+//!
+//! **Proof**: Close to a wall `√k / (β* ω y)` and `500ν / (y² ω)` are `O(1)` or
+//! larger, so `F₁ → 1` and the k-ω constants apply. In the freestream both
+//! arguments of the maximum fall with `y` while `CD_kω` sits on its floor, which
+//! makes the third argument large; the minimum discards it and `F₁ → 0`. The
+//! fourth power makes the switch sharp: `arg₁ = 0.3` gives `F₁ = 0.008`.
 //!
 //! ## Theorem: F2 Blending Function
 //!
@@ -30,13 +38,22 @@
 //!
 //! # References
 //! - Menter, F.R. (1994). AIAA Journal, 32(8), 1598-1605.
+//! - Menter, F.R., Kuntz, M. & Langtry, R. (2003). Turbulence, Heat and
+//!   Mass Transfer 4:625-632.
+//! - NASA Turbulence Modeling Resource, "The Menter Shear Stress Transport
+//!   Turbulence Model", variant SST-2003.
 
-use super::super::constants::{OMEGA_MIN, SST_BETA_STAR, SST_SIGMA_OMEGA2};
+use super::super::constants::{K_MIN, OMEGA_MIN, SST_BETA_STAR, SST_SIGMA_OMEGA2};
+use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::{FloatElement, NumericElement, RealField};
 
-/// Cross-diffusion term `CD_kω` for the SST blending function F1.
+/// Floor of `CD_kω` in the F1 argument (Menter, Kuntz & Langtry 2003).
+const CROSS_DIFFUSION_FLOOR: f64 = 1e-10;
+
+/// Cross-diffusion `2 σ_ω₂ (∇k · ∇ω) / ω` of the ω equation, in `1/s²`.
 ///
-/// Evaluates `2 σ_ω₂ (∇k · ∇ω) / ω`, clamped to `≥ ω_min` for numerical stability.
+/// The value keeps its sign. It is zero on the edge of the grid, where the
+/// central stencil does not fit.
 pub fn cross_diffusion<T: RealField>(
     k: &[T],
     omega: &[T],
@@ -46,42 +63,33 @@ pub fn cross_diffusion<T: RealField>(
     dx: T,
     dy: T,
 ) -> T {
-    let omega_min = T::from_f64(OMEGA_MIN);
     let i = idx % nx;
     let j = idx / nx;
 
     if i == 0 || i == nx - 1 || j == 0 || j == ny - 1 {
-        return omega_min;
+        return T::ZERO;
     }
 
-    let two = T::from_f64(2.0);
-
-    // ∇k
-    let dk_dx = (k[idx + 1] - k[idx - 1]) / (two * dx);
-    let dk_dy = (k[idx + nx] - k[idx - nx]) / (two * dy);
-
-    // ∇ω
-    let domega_dx = (omega[idx + 1] - omega[idx - 1]) / (two * dx);
-    let domega_dy = (omega[idx + nx] - omega[idx - nx]) / (two * dy);
-
-    // ∇k · ∇ω
-    let grad_dot = dk_dx * domega_dx + dk_dy * domega_dy;
+    // ∇k · ∇ω with central differences
+    let four = T::from_f64(4.0);
+    let grad_dot = (k[idx + 1] - k[idx - 1]) * (omega[idx + 1] - omega[idx - 1]) / (four * dx * dx)
+        + (k[idx + nx] - k[idx - nx]) * (omega[idx + nx] - omega[idx - nx]) / (four * dy * dy);
 
     let sigma_omega2 = T::from_f64(SST_SIGMA_OMEGA2);
-    (two * sigma_omega2 * grad_dot / omega[idx].max_scalar(omega_min)).max_scalar(omega_min)
+    T::from_f64(2.0) * sigma_omega2 * grad_dot / omega[idx].max_scalar(T::from_f64(OMEGA_MIN))
 }
 
 /// Compute SST blending functions F1 and F2 for all grid points.
 ///
-/// F1 and F2 are stored in the provided mutable slices.
+/// F1 and F2 are stored in the provided mutable slices. Both are 1 on a wall
+/// (`y = 0`).
 pub fn compute_blending_functions<T: RealField>(
     f1: &mut [T],
     f2: &mut [T],
     k: &[T],
     omega: &[T],
     wall_distance: &[T],
-    molecular_viscosity: T,
-    density: T,
+    molecular_viscosity: KinematicViscosity<T>,
     nx: usize,
     ny: usize,
     dx: T,
@@ -89,28 +97,30 @@ pub fn compute_blending_functions<T: RealField>(
 ) {
     let beta_star = T::from_f64(SST_BETA_STAR);
     let sigma_omega2 = T::from_f64(SST_SIGMA_OMEGA2);
+    let k_min = T::from_f64(K_MIN);
     let omega_min = T::from_f64(OMEGA_MIN);
+    let floor = T::from_f64(CROSS_DIFFUSION_FLOOR);
+    let two = T::from_f64(2.0);
+    let four = T::from_f64(4.0);
+    let viscous = T::from_f64(500.0) * molecular_viscosity.into_base();
 
     for idx in 0..k.len() {
         let y = wall_distance[idx];
-        let k_val = k[idx].max_scalar(omega_min);
+        let k_val = k[idx].max_scalar(k_min);
         let omega_val = omega[idx].max_scalar(omega_min);
-        let nu = molecular_viscosity / density;
 
-        let cd_kw = cross_diffusion(k, omega, idx, nx, ny, dx, dy);
+        let turbulent_arg = <T as NumericElement>::sqrt(k_val) / (beta_star * omega_val * y);
+        let viscous_arg = viscous / (y * y * omega_val);
 
-        // F1 arguments
-        let sqrt_k = <T as NumericElement>::sqrt(k_val);
-        let arg1_1 = sqrt_k / (beta_star * omega_val * y);
-        let arg1_2 = T::from_f64(500.0) * nu / (y * y * omega_val);
-        let arg1_3 = T::from_f64(4.0) * density * sigma_omega2 * k_val / (cd_kw * y * y);
-        let arg1 = arg1_1.min_scalar(arg1_2).max_scalar(arg1_3);
-        f1[idx] = <T as FloatElement>::tanh(T::from_f64(4.0) * arg1);
+        let cd_kw = cross_diffusion(k, omega, idx, nx, ny, dx, dy).max_scalar(floor);
+        let cross_diffusion_arg = four * sigma_omega2 * k_val / (cd_kw * y * y);
+        let arg1 = turbulent_arg
+            .max_scalar(viscous_arg)
+            .min_scalar(cross_diffusion_arg);
+        let arg1_squared = arg1 * arg1;
+        f1[idx] = <T as FloatElement>::tanh(arg1_squared * arg1_squared);
 
-        // F2 arguments
-        let arg2_1 = T::from_f64(2.0) * sqrt_k / (beta_star * omega_val * y);
-        let arg2_2 = T::from_f64(500.0) * nu / (y * y * omega_val);
-        let arg2 = arg2_1.max_scalar(arg2_2);
+        let arg2 = (two * turbulent_arg).max_scalar(viscous_arg);
         f2[idx] = <T as FloatElement>::tanh(arg2 * arg2);
     }
 }

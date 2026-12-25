@@ -22,7 +22,13 @@
 mod tests {
     use super::super::k_omega_sst::KOmegaSSTModel;
     use super::super::traits::TurbulenceModel;
+    use aequitas::systems::si::quantities::KinematicViscosity;
     use eunomia::assert_relative_eq;
+
+    /// Molecular viscosity of air [m²/s]; the SST viscosity does not use it.
+    fn air() -> KinematicViscosity<f64> {
+        KinematicViscosity::from_base(1.5e-5)
+    }
 
     /// Test k-ω SST turbulent viscosity with full Bradshaw limiter
     /// Reference: Menter (1994) - Equation 14
@@ -31,13 +37,13 @@ mod tests {
         let model: KOmegaSSTModel<f64> = KOmegaSSTModel::new(10, 10);
         let k = 1.0; // Turbulent kinetic energy [m²/s²]
         let omega = 100.0; // Specific dissipation rate [1/s]
-        let density = 1.0; // Density [kg/m³]
         let strain_rate_magnitude = 1.0; // Low strain rate [1/s]
         let f2 = 0.5; // Mid-range blending function
 
         // With low strain rate, limiter should not activate significantly
-        let nu_t_limited =
-            model.turbulent_viscosity_with_limiter(k, omega, density, strain_rate_magnitude, f2);
+        let nu_t_limited = model
+            .turbulent_viscosity_with_limiter(k, omega, air(), strain_rate_magnitude, f2)
+            .into_base();
 
         // Expected: νt ≈ a1*k / max(a1*ω, S*F2)
         // a1 = 0.31 (SST constant)
@@ -45,7 +51,7 @@ mod tests {
         let denominator_limited = (a1 * omega).max(strain_rate_magnitude * f2);
         let expected_nu_t = a1 * k / denominator_limited;
 
-        assert_relative_eq!(nu_t_limited, expected_nu_t * density, epsilon = 1e-10);
+        assert_relative_eq!(nu_t_limited, expected_nu_t, epsilon = 1e-10);
         assert!(nu_t_limited > 0.0, "Turbulent viscosity must be positive");
     }
 
@@ -56,19 +62,19 @@ mod tests {
         let model: KOmegaSSTModel<f64> = KOmegaSSTModel::new(10, 10);
         let k = 10.0;
         let omega = 10.0;
-        let density = 1.225; // Air density [kg/m³]
         let strain_rate_magnitude = 1000.0; // High strain rate
         let f2 = 1.0; // Near-wall value
 
-        let nu_t_limited =
-            model.turbulent_viscosity_with_limiter(k, omega, density, strain_rate_magnitude, f2);
+        let nu_t_limited = model
+            .turbulent_viscosity_with_limiter(k, omega, air(), strain_rate_magnitude, f2)
+            .into_base();
 
         // With high S*F2, denominator should be dominated by strain rate
         let a1 = 0.31;
         let expected_denominator = strain_rate_magnitude * f2; // >> a1*ω
         let expected_nu_t = a1 * k / expected_denominator;
 
-        assert_relative_eq!(nu_t_limited, expected_nu_t * density, epsilon = 1e-8);
+        assert_relative_eq!(nu_t_limited, expected_nu_t, epsilon = 1e-8);
     }
 
     /// Test that simplified and full limiter converge when F2 = 0 (freestream)
@@ -77,16 +83,16 @@ mod tests {
         let model: KOmegaSSTModel<f64> = KOmegaSSTModel::new(10, 10);
         let k = 5.0;
         let omega = 50.0;
-        let density = 1.0;
         let strain_rate_magnitude = 100.0; // Arbitrary, should not matter when F2 = 0
         let f2 = 0.0; // Freestream condition
 
-        let nu_t_full =
-            model.turbulent_viscosity_with_limiter(k, omega, density, strain_rate_magnitude, f2);
+        let nu_t_full = model
+            .turbulent_viscosity_with_limiter(k, omega, air(), strain_rate_magnitude, f2)
+            .into_base();
 
         // When F2 = 0, S*F2 = 0, so denominator is max(a1*ω, 0) = a1*ω
         let a1 = 0.31;
-        let expected = density * a1 * k / (a1 * omega);
+        let expected = a1 * k / (a1 * omega);
 
         assert_relative_eq!(nu_t_full, expected, epsilon = 1e-10);
         assert!(nu_t_full > 0.0, "Turbulent viscosity must be positive");
@@ -100,10 +106,15 @@ mod tests {
 
         // Simple shear flow: ∂u/∂y = 10 s⁻¹, other gradients zero
         let velocity_gradient = [[0.0, 10.0], [0.0, 0.0]];
-        let turbulent_viscosity = 0.001; // [kg/(m·s)]
+        let turbulent_viscosity = 0.001; // [m²/s]
 
-        let production =
-            model.production_term(&velocity_gradient, turbulent_viscosity, 0.0, 0.0, 1e-5);
+        let production = model.production_term(
+            &velocity_gradient,
+            KinematicViscosity::from_base(turbulent_viscosity),
+            0.0,
+            0.0,
+            air(),
+        );
 
         // P_k = νt * 2 * Sij * Sij
         // Sij = 0.5 * (∂ui/∂xj + ∂uj/∂xi)
@@ -138,14 +149,16 @@ mod tests {
 
         // Test various conditions
         let test_cases = vec![
-            (0.01, 1.0, 1.0, 1.0, 0.5),         // Low k
-            (10.0, 0.1, 1.0, 10.0, 0.5),        // Low omega
-            (1.0, 100.0, 1.0, 50.0, 0.5),       // High omega
-            (100.0, 1000.0, 1.225, 100.0, 1.0), // High k, high omega
+            (0.01, 1.0, 1.0, 0.5),       // Low k
+            (10.0, 0.1, 10.0, 0.5),      // Low omega
+            (1.0, 100.0, 50.0, 0.5),     // High omega
+            (100.0, 1000.0, 100.0, 1.0), // High k, high omega
         ];
 
-        for (k, omega, density, strain_rate, f2) in test_cases {
-            let nu_t = model.turbulent_viscosity_with_limiter(k, omega, density, strain_rate, f2);
+        for (k, omega, strain_rate, f2) in test_cases {
+            let nu_t = model
+                .turbulent_viscosity_with_limiter(k, omega, air(), strain_rate, f2)
+                .into_base();
             assert!(
                 nu_t >= 0.0,
                 "Turbulent viscosity must be non-negative: got {nu_t}"
@@ -161,11 +174,12 @@ mod tests {
         // Edge case: very small omega (near-zero)
         let k = 1.0;
         let omega = 1e-10;
-        let density = 1.0;
         let strain_rate = 1.0;
         let f2 = 0.5;
 
-        let nu_t = model.turbulent_viscosity_with_limiter(k, omega, density, strain_rate, f2);
+        let nu_t = model
+            .turbulent_viscosity_with_limiter(k, omega, air(), strain_rate, f2)
+            .into_base();
 
         // Should not panic or produce infinity
         assert!(nu_t.is_finite(), "Turbulent viscosity must be finite");
@@ -179,16 +193,17 @@ mod tests {
         let model: KOmegaSSTModel<f64> = KOmegaSSTModel::new(10, 10);
         let k = 0.1;
         let omega = 1000.0; // High omega near wall
-        let density = 1.0;
         let strain_rate = 50.0;
         let f2 = 1.0; // Near-wall value (F2 = 1)
 
-        let nu_t = model.turbulent_viscosity_with_limiter(k, omega, density, strain_rate, f2);
+        let nu_t = model
+            .turbulent_viscosity_with_limiter(k, omega, air(), strain_rate, f2)
+            .into_base();
 
         // Near wall with F2 = 1, limiter is fully active
         let a1 = 0.31;
         let expected_denominator = (a1 * omega).max(strain_rate * f2);
-        let expected = density * a1 * k / expected_denominator;
+        let expected = a1 * k / expected_denominator;
 
         assert_relative_eq!(nu_t, expected, epsilon = 1e-10);
     }
@@ -228,16 +243,15 @@ mod tests {
             f2 in 0.0f64..=1.0
         )| {
             let model: KOmegaSSTModel<f64> = KOmegaSSTModel::new(10, 10);
-            let density = 1.0;
 
-            let nu_t_unlimited = density * k / omega;
+            let nu_t_unlimited = k / omega;
             let nu_t_limited = model.turbulent_viscosity_with_limiter(
                 k,
                 omega,
-                density,
+                air(),
                 strain_rate,
                 f2,
-            );
+            ).into_base();
 
             // Limiter should never increase turbulent viscosity
             prop_assert!(nu_t_limited <= nu_t_unlimited * 1.001,
