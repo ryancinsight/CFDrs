@@ -14,10 +14,11 @@
 //! - White, F.M. (2006). "Viscous Fluid Flow" (3rd ed.). McGraw-Hill.
 
 use aequitas::systems::si::quantities::{
-    DynamicViscosity, KinematicViscosity, Length, PressureGradient, Time, Velocity,
+    DynamicViscosity, KinematicViscosity, Length, MassDensity, PressureGradient, Time, Velocity,
 };
-use cfd_validation::analytical::taylor_green::TaylorGreenKineticEnergy;
-use cfd_validation::analytical::{AnalyticalSolution, CouetteFlow, TaylorGreenVortex};
+use cfd_validation::analytical::{
+    AnalyticalSolution, CouetteFlow, TaylorGreen3dInitial, TaylorGreenVortex,
+};
 use eunomia::assert_relative_eq;
 
 fn taylor_green_2d(
@@ -30,13 +31,6 @@ fn taylor_green_2d(
         Velocity::from_base(velocity_scale),
         KinematicViscosity::from_base(viscosity),
     )
-}
-
-fn kinetic_energy_value(energy: TaylorGreenKineticEnergy<f64>) -> f64 {
-    match energy {
-        TaylorGreenKineticEnergy::PerDepth(value) => value.into_base(),
-        TaylorGreenKineticEnergy::Volumetric(value) => value.into_base(),
-    }
 }
 
 fn couette_flow(
@@ -58,8 +52,8 @@ fn couette_flow(
 /// # Reference
 /// Taylor & Green (1937). "Mechanism of the production of small eddies from large ones"
 ///
-/// The kinetic energy should decay exponentially: E(t) = E₀ * exp(-2νk²t)
-/// where k = 2π/L is the wave number
+/// The kinetic energy should decay exponentially: E(t) = E₀ * exp(-4νk²t)
+/// where k = π/L is the wave number
 #[test]
 fn test_taylor_green_energy_decay() {
     let length_scale: f64 = 1.0; // Unit domain
@@ -73,7 +67,7 @@ fn test_taylor_green_energy_decay() {
     let mut prev_energy = f64::INFINITY;
 
     for t in test_times {
-        let energy = kinetic_energy_value(vortex.kinetic_energy(Time::from_base(t)));
+        let energy = vortex.kinetic_energy(Time::from_base(t)).into_base();
 
         // Energy should be positive
         assert!(energy > 0.0, "Energy should be positive at t = {}", t);
@@ -91,8 +85,8 @@ fn test_taylor_green_energy_decay() {
     }
 
     // Verify that energy has decayed significantly by t=1.0
-    let energy_final = kinetic_energy_value(vortex.kinetic_energy(Time::from_base(1.0)));
-    let energy_initial = kinetic_energy_value(vortex.kinetic_energy(Time::from_base(0.0)));
+    let energy_final = vortex.kinetic_energy(Time::from_base(1.0)).into_base();
+    let energy_initial = vortex.kinetic_energy(Time::from_base(0.0)).into_base();
     assert!(
         energy_final < energy_initial,
         "Energy should have decayed: E(1.0) = {} >= E(0) = {}",
@@ -126,14 +120,11 @@ fn test_taylor_green_reynolds_number() {
 #[test]
 fn test_taylor_green_metric_dimensions() {
     let two_d = taylor_green_2d(1.0, 1.0, 0.01);
-    match two_d.kinetic_energy(Time::from_base(0.0)) {
-        TaylorGreenKineticEnergy::PerDepth(value) => {
-            assert_relative_eq!(value.into_base(), 0.25, epsilon = 1.0e-10)
-        }
-        TaylorGreenKineticEnergy::Volumetric(_) => {
-            panic!("2D Taylor-Green energy must be reported per unit depth")
-        }
-    }
+    assert_relative_eq!(
+        two_d.kinetic_energy(Time::from_base(0.0)).into_base(),
+        0.25,
+        epsilon = 1.0e-10
+    );
     assert_relative_eq!(
         two_d.enstrophy(Time::from_base(0.0)).into_base(),
         std::f64::consts::PI * std::f64::consts::PI,
@@ -145,19 +136,30 @@ fn test_taylor_green_metric_dimensions() {
         epsilon = 1.0e-10
     );
 
-    let three_d = TaylorGreenVortex::create_3d(
+    // Both non-zero components are products of three sines or cosines with mean
+    // square U²/8, so ⟨|u|²⟩/2 = U²/8 and ⟨|ω|²⟩ = 3k²⟨|u|²⟩ = 3U²k²/4 (k = π/L).
+    // The former expectation of 1/16 counted only one component.
+    let three_d = TaylorGreen3dInitial::create(
         Length::from_base(1.0),
         Velocity::from_base(1.0),
         KinematicViscosity::from_base(0.01),
+        MassDensity::from_base(1.0),
     );
-    match three_d.kinetic_energy(Time::from_base(0.0)) {
-        TaylorGreenKineticEnergy::Volumetric(value) => {
-            assert_relative_eq!(value.into_base(), 1.0 / 16.0, epsilon = 1.0e-10)
-        }
-        TaylorGreenKineticEnergy::PerDepth(_) => {
-            panic!("3D Taylor-Green energy must be volumetric")
-        }
-    }
+    assert_relative_eq!(
+        three_d.kinetic_energy().into_base(),
+        1.0 / 8.0,
+        epsilon = 1.0e-10
+    );
+    assert_relative_eq!(
+        three_d.enstrophy().into_base(),
+        0.75 * std::f64::consts::PI * std::f64::consts::PI,
+        epsilon = 1.0e-10
+    );
+    assert_relative_eq!(
+        three_d.viscous_decay_rate().into_base(),
+        3.0 * 0.01 * std::f64::consts::PI * std::f64::consts::PI,
+        epsilon = 1.0e-10
+    );
 }
 
 /// Test Couette flow velocity profile
@@ -355,9 +357,9 @@ mod property_tests {
         ) {
             let vortex = taylor_green_2d(length_scale, velocity_scale, viscosity);
 
-            let e0 = kinetic_energy_value(vortex.kinetic_energy(Time::from_base(0.0)));
-            let e1 = kinetic_energy_value(vortex.kinetic_energy(Time::from_base(0.1)));
-            let e2 = kinetic_energy_value(vortex.kinetic_energy(Time::from_base(1.0)));
+            let e0 = vortex.kinetic_energy(Time::from_base(0.0)).into_base();
+            let e1 = vortex.kinetic_energy(Time::from_base(0.1)).into_base();
+            let e2 = vortex.kinetic_energy(Time::from_base(1.0)).into_base();
 
             prop_assert!(e0 >= e1, "Energy should not increase: E(0) = {} < E(0.1) = {}", e0, e1);
             prop_assert!(e1 >= e2, "Energy should not increase: E(0.1) = {} < E(1) = {}", e1, e2);

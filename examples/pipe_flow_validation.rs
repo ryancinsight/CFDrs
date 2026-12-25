@@ -226,7 +226,9 @@ fn validate_pipe_flow(
     let max_velocity_analytical = -pressure_gradient * radius * radius / (4.0 * viscosity);
     let flow_rate_analytical = PI * radius.powi(4) * (-pressure_gradient) / (8.0 * viscosity);
     let fluid_density = 1000.0;
-    let reynolds_number = fluid_density * max_velocity_analytical * 2.0 * radius / viscosity;
+    // The 2300 criterion below applies to the mean velocity, u_max/2 in a pipe.
+    let mean_velocity_analytical = 0.5 * max_velocity_analytical;
+    let reynolds_number = fluid_density * mean_velocity_analytical * 2.0 * radius / viscosity;
 
     println!("\nAnalytical Solution (Hagen-Poiseuille):");
     println!("  Maximum velocity: {:.6} m/s", max_velocity_analytical);

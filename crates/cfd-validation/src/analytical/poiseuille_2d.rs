@@ -8,7 +8,7 @@
 //! ## Power-Law Fluid
 //! For a power-law fluid: τ = K·γ̇ⁿ in a 2D channel (width 2H):
 //! ```text
-//! u(y) = u_c · [1 - |y/H|^((n+1)/n)]^(n/(n+1))
+//! u(y) = u_c · [1 - |y/H|^((n+1)/n)]
 //! ```
 //! where:
 //! - u_c = centerline velocity
@@ -20,8 +20,10 @@
 //! The velocity profile must be solved numerically, but satisfies:
 //! ```text
 //! γ̇(y) = -du/dy > 0 for y > 0
-//! τ(y) = (dp/dx)·y (linear stress distribution)
+//! τ(y) = G·y (linear stress distribution)
 //! ```
+//! with the driving pressure gradient `G = −dp/dx > 0`
+//! (see [the module](super#pressure-gradient-convention)).
 //!
 //! # References
 //! - Bird, R.B., Stewart, W.E., Lightfoot, E.N. (2002) "Transport Phenomena"
@@ -163,7 +165,7 @@ pub struct PowerLawPoiseuille<T: RealField + Copy> {
     pub model: PowerLawModel<T>,
     /// Channel half-width H \[m]
     pub half_width: Length<T>,
-    /// Pressure gradient magnitude |dp/dx| [Pa/m] (positive value)
+    /// Driving pressure gradient G = −dp/dx [Pa/m] (positive value)
     pub pressure_gradient: PressureGradient<T>,
     /// Channel length for domain \[m]
     pub length: Length<T>,
@@ -176,7 +178,7 @@ impl<T: RealField + FloatElement + Copy> PowerLawPoiseuille<T> {
     /// * `consistency` - K [Pa·sⁿ]
     /// * `index` - n (power-law index)
     /// * `half_width` - H \[m]
-    /// * `pressure_gradient` - |dp/dx| [Pa/m]
+    /// * `pressure_gradient` - G = −dp/dx > 0 [Pa/m]
     /// * `length` - L \[m] (domain length)
     pub fn new(
         consistency: PowerLawConsistency<T>,
@@ -197,7 +199,7 @@ impl<T: RealField + FloatElement + Copy> PowerLawPoiseuille<T> {
     ///
     /// For power-law fluid:
     /// ```text
-    /// u_c = [(n/(n+1)) · (H^(n+1)/K) · (dp/dx)^(1/n)]
+    /// u_c = n/(n+1) · H · (G·H/K)^(1/n)
     /// ```
     pub fn centerline_velocity(&self) -> Velocity<T> {
         let n = self.model.index.into_base();
@@ -206,7 +208,6 @@ impl<T: RealField + FloatElement + Copy> PowerLawPoiseuille<T> {
         let dp_dx = self.pressure_gradient.into_base();
         let k = self.model.consistency.into_base();
 
-        // u_c = [n/(n+1)] · (H/K)^(1/n) · (dp/dx·H)^(1/n)
         let factor = n / (n + one);
         let term = (dp_dx * h) / k;
 
@@ -238,16 +239,18 @@ impl<T: RealField + FloatElement + Copy> PowerLawPoiseuille<T> {
     /// Flow rate per unit depth Q' [m²/s]
     ///
     /// ```text
-    /// Q' = 2·∫[0 to H] u(y) dy
+    /// Q' = 2·∫[0 to H] u(y) dy = 2·u_c·H·(n+1)/(2n+1)
     /// ```
+    ///
+    /// which is 4·u_c·H/3 = 2G·H³/(3μ) for a Newtonian fluid (n = 1).
     pub fn flow_rate_per_depth(&self) -> AreaPerTime<T> {
         let n = self.model.index.into_base();
         let h = self.half_width.into_base();
         let u_c = self.centerline_velocity().into_base();
 
-        // Q' = 2·u_c·H·[n/(2n+1)]
+        let one = scalar::one::<T>();
         let two = <T as FloatElement>::from_f64(2.0);
-        let factor = n / (two * n + scalar::one::<T>());
+        let factor = (n + one) / (two * n + one);
 
         AreaPerTime::from_base(two * u_c * h * factor)
     }
@@ -255,7 +258,7 @@ impl<T: RealField + FloatElement + Copy> PowerLawPoiseuille<T> {
     /// Wall shear stress τ_w \[Pa]
     ///
     /// ```text
-    /// τ_w = H · dp/dx
+    /// τ_w = G·H
     /// ```
     pub fn wall_shear_stress(&self) -> Pressure<T> {
         Pressure::from_base(self.half_width.into_base() * self.pressure_gradient.into_base())
@@ -303,7 +306,7 @@ impl<T: RealField + FloatElement + Copy> AnalyticalSolution<T> for PowerLawPoise
     }
 
     fn pressure(&self, x: T, _y: T, _z: T, _t: T) -> T {
-        // Linear pressure drop: p(x) = p0 - (dp/dx)·x
+        // p(x) = −G·x relative to the inlet, so dp/dx = −G
         -self.pressure_gradient.into_base() * x
     }
 
@@ -376,7 +379,7 @@ pub struct CassonPoiseuille<T: CfdScalar> {
     pub model: CassonBlood<T>,
     /// Channel half-width H \[m]
     pub half_width: Length<T>,
-    /// Pressure gradient magnitude |dp/dx| [Pa/m]
+    /// Driving pressure gradient G = −dp/dx [Pa/m] (positive value)
     pub pressure_gradient: PressureGradient<T>,
     /// Channel length \[m]
     pub length: Length<T>,
@@ -390,7 +393,7 @@ impl<T: CfdScalar> CassonPoiseuille<T> {
     /// # Arguments
     /// * `model` - Casson blood rheology
     /// * `half_width` - H \[m]
-    /// * `pressure_gradient` - |dp/dx| [Pa/m]
+    /// * `pressure_gradient` - G = −dp/dx > 0 [Pa/m]
     /// * `length` - L \[m]
     pub fn new(
         model: CassonBlood<T>,
@@ -664,7 +667,8 @@ mod tests {
         );
 
         let centerline = flow.centerline_velocity().into_base();
-        let expected_flow_rate = 2.0 * h * centerline / 3.0;
+        // ∫_{-H}^{H} u_c·(1 − (y/H)²) dy = 4·H·u_c/3
+        let expected_flow_rate = 4.0 * h * centerline / 3.0;
         assert_relative_eq!(
             flow.flow_rate_per_depth().into_base(),
             expected_flow_rate,

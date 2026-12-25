@@ -37,7 +37,52 @@
   channel solver used a 5-term polynomial fit. All four now call
   `rectangular_duct_poiseuille_number`.
 
+- [patch] Seven `cfd-validation` reference flows now satisfy the equations
+  they claim to solve, and a shared residual test substitutes them into
+  momentum and continuity. The test does not cover `BlasiusBoundaryLayer`,
+  whose transverse velocity is wrong for `η ≥ 8`, or
+  `PolynomialNavierStokesMMS` (#676). Reported values change as follows:
+  - `CouetteFlow`: the pressure-driven part of the velocity flows down the
+    gradient returned by `pressure()` (#668). `lower_wall_shear_stress` and
+    `upper_wall_shear_stress` name the wall; `wall_shear_stress` is
+    deprecated and returns the same number as before, the lower-wall stress.
+  - `pressure_gradient` is `−dp/dx` in every pressure-driven reference flow.
+    `PoiseuilleFlow::velocity_from_pressure_gradient` keeps its sign instead
+    of taking the magnitude, and `WomersleyFlow::characteristic_velocity` is
+    positive for a positive amplitude (#668).
+  - `WomersleyFlow` measures the radius as `√(y² + z²)` and
+    `PoiseuilleFlow` between plates is at rest outside the channel (#666).
+  - `PowerLawPoiseuille::flow_rate_per_depth` uses `(n+1)/(2n+1)`, which
+    doubles the Newtonian value (#670).
+  - `StokesFlow` satisfies no-slip, the free stream and continuity, and its
+    drag coefficient is `24/Re` without a cut-off at `Re = 0.01` (#671).
+  - `TaylorGreenManufactured::pressure` and `vorticity` change sign (#677).
+  - `PoiseuilleFlow::reynolds_number` uses the mean velocity and hydraulic
+    diameter that the 2300 criterion assumes: half the former value in a
+    pipe, 4/3 of it between plates. `reynolds_number_centerline` returns the
+    former value; `mean_velocity` and `hydraulic_diameter` are new (#709).
+  - `TaylorGreenVortex::domain_bounds` spans one period, `[0, 2L]` (#664).
+  - The 3D Taylor-Green benchmark no longer rescales the numerical energy to
+    match its reference. Checkpoints and metrics hold the energy of one
+    vortex cell, and validation fails when the initial energies differ (#664).
+
+### Added
+
+- [minor] `EthierSteinmanFlow` in `cfd-validation`: an exact,
+  time-dependent, three-dimensional Navier-Stokes solution for comparing
+  solvers at `t > 0` (#664).
+
 ### Breaking
+
+- [major] `cfd-validation` separates the two Taylor-Green cases by type,
+  because only the 2D vortex solves the Navier-Stokes equations for `t > 0`
+  (#664). `TaylorGreenVortex` is the 2D solution. `TaylorGreen3dInitial` is
+  the 3D initial condition; it does not implement `AnalyticalSolution`, and
+  its initial energy (`ρU²L³/8`) and enstrophy (`3U²π²/(4L²)`) are corrected.
+  Replace `TaylorGreenVortex::create_3d` with `TaylorGreen3dInitial::create`
+  and drop the dimension argument of `TaylorGreenVortex::create`.
+  `kinetic_energy` returns `Force` in 2D and `Energy` in 3D, so
+  `TaylorGreenDimension` and `TaylorGreenKineticEnergy` are removed.
 
 - [major] Construct resistance-model `FlowConditions` with Aequitas
   velocity or volumetric flow. Its Reynolds number, shear rate,

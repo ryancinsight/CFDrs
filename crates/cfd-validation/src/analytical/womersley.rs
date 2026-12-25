@@ -9,7 +9,7 @@
 //!   Journal of Physiology, 127(3):553-563.
 //! - Zamir, M. (2000). "The Physics of Pulsatile Flow", Springer.
 
-use super::AnalyticalSolution;
+use super::{AnalyticalSolution, pipe_radius};
 use crate::scalar;
 use aequitas::systems::si::quantities::{
     Dimensionless, DynamicViscosity, Length, MassDensity, Pressure, PressureGradient,
@@ -34,7 +34,8 @@ pub struct WomersleyFlow<T: CfdScalar> {
     pub viscosity: DynamicViscosity<T>,
     /// Angular frequency of pulsation (rad/s)
     pub omega: ReciprocalTime<T>,
-    /// Pressure gradient amplitude
+    /// Amplitude `P` of the driving pressure gradient `−dp/dx = P·cos(ωt)`
+    /// (see [the module](super#pressure-gradient-convention))
     pub pressure_gradient_amplitude: PressureGradient<T>,
 }
 
@@ -79,12 +80,13 @@ impl<T: CfdScalar> WomersleyFlow<T> {
         )
     }
 
-    /// Get characteristic velocity (steady-state Poiseuille maximum velocity)
+    /// Get characteristic velocity: the centerline velocity `P·R²/(4μ)` of the
+    /// steady Poiseuille flow that this flow approaches as `α → 0`
     pub fn characteristic_velocity(&self) -> Velocity<T> {
-        let dpdx = self.pressure_gradient_amplitude.into_base();
+        let amplitude = self.pressure_gradient_amplitude.into_base();
         let radius = self.radius.into_base();
         Velocity::from_base(
-            -dpdx * radius * radius
+            amplitude * radius * radius
                 / (<T as FloatElement>::from_f64(4.0) * self.viscosity.into_base()),
         )
     }
@@ -138,8 +140,8 @@ impl<T: CfdScalar> WomersleyFlow<T> {
         self.exact_profile().velocity(xi, t)
     }
 
-    /// Calculate wall shear stress at given time
-    /// τ_w = μ * (∂u/∂r)|_{r=R}
+    /// Calculate the shear stress exerted on the wall at given time
+    /// τ_w = −μ * (∂u/∂r)|_{r=R}, positive for flow towards +x
     pub fn wall_shear_stress(&self, t: Time<T>) -> Pressure<T> {
         self.exact_profile().wall_shear_stress(t)
     }
@@ -151,15 +153,10 @@ impl<T: CfdScalar> WomersleyFlow<T> {
 }
 
 impl<T: CfdScalar> AnalyticalSolution<T> for WomersleyFlow<T> {
-    fn evaluate(&self, _x: T, y: T, _z: T, t: T) -> Vector3<T> {
-        // Assume pipe axis in x-direction, y is radial coordinate
-        // In cylindrical coordinates: r = sqrt(y² + z²)
-        // For 2D/axisymmetric: assume z = 0
-        let r = scalar::abs(y);
-
-        if r > self.radius.into_base() {
+    fn evaluate(&self, _x: T, y: T, z: T, t: T) -> Vector3<T> {
+        let Some(r) = pipe_radius(y, z, self.radius.into_base()) else {
             return Vector3::zeros();
-        }
+        };
 
         let u = self.velocity(Length::from_base(r), Time::from_base(t));
         let u = u.into_base();
@@ -167,10 +164,9 @@ impl<T: CfdScalar> AnalyticalSolution<T> for WomersleyFlow<T> {
     }
 
     fn pressure(&self, x: T, _y: T, _z: T, t: T) -> T {
-        // Pressure gradient drives the flow
-        // p(x,t) = -dp/dx * x * cos(ωt) + p0
-        let dpdx = self.pressure_gradient_amplitude.into_base();
-        -dpdx * x * scalar::cos(self.omega.into_base() * t)
+        // p(x,t) = −P·cos(ωt)·x relative to the inlet
+        let amplitude = self.pressure_gradient_amplitude.into_base();
+        -amplitude * x * scalar::cos(self.omega.into_base() * t)
     }
 
     fn name(&self) -> &'static str {

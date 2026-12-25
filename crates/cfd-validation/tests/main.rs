@@ -17,6 +17,8 @@
 mod advanced_physics_validation;
 #[path = "main/analytical_formulas.rs"]
 mod analytical_formulas;
+#[path = "main/analytical_governing_equations.rs"]
+mod analytical_governing_equations;
 #[path = "main/analytical_poiseuille_3d.rs"]
 mod analytical_poiseuille_3d;
 #[path = "main/automated_validation_suite.rs"]
