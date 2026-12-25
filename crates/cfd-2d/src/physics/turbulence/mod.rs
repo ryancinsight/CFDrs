@@ -61,3 +61,7 @@ mod literature_validation_tests;
 #[cfg(test)]
 #[path = "k_omega_sst_tests.rs"]
 mod k_omega_sst_tests;
+
+// RANS closures against independently computed values
+#[cfg(test)]
+mod rans_reference_tests;
