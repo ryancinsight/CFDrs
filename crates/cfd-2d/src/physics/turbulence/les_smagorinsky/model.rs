@@ -45,13 +45,13 @@
 //!
 //! **WALE SGS Stress Tensor:**
 //! ```math
-//! \tau_{ij} - \frac{1}{3} \tau_{kk} \delta_{ij} = -2\nu_{sgs} \bar{S}_{ij}^d
+//! \tau_{ij} - \frac{1}{3} \tau_{kk} \delta_{ij} = -2\nu_{sgs} \bar{S}_{ij}
 //! ```
 //!
-//! where $\bar{S}_{ij}^d$ is the traceless symmetric part of the square of the velocity gradient tensor:
+//! The viscosity is built from the traceless symmetric part of the square of the velocity gradient tensor:
 //!
 //! ```math
-//! \bar{S}_{ij}^d = \frac{1}{2} \left( \bar{g}_{ik} \bar{g}_{jk} - \frac{1}{3} \bar{g}_{kk}^2 \delta_{ij} \right)
+//! \bar{S}_{ij}^d = \frac{1}{2} \left( \bar{g}^2_{ij} + \bar{g}^2_{ji} \right) - \frac{1}{3} \bar{g}^2_{kk} \delta_{ij}, \quad \bar{g}^2_{ij} = \bar{g}_{ik} \bar{g}_{kj}
 //! ```
 //!
 //! with $\bar{g}_{ij} = \frac{\partial \bar{u}_i}{\partial x_j}$ being the velocity gradient tensor.
@@ -61,39 +61,32 @@
 //! \nu_{sgs} = (C_w \Delta)^2 \frac{(\bar{S}_{ij}^d \bar{S}_{ij}^d)^{3/2}}{(\bar{S}_{ij} \bar{S}_{ij})^{5/2} + (\bar{S}_{ij}^d \bar{S}_{ij}^d)^{5/4}}
 //! ```
 //!
-//! where $C_w = 0.325$ is the WALE constant.
+//! where $C_w = 0.5$ is the WALE constant.
 //!
-//! ### Dynamic Smagorinsky Model (Germano et al., 1991)
+//! ### Dynamic Smagorinsky Model (Germano et al., 1991; Lilly, 1992)
 //!
 //! **Germano Identity:**
 //!
-//! The dynamic procedure computes $C_s$ locally using the Germano identity:
+//! The stress resolved between the grid filter $\bar{\cdot}$ and a test filter
+//! $\hat{\cdot}$ of width $\alpha \Delta$ is known from the velocity:
 //!
 //! ```math
-//! L_{ij} = \hat{\tau}_{ij} - \hat{\bar{\tau}}_{ij}
+//! L_{ij} = \widehat{\bar{u}_i \bar{u}_j} - \hat{\bar{u}}_i \hat{\bar{u}}_j
 //! ```
 //!
-//! where $\hat{\cdot}$ denotes test filtering and $\bar{\cdot}$ denotes grid filtering.
-//!
-//! **SGS Stress at Test Level:**
+//! The Smagorinsky model at both levels, with one coefficient, gives
+//! $L_{ij} - \frac{1}{n} L_{kk} \delta_{ij} = C_s^2 M_{ij}$ in $n$ dimensions, where:
 //! ```math
-//! \hat{\tau}_{ij} - \frac{1}{3} \hat{\tau}_{kk} \delta_{ij} = -2C_s^2 \hat{\Delta}^2 |\hat{\bar{S}}| \hat{\bar{S}}_{ij}
+//! M_{ij} = 2 \Delta^2 \left[ \widehat{|\bar{S}| \bar{S}_{ij}} - \alpha^2 |\hat{\bar{S}}| \hat{\bar{S}}_{ij} \right]
 //! ```
 //!
-//! **Resolved SGS Stress:**
+//! **Dynamic Coefficient:**
 //! ```math
-//! \hat{\bar{\tau}}_{ij} - \frac{1}{3} \hat{\bar{\tau}}_{kk} \delta_{ij} = -2C_s^2 \bar{\Delta}^2 |\bar{S}| \bar{S}_{ij}
+//! C_s^2 = \frac{\langle L_{ij} M_{ij} \rangle}{\langle M_{kl} M_{kl} \rangle}
 //! ```
 //!
-//! **Dynamic Constant:**
-//! ```math
-//! C_s^2 = \frac{1}{2} \frac{L_{ij} M_{ij}}{M_{kl} M_{kl}}
-//! ```
-//!
-//! where:
-//! ```math
-//! M_{ij} = -2 \hat{\Delta}^2 |\hat{\bar{S}}| \hat{\bar{S}}_{ij} + 2 \bar{\Delta}^2 |\bar{S}| \bar{S}_{ij}
-//! ```
+//! The filter, the local average and the bounds are described in
+//! [`dynamic`](super::dynamic).
 //!
 //! ## Model Implementation
 //!
@@ -149,7 +142,7 @@
 //!
 //! 1. **Filter width limitation**: $\Delta \leq \min(\Delta x, \Delta y)$
 //! 2. **Time step restriction**: CFL condition for SGS terms
-//! 3. **Dynamic constant clipping**: $C_s \in [0, C_{s,\max}] $ to prevent instability
+//! 3. **Dynamic coefficient clipping**: $C_s \in [0, 0.23]$ to prevent instability
 //!
 //! ## Validation and Accuracy
 //!
@@ -225,9 +218,9 @@
 //! formulations, ensuring physical realizability and numerical stability.
 
 use super::config::SmagorinskyConfig;
-use super::dynamic::update_dynamic_constant;
+use super::dynamic::{initialize_dynamic_constant, update_dynamic_constant};
 use super::strain::compute_strain_rate_magnitude;
-use super::viscosity::compute_sgs_viscosity;
+use super::viscosity::fill_kinematic_sgs_viscosity;
 use crate::physics::turbulence::boundary_conditions;
 use crate::physics::turbulence::traits::LESTurbulenceModel;
 use cfd_core::error::Error;
@@ -248,14 +241,16 @@ pub struct SmagorinskyLES {
     dy: f64,
     /// Filter width (Δ = (dx·dy)^(1/2))
     filter_width: Array2<f64>,
-    /// SGS viscosity field
+    /// Molecular kinematic viscosity of the last update [m²/s]
+    molecular_viscosity: f64,
+    /// Kinematic SGS viscosity field [m²/s]
     sgs_viscosity: Array2<f64>,
     /// Diagnostic SGS turbulent kinetic energy field.
     sgs_kinetic_energy: Array2<f64>,
     /// Diagnostic SGS dissipation-rate field.
     sgs_dissipation_rate: Array2<f64>,
-    /// Dynamic Smagorinsky constant field (if using dynamic procedure)
-    dynamic_constant: Option<Array2<f64>>,
+    /// Dynamic coefficient field `C_s²` (if using dynamic procedure)
+    dynamic_coefficient_squared: Option<Array2<f64>>,
 }
 
 impl SmagorinskyLES {
@@ -330,11 +325,12 @@ impl SmagorinskyLES {
         let delta = (dx * dy).sqrt();
         filter_width.fill(delta);
 
-        let dynamic_constant = if config.dynamic_procedure {
-            Some(Array2::from_elem([nx, ny], config.smagorinsky_constant))
-        } else {
-            None
-        };
+        // Replaced at the first update; kept only on grids too small for the test
+        // filter.
+        let dynamic_coefficient_squared = config.dynamic_procedure.then(|| {
+            let c_s = config.smagorinsky_constant;
+            initialize_dynamic_constant(nx, ny, c_s * c_s)
+        });
 
         Ok(Self {
             config,
@@ -343,10 +339,11 @@ impl SmagorinskyLES {
             dx,
             dy,
             filter_width,
+            molecular_viscosity: 0.0,
             sgs_viscosity: Array2::zeros([nx, ny]),
             sgs_kinetic_energy: Array2::zeros([nx, ny]),
             sgs_dissipation_rate: Array2::zeros([nx, ny]),
-            dynamic_constant,
+            dynamic_coefficient_squared,
         })
     }
 
@@ -355,30 +352,33 @@ impl SmagorinskyLES {
         &mut self,
         velocity_u: &Array2<f64>,
         velocity_v: &Array2<f64>,
-        density: f64,
     ) -> cfd_core::error::Result<()> {
         // Compute strain rate magnitude
         let strain_magnitude =
             compute_strain_rate_magnitude(velocity_u, velocity_v, self.dx, self.dy);
 
-        // Update dynamic constant if using dynamic procedure
-        if self.config.dynamic_procedure
-            && let Some(dynamic_constant) = &mut self.dynamic_constant
-        {
-            update_dynamic_constant(dynamic_constant, velocity_u, velocity_v, self.dx, self.dy);
+        // Update the coefficient if using the dynamic procedure
+        if let Some(coefficient_squared) = &mut self.dynamic_coefficient_squared {
+            update_dynamic_constant(
+                coefficient_squared,
+                velocity_u,
+                velocity_v,
+                self.dx,
+                self.dy,
+            );
         }
 
         // Compute SGS viscosity
-        self.sgs_viscosity = compute_sgs_viscosity(
+        fill_kinematic_sgs_viscosity(
+            &mut self.sgs_viscosity,
             &strain_magnitude,
             &self.filter_width,
-            self.dynamic_constant.as_ref(),
+            self.dynamic_coefficient_squared.as_ref(),
             &self.config,
             self.dx,
             self.dy,
-            density,
         );
-        self.update_sgs_energy_diagnostics(density);
+        self.update_sgs_energy_diagnostics();
 
         Ok(())
     }
@@ -409,16 +409,11 @@ impl SmagorinskyLES {
     /// `Delta / sqrt(k)`, so `epsilon ~ k^(3/2)/Delta`; the closure
     /// coefficient is dimensionless. Zero eddy viscosity or zero filter width
     /// maps to zero diagnostics, preserving the laminar invariant.
-    fn update_sgs_energy_diagnostics(&mut self, density: f64) {
+    fn update_sgs_energy_diagnostics(&mut self) {
         for i in 0..self.nx {
             for j in 0..self.ny {
                 let delta = self.filter_width[[i, j]];
-                let dynamic_viscosity = self.sgs_viscosity[[i, j]];
-                let kinematic_viscosity = if density > 0.0 {
-                    dynamic_viscosity / density
-                } else {
-                    0.0
-                };
+                let kinematic_viscosity = self.sgs_viscosity[[i, j]];
                 let k_sgs = if kinematic_viscosity > 0.0 && delta > 0.0 {
                     (kinematic_viscosity / (YOSHIZAWA_C_K * delta)).powi(2)
                 } else {
@@ -451,8 +446,8 @@ impl LESTurbulenceModel for SmagorinskyLES {
         velocity_u: &Array2<f64>,
         velocity_v: &Array2<f64>,
         _pressure: &Array2<f64>,
-        density: f64,
-        _viscosity: f64,
+        _density: f64,
+        viscosity: f64,
         _dt: f64,
         dx: f64,
         dy: f64,
@@ -465,11 +460,12 @@ impl LESTurbulenceModel for SmagorinskyLES {
             self.filter_width.fill(delta);
         }
 
-        self.update_cpu(velocity_u, velocity_v, density)
+        self.molecular_viscosity = viscosity;
+        self.update_cpu(velocity_u, velocity_v)
     }
 
     fn get_viscosity(&self, i: usize, j: usize) -> f64 {
-        self.sgs_viscosity[[i, j]]
+        self.molecular_viscosity + self.sgs_viscosity[[i, j]]
     }
 
     fn get_turbulent_viscosity_field(&self) -> &Array2<f64> {
@@ -506,9 +502,9 @@ impl LESTurbulenceModel for SmagorinskyLES {
             ),
         ];
 
-        if let Some(dynamic) = &self.dynamic_constant {
-            let avg_dynamic = dynamic.iter().sum::<f64>() / (self.nx * self.ny) as f64;
-            constants.push(("Average Dynamic Constant", avg_dynamic));
+        if let Some(coefficient_squared) = &self.dynamic_coefficient_squared {
+            let average = coefficient_squared.iter().sum::<f64>() / (self.nx * self.ny) as f64;
+            constants.push(("Average Dynamic C_s^2", average));
         }
 
         constants
@@ -598,8 +594,9 @@ mod tests {
         )
         .expect("LES update must evaluate SGS fields");
 
-        let mu_sgs = les.get_viscosity(5, 5);
-        let nu_sgs = mu_sgs / 2.0;
+        // u = y at C_S = Δ = 0.1: ν_SGS = 1e-4 m²/s at any density (2.0 here).
+        let nu_sgs = les.get_turbulent_viscosity_field()[[5, 5]];
+        assert_relative_eq!(nu_sgs, 1e-4, epsilon = 1e-16);
         let delta = les.filter_width[[5, 5]];
         let expected_k = (nu_sgs / (YOSHIZAWA_C_K * delta)).powi(2);
         let expected_eps = SGS_DISSIPATION_C_EPSILON * expected_k.powf(1.5) / delta;
@@ -629,10 +626,12 @@ mod tests {
         // The dynamic constant is solved per cell, so the field must cover
         // the grid it was computed on.
         let dynamic = les
-            .dynamic_constant
+            .dynamic_coefficient_squared
             .as_ref()
             .expect("enabling the dynamic model must produce a constant field");
         assert_eq!(dynamic.len(), 10 * 10);
+        // The seed is C_S², not C_S.
+        assert!(dynamic.iter().all(|&value| value == 0.1 * 0.1));
     }
 
     #[test]

@@ -16,44 +16,74 @@
 use super::config::SmagorinskyConfig;
 use leto::Array2;
 
-/// Compute SGS viscosity using Smagorinsky model.
+/// Fill `sgs_viscosity` with the kinematic Smagorinsky viscosity [m²/s].
 ///
-/// ν_SGS = (C_S Δ)² |S| where C_S is the Smagorinsky constant,
-/// Δ is the filter width, and |S| is the strain rate magnitude.
+/// `ν_SGS = C_S² Δ² |S|`, where Δ is the filter width and |S| is the strain rate
+/// magnitude.
+///
+/// # Arguments
+/// * `dynamic_coefficient_squared` - `C_S²` at every cell, from the dynamic
+///   procedure. It is the squared constant and is used as it is. Without it the
+///   configured `C_S` is squared once for the whole field.
+/// * `dx`, `dy` - grid spacing, for the wall distance
 ///
 /// # Theorem -- Laminar Zero-Strain Invariant
 ///
 /// With `min_sgs_viscosity = 0`, a resolved zero-strain field produces exactly
 /// zero SGS viscosity.
 ///
-/// **Proof.** The Smagorinsky closure is `nu_sgs = (C_s Delta)^2 |S|`.
+/// **Proof.** The Smagorinsky closure is `nu_sgs = C_s^2 Delta^2 |S|`.
 /// If `|S| = 0`, multiplication by the non-negative model coefficients gives
 /// `nu_sgs = 0`. The optional lower bound is applied only after this physical
 /// evaluation, so the default configuration preserves the laminar invariant.
-pub fn compute_sgs_viscosity(
+pub fn fill_kinematic_sgs_viscosity(
+    sgs_viscosity: &mut Array2<f64>,
     strain_magnitude: &Array2<f64>,
     filter_width: &Array2<f64>,
-    dynamic_constant: Option<&Array2<f64>>,
+    dynamic_coefficient_squared: Option<&Array2<f64>>,
     config: &SmagorinskyConfig,
     dx: f64,
     dy: f64,
-    density: f64,
-) -> Array2<f64> {
-    let nx = strain_magnitude.shape()[0];
-    let ny = strain_magnitude.shape()[1];
-    let mut sgs_viscosity = Array2::zeros([nx, ny]);
+) {
+    match dynamic_coefficient_squared {
+        Some(field) => fill_with(
+            sgs_viscosity,
+            strain_magnitude,
+            filter_width,
+            |i, j| field[[i, j]],
+            config,
+            dx,
+            dy,
+        ),
+        None => {
+            let c_s_squared = config.smagorinsky_constant * config.smagorinsky_constant;
+            fill_with(
+                sgs_viscosity,
+                strain_magnitude,
+                filter_width,
+                |_, _| c_s_squared,
+                config,
+                dx,
+                dy,
+            );
+        }
+    }
+}
 
+fn fill_with(
+    sgs_viscosity: &mut Array2<f64>,
+    strain_magnitude: &Array2<f64>,
+    filter_width: &Array2<f64>,
+    coefficient_squared: impl Fn(usize, usize) -> f64,
+    config: &SmagorinskyConfig,
+    dx: f64,
+    dy: f64,
+) {
+    let [nx, ny] = strain_magnitude.shape();
     for i in 0..nx {
         for j in 0..ny {
             let delta = filter_width[[i, j]];
-            let strain_mag = strain_magnitude[[i, j]];
-
-            // Get Smagorinsky constant (fixed or dynamic)
-            let c_s =
-                dynamic_constant.map_or(config.smagorinsky_constant, |dynamic| dynamic[[i, j]]);
-
-            // Smagorinsky SGS viscosity
-            let mut nu_sgs = (c_s * delta).powi(2) * strain_mag;
+            let mut nu_sgs = coefficient_squared(i, j) * delta * delta * strain_magnitude[[i, j]];
 
             // Apply wall damping if enabled
             if config.wall_damping {
@@ -70,14 +100,35 @@ pub fn compute_sgs_viscosity(
             }
 
             // Apply an explicit user-selected regularization floor when configured.
-            nu_sgs = nu_sgs.max(config.min_sgs_viscosity);
-
-            // Convert kinematic to dynamic viscosity
-            sgs_viscosity[[i, j]] = nu_sgs * density;
+            sgs_viscosity[[i, j]] = nu_sgs.max(config.min_sgs_viscosity);
         }
     }
+}
 
-    sgs_viscosity
+/// Compute the dynamic SGS viscosity `ρ ν_SGS` [Pa·s] with the Smagorinsky model.
+///
+/// See [`fill_kinematic_sgs_viscosity`] for the closure and for
+/// `dynamic_coefficient_squared`, which holds `C_S²`.
+pub fn compute_sgs_viscosity(
+    strain_magnitude: &Array2<f64>,
+    filter_width: &Array2<f64>,
+    dynamic_coefficient_squared: Option<&Array2<f64>>,
+    config: &SmagorinskyConfig,
+    dx: f64,
+    dy: f64,
+    density: f64,
+) -> Array2<f64> {
+    let mut viscosity = Array2::zeros(strain_magnitude.shape());
+    fill_kinematic_sgs_viscosity(
+        &mut viscosity,
+        strain_magnitude,
+        filter_width,
+        dynamic_coefficient_squared,
+        config,
+        dx,
+        dy,
+    );
+    viscosity.mapv(|nu_sgs| nu_sgs * density)
 }
 
 /// Compute van Driest wall damping factor
@@ -215,7 +266,9 @@ mod tests {
             wall_damping: false, // Disable wall damping for this test
             ..SmagorinskyConfig::default()
         };
-        let dynamic_constant = Array2::from_elem([10, 10], 0.2); // Higher constant
+        // The field holds C_S², so C_S = 0.2 is stored as 0.04. This test used to
+        // store 0.2 and pinned the second squaring.
+        let dynamic_constant = Array2::from_elem([10, 10], 0.2 * 0.2);
 
         let viscosity_dynamic = compute_sgs_viscosity(
             &strain,
@@ -228,7 +281,7 @@ mod tests {
         );
         let viscosity_fixed = compute_sgs_viscosity(&strain, &filter, None, &config, 1.0, 1.0, 1.0);
 
-        // Dynamic constant should give 4x higher viscosity (0.2/0.1 = 2, squared = 4)
+        // Twice the constant gives four times the viscosity: C_S² = 0.04 against 0.01.
         for i in 0..10 {
             for j in 0..10 {
                 let ratio = viscosity_dynamic[[i, j]] / viscosity_fixed[[i, j]];
