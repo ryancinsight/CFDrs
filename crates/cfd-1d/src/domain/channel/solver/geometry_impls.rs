@@ -207,34 +207,42 @@ impl<T: CfdScalar + Copy + FloatElement> ChannelGeometry<T> {
             return two * pi * a;
         }
 
-        let m = T::ONE - (b * b) / (a * a);
-
-        let mut a_n = T::ONE;
-        let mut b_n = <T as NumericElement>::sqrt(T::ONE - m);
-        let mut c_n = <T as NumericElement>::sqrt(m);
-        let mut sum = c_n * c_n / two;
-        let mut power = T::ONE;
-        let tolerance = T::from_f64_or_one(1e-14);
-
-        for _ in 0..20 {
-            let a_next = (a_n + b_n) / two;
-            let b_next = <T as NumericElement>::sqrt(a_n * b_n);
-            let c_next = (a_n - b_n) / two;
-
-            a_n = a_next;
-            b_n = b_next;
-            c_n = c_next;
-
-            sum += power * c_n * c_n;
-            power *= two;
-
-            if c_n < tolerance || c_n == T::ZERO {
-                break;
-            }
-        }
-
-        let e_m = (pi / (two * a_n)) * (T::ONE - sum);
+        let (_, e_m) = complete_elliptic_integrals(b / a);
         let four = T::ONE + T::ONE + T::ONE + T::ONE;
         four * a * e_m
     }
+}
+
+/// Complete elliptic integrals `(K(m), E(m))` for `m = 1 − r²`, where
+/// `r ∈ (0, 1]` is the ratio of the minor to the major axis of an ellipse.
+///
+/// Uses the AGM iteration described in the module documentation.
+pub(super) fn complete_elliptic_integrals<T: CfdScalar>(axis_ratio: T) -> (T, T) {
+    let two = T::ONE + T::ONE;
+    let m = (T::ONE - axis_ratio) * (T::ONE + axis_ratio);
+
+    let mut a_n = T::ONE;
+    let mut b_n = axis_ratio;
+    let mut sum = m / two;
+    let mut power = T::ONE;
+    let tolerance = <T as FloatElement>::from_f64(1e-14);
+
+    for _ in 0..20 {
+        let a_next = (a_n + b_n) / two;
+        let b_next = <T as NumericElement>::sqrt(a_n * b_n);
+        let c_n = (a_n - b_n) / two;
+
+        a_n = a_next;
+        b_n = b_next;
+
+        sum += power * c_n * c_n;
+        power *= two;
+
+        if c_n < tolerance || c_n == T::ZERO {
+            break;
+        }
+    }
+
+    let k = T::pi() / (two * a_n);
+    (k, k * (T::ONE - sum))
 }

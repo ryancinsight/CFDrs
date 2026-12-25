@@ -65,7 +65,8 @@
 //!
 //! **Theorem**: The Knudsen number Kn = λ/L determines flow regime:
 //! - Kn < 0.001: Continuum, Hagen-Poiseuille applies.
-//! - 0.001 < Kn < 0.1: Slip-flow; velocity slip at wall corrects Q by factor (1 + 4Kn).
+//! - 0.001 < Kn < 0.1: Slip-flow; velocity slip at wall corrects Q by the factor
+//!   (1 + 8Kn) in a circular tube and (1 + 12Kn) between parallel plates, with L = D_h.
 //! - Kn > 0.1: Transition/molecular regime; continuum models fail.
 //!
 //! **Implementation**: The `NumericalParameters::Kn` field enforces this check and

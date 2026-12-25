@@ -37,6 +37,31 @@
   channel solver used a 5-term polynomial fit. All four now call
   `rectangular_duct_poiseuille_number`.
 
+- [patch] Five laminar closed forms in `cfd-1d` now match their exact
+  solutions. Reported values change as follows:
+  - `WomersleyFlow::impedance_magnitude` is the exact `|ΔP/Q|` for every
+    Womersley number. It was an asymptote on each side of `α = 1`, with a step
+    of a factor 8 between them, and read 2 to 8 times low for `1 ≤ α ≤ 2`
+    and 38% low at `α = 3` (#644).
+  - `MurraysLaw::flow_split_ratio(d1, d2, None)` is the Newtonian split
+    `(D₁/D₂)⁴`, equal to `Some(1.0)`. It used the diameter exponent `k`, so
+    the default law gave `(D₁/D₂)³` (#663).
+  - Elliptical channels have the Poiseuille number of the exact solution, 64
+    for a circle and 67.29 at an axis ratio of 1/2. Their laminar, Stokes,
+    transitional and slip resistances were 0.20 to 0.82 of the exact value
+    for axis ratios down to 0.1 (#712).
+  - Slip flow divides the resistance by `1 + C_s·Kn` with `Kn = λ/D_h` and
+    `C_s = 8` in a tube, 12 between plates and the exact first-order value in
+    rectangles and ellipses, instead of `1 + 4·Kn`. The mean free path
+    includes the heat-capacity ratio: 67.0 nm instead of 56.6 nm for air at
+    300 K and 1 atm. `Kn` therefore rises by up to 29%, and slip flow starts
+    in correspondingly wider channels (#715).
+  - `TwoWayBranchJunction` and `ThreeWayBranchJunction` use the resistance and
+    the perimeter-mean wall shear rate of each branch's cross-section. The
+    circular law with `D_h` read 1.43 times high for a square and 5.0 times
+    high for a 20:1 rectangle, and it biased the flow split between
+    daughters of different shape. Circular branches keep their values (#717).
+
 - [patch] Seven `cfd-validation` reference flows now satisfy the equations
   they claim to solve, and a shared residual test substitutes them into
   momentum and continuity. The test does not cover `BlasiusBoundaryLayer`,
@@ -67,6 +92,13 @@
     vortex cell, and validation fails when the initial energies differ (#664).
 
 ### Added
+
+- [minor] `WomersleyFlow::complex_impedance` in `cfd-1d`: resistance and
+  reactance of a vessel segment, valid from `ω = 0` to the inertial limit (#644).
+
+- [minor] `Channel::calculate_resistance_at` in `cfd-1d` takes the temperature
+  of the fluid state, which fixes the mean free path of a gas.
+  `calculate_resistance` assumes the standard 288.15 K (#715).
 
 - [minor] `EthierSteinmanFlow` in `cfd-validation`: an exact,
   time-dependent, three-dimensional Navier-Stokes solution for comparing

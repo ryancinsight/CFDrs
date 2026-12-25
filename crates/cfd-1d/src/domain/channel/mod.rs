@@ -12,4 +12,5 @@ mod surface;
 pub use cross_section::CrossSection;
 pub use flow::{Channel, FlowRegime, FlowState, KN_SLIP_MIN, NumericalParameters};
 pub use geometry::{ChannelGeometry, ChannelType, GeometricVariation};
+pub(crate) use solver::LaminarSection;
 pub use surface::{SurfaceProperties, Wettability};

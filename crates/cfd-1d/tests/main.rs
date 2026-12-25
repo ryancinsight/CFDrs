@@ -33,6 +33,8 @@ mod components_tests;
 mod integration_schematics;
 #[path = "main/jfnk_recovery.rs"]
 mod jfnk_recovery;
+#[path = "main/laminar_closed_forms.rs"]
+mod laminar_closed_forms;
 #[path = "main/manufactured_network.rs"]
 mod manufactured_network;
 #[path = "main/membrane_component_parity.rs"]

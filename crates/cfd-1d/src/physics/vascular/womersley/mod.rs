@@ -235,10 +235,7 @@ mod tests {
         assert_eq!(low_alpha.flow_regime(), FlowRegime::QuasiSteady);
 
         let high_alpha = WomersleyNumber::<f64>::human_aorta();
-        matches!(
-            high_alpha.flow_regime(),
-            FlowRegime::Inertial | FlowRegime::PlugFlow
-        );
+        assert_eq!(high_alpha.flow_regime(), FlowRegime::PlugFlow);
     }
 
     #[test]
@@ -323,6 +320,8 @@ mod tests {
         assert!(u.abs() < 1.0, "Velocity {u} should be < 1 m/s");
     }
 
+    /// Femoral-size vessel, `α = 4.533`: the exact magnitude is
+    /// `|iα²/(1 − F₁₀)| · μL/(πR⁴)`, with `F₁₀` from `scipy.special.jv`.
     #[test]
     fn test_impedance_magnitude() {
         let flow = WomersleyFlow::<f64>::new(
@@ -335,10 +334,39 @@ mod tests {
             PressureGradient::from_base(-1000.0),
         );
         let z = flow.impedance_magnitude().into_base();
-        assert!(
-            z > 0.0 && z.is_finite(),
-            "Impedance {z} should be finite positive"
+        assert_relative_eq!(z, 38_457_182.555_774, max_relative = 1e-12);
+        let complex = flow.complex_impedance();
+        assert_relative_eq!(
+            complex.re.into_base(),
+            13_736_214.124_439,
+            max_relative = 1e-12
         );
+        assert_relative_eq!(
+            complex.im.into_base(),
+            35_920_346.764_135,
+            max_relative = 1e-12
+        );
+    }
+
+    #[test]
+    fn impedance_is_exact_in_single_precision_and_propagates_nan() {
+        let vessel = |omega: f32| {
+            WomersleyFlow::<f32>::new(
+                Length::from_base(1.0),
+                Length::from_base(std::f32::consts::PI),
+                MassDensity::from_base(1.0),
+                DynamicViscosity::from_base(1.0),
+                ReciprocalTime::from_base(omega),
+                Pressure::from_base(1.0),
+                PressureGradient::from_base(0.0),
+            )
+        };
+        // α² = ω: |Z| = 8.117154 at α = 1 and 115.16085 at α = 10.
+        for (omega, expected) in [(0.0, 8.0), (1.0, 8.117_154), (100.0, 115.160_85)] {
+            let z = vessel(omega).impedance_magnitude().into_base();
+            assert_relative_eq!(z, expected, max_relative = 5e-7);
+        }
+        assert!(vessel(f32::NAN).impedance_magnitude().into_base().is_nan());
     }
 
     #[test]
