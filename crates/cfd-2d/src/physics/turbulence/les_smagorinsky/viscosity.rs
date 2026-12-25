@@ -45,8 +45,8 @@ pub fn fill_kinematic_sgs_viscosity(
     dx: f64,
     dy: f64,
 ) {
-    match dynamic_coefficient_squared {
-        Some(field) => fill_with(
+    if let Some(field) = dynamic_coefficient_squared {
+        fill_with(
             sgs_viscosity,
             strain_magnitude,
             filter_width,
@@ -54,19 +54,18 @@ pub fn fill_kinematic_sgs_viscosity(
             config,
             dx,
             dy,
-        ),
-        None => {
-            let c_s_squared = config.smagorinsky_constant * config.smagorinsky_constant;
-            fill_with(
-                sgs_viscosity,
-                strain_magnitude,
-                filter_width,
-                |_, _| c_s_squared,
-                config,
-                dx,
-                dy,
-            );
-        }
+        );
+    } else {
+        let c_s_squared = config.smagorinsky_constant * config.smagorinsky_constant;
+        fill_with(
+            sgs_viscosity,
+            strain_magnitude,
+            filter_width,
+            |_, _| c_s_squared,
+            config,
+            dx,
+            dy,
+        );
     }
 }
 

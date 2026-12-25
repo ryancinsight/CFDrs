@@ -81,7 +81,7 @@ impl<T: RealField, const N: usize> FilterWindow<T, N> {
         }
     }
 
-    #[inline(always)]
+    #[inline]
     fn combine(&self, before: &[T; N], centre: &[T; N], after: &[T; N]) -> [T; N] {
         std::array::from_fn(|n| {
             self.centre_weight * centre[n] + self.side_weight * (before[n] + after[n])
@@ -101,29 +101,35 @@ impl<T: RealField, const N: usize> FilterWindow<T, N> {
     }
 
     /// The filtered value at the middle row.
-    #[inline(always)]
+    #[inline]
     fn at(&self, j: usize) -> [T; N] {
         self.combine(&self.rows[0][j], &self.rows[1][j], &self.rows[2][j])
     }
 }
 
-/// Second-order derivative on a uniform line of at least three nodes.
+/// Second-order derivative of both velocity components on a uniform line of at
+/// least three nodes.
 ///
 /// The one-sided forms are written with differences, so a constant has the
 /// derivative zero without rounding error.
-#[inline(always)]
-fn derivative<T: RealField>(n: usize, at: usize, spacing: T, sample: impl Fn(usize) -> T) -> T {
+#[inline]
+fn derivative<T: RealField>(
+    n: usize,
+    at: usize,
+    spacing: T,
+    sample: impl Fn(usize) -> [T; 2],
+) -> [T; 2] {
     let four = T::from_f64(4.0);
-    let difference = if at == 0 {
-        let edge = sample(0);
-        four * (sample(1) - edge) - (sample(2) - edge)
+    let scale = T::from_f64(2.0) * spacing;
+    let (edge, near, far, sign) = if at == 0 {
+        (sample(0), sample(1), sample(2), T::ONE)
     } else if at + 1 == n {
-        let edge = sample(n - 1);
-        four * (edge - sample(n - 2)) - (edge - sample(n - 3))
+        (sample(n - 1), sample(n - 2), sample(n - 3), -T::ONE)
     } else {
-        sample(at + 1) - sample(at - 1)
+        let (before, after) = (sample(at - 1), sample(at + 1));
+        return std::array::from_fn(|c| (after[c] - before[c]) / scale);
     };
-    difference / (T::from_f64(2.0) * spacing)
+    std::array::from_fn(|c| sign * (four * (near[c] - edge[c]) - (far[c] - edge[c])) / scale)
 }
 
 /// Uniform planar velocity samples, `x` index first.
@@ -145,11 +151,14 @@ impl<T: RealField> ResolvedFlow<'_, T> {
     fn resolved_fields(&self, i: usize, fields: &mut [[T; FILTERED_FIELDS]]) {
         let half = T::from_f64(0.5);
         for (j, field) in fields.iter_mut().enumerate() {
-            let along_x = |f: &[T]| derivative(self.nx, i, self.dx, |ii| f[ii * self.ny + j]);
-            let along_y = |f: &[T]| derivative(self.ny, j, self.dy, |jj| f[i * self.ny + jj]);
-            let (u, v) = (self.u[i * self.ny + j], self.v[i * self.ny + j]);
-            let (s11, s22) = (along_x(self.u), along_y(self.v));
-            let s12 = half * (along_y(self.u) + along_x(self.v));
+            let velocity = |i: usize, j: usize| {
+                let node = i * self.ny + j;
+                [self.u[node], self.v[node]]
+            };
+            let [u, v] = velocity(i, j);
+            let [s11, dv_dx] = derivative(self.nx, i, self.dx, |i| velocity(i, j));
+            let [du_dy, s22] = derivative(self.ny, j, self.dy, |j| velocity(i, j));
+            let s12 = half * (du_dy + dv_dx);
             let deviator = half * (s11 - s22);
             let trace = s11 + s22;
             let magnitude = strain_magnitude(deviator, s12, trace);
@@ -169,7 +178,7 @@ impl<T: RealField> ResolvedFlow<'_, T> {
 }
 
 /// `|S| = √(2 S_ij S_ij)` from the deviator `d`, `S₁₂` and the trace.
-#[inline(always)]
+#[inline]
 fn strain_magnitude<T: RealField>(deviator: T, s12: T, trace: T) -> T {
     let four = T::from_f64(4.0);
     NumericElement::sqrt(four * (deviator * deviator + s12 * s12) + trace * trace)
@@ -177,7 +186,7 @@ fn strain_magnitude<T: RealField>(deviator: T, s12: T, trace: T) -> T {
 
 /// `[L_ij M_ij, M_ij M_ij]`, both halved and divided by `Δ⁴`, from the filtered
 /// fields of one node.
-#[inline(always)]
+#[inline]
 fn contract<T: RealField>(filtered: &[T; FILTERED_FIELDS], inverse_filter_area: T) -> [T; 2] {
     let half = T::from_f64(0.5);
     let two = T::from_f64(2.0);
