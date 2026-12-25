@@ -17,7 +17,7 @@
 //! - Menter, F.R., Kuntz, M. & Langtry, R. (2003). Turbulence,
 //!   Heat and Mass Transfer 4:625-632.
 
-use super::blending::{blend_coefficient, compute_blending_functions, cross_diffusion};
+use super::blending::{blend_coefficient, blending_functions_at, cross_diffusion};
 use super::limiter::limit_production;
 use super::wall::wall_specific_dissipation;
 use crate::physics::turbulence::constants::{
@@ -46,12 +46,8 @@ pub struct KOmegaSSTModel<T: RealField> {
     nx: usize,
     /// Grid y-dimension.
     ny: usize,
-    /// Blending function F1 values (flat, `nx * ny`).
-    f1: Vec<T>,
     /// Blending function F2 values (flat, `nx * ny`).
     f2: Vec<T>,
-    /// Distance to the nearer wall, for the spacing of the last update.
-    wall_distance: Vec<T>,
     /// `k` before the step.
     k_previous: Vec<T>,
     /// `ω` before the step.
@@ -105,9 +101,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
         Ok(Self {
             nx,
             ny,
-            f1: vec![T::ZERO; size],
             f2: vec![T::ZERO; size],
-            wall_distance: vec![T::ZERO; size],
             k_previous: vec![T::ZERO; size],
             omega_previous: vec![T::ZERO; size],
         })
@@ -244,25 +238,6 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
         let nx = self.nx;
         let ny = self.ny;
 
-        // Wall distance (channel geometry: walls at y=0 and y=H)
-        for (j, row) in self.wall_distance.chunks_exact_mut(nx).enumerate() {
-            row.fill(T::from_f64(j.min(ny - 1 - j) as f64) * dy);
-        }
-
-        // Compute blending functions
-        compute_blending_functions(
-            &mut self.f1,
-            &mut self.f2,
-            k,
-            omega,
-            &self.wall_distance,
-            molecular_viscosity,
-            nx,
-            ny,
-            dx,
-            dy,
-        );
-
         self.k_previous.copy_from_slice(k);
         self.omega_previous.copy_from_slice(omega);
         let k_previous = &self.k_previous;
@@ -278,11 +253,40 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
         let k_min = T::from_f64(K_MIN);
         let omega_min = T::from_f64(OMEGA_MIN);
 
+        // Wall distance (channel geometry: walls at y=0 and y=H)
+        let wall_distance = |j: usize| T::from_f64(j.min(ny - 1 - j) as f64) * dy;
+
+        // F₂ on the edge of the grid. It does not depend on the cross-diffusion, whose
+        // stencil does not fit there.
+        for j in 0..ny {
+            let on_wall = j == 0 || j == ny - 1;
+            let step = if on_wall { 1 } else { (nx - 1).max(1) };
+            for i in (0..nx).step_by(step) {
+                let idx = j * nx + i;
+                (_, self.f2[idx]) = blending_functions_at(
+                    k_previous[idx],
+                    omega_previous[idx],
+                    wall_distance(j),
+                    molecular_viscosity,
+                    T::ZERO,
+                );
+            }
+        }
+
         // Update interior points
         for j in 1..ny - 1 {
+            let y = wall_distance(j);
             for i in 1..nx - 1 {
                 let idx = j * nx + i;
-                let f1 = self.f1[idx];
+                let k_node = k_previous[idx];
+                let omega_node = omega_previous[idx];
+
+                // Cross-diffusion keeps its sign; only F1 applies a floor to it.
+                let cd_kw = cross_diffusion(k_previous, omega_previous, idx, nx, ny, dx, dy);
+                let (f1, f2) =
+                    blending_functions_at(k_node, omega_node, y, molecular_viscosity, cd_kw);
+                self.f2[idx] = f2;
+
                 let beta = blend_coefficient(SST_BETA_1, SST_BETA_2, f1);
                 let gamma = blend_coefficient(SST_GAMMA_1, SST_GAMMA_2, f1);
                 let sigma_k = blend_coefficient(SST_SIGMA_K1, SST_SIGMA_K2, f1);
@@ -295,13 +299,8 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
                 let dv_dy = (velocity[idx + nx][1] - velocity[idx - nx][1]) * inverse_two_dy;
                 let strain_sq = strain_rate_squared(&[[du_dx, du_dy], [dv_dx, dv_dy]]);
 
-                let k_node = k_previous[idx];
-                let omega_node = omega_previous[idx];
-                let k_over_nu_t = inverse_time_scale(
-                    omega_node,
-                    <T as NumericElement>::sqrt(strain_sq),
-                    self.f2[idx],
-                );
+                let k_over_nu_t =
+                    inverse_time_scale(omega_node, <T as NumericElement>::sqrt(strain_sq), f2);
                 let nu_t = k_node / k_over_nu_t;
 
                 // Limited production per unit eddy viscosity, P̃/ν_t. It is finite
@@ -322,9 +321,7 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
                 let diff_k = nu_eff_k * laplacian(k_previous);
                 let diff_omega = nu_eff_omega * laplacian(omega_previous);
 
-                // Cross-diffusion, with its sign
-                let cd_term = (T::ONE - f1)
-                    * cross_diffusion(k_previous, omega_previous, idx, nx, ny, dx, dy);
+                let cd_term = (T::ONE - f1) * cd_kw;
 
                 // Advance k
                 let k_new = k_node + dt * (p_k - beta_star * k_node * omega_node + diff_k);
@@ -354,7 +351,46 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::blending::compute_blending_functions;
     use super::*;
+
+    /// `update` evaluates `F₂` node by node, with a separate pass for the edge of the
+    /// grid. Every node must hold the value of the whole-field evaluation.
+    #[test]
+    fn update_stores_f2_of_every_node() {
+        let (dx, dy, nu) = (0.02, 0.01, KinematicViscosity::from_base(1e-4));
+        for (nx, ny) in [(8, 9), (2, 6), (1, 5), (6, 2), (5, 1)] {
+            let field = |mean: f64, amplitude: f64, step: f64| -> Vec<f64> {
+                (0..nx * ny)
+                    .map(|idx| mean + amplitude * (step * idx as f64).sin())
+                    .collect()
+            };
+            let (mut k, mut omega) = (field(0.02, 0.015, 0.7), field(400.0, 250.0, 1.3));
+            let wall_distance: Vec<f64> = (0..nx * ny)
+                .map(|idx| (idx / nx).min(ny - 1 - idx / nx) as f64 * dy)
+                .collect();
+            let (mut f1, mut f2) = (vec![f64::NAN; nx * ny], vec![f64::NAN; nx * ny]);
+            compute_blending_functions(
+                &mut f1,
+                &mut f2,
+                &k,
+                &omega,
+                &wall_distance,
+                nu,
+                nx,
+                ny,
+                dx,
+                dy,
+            );
+
+            let mut model = KOmegaSSTModel::<f64>::new(nx, ny);
+            let velocity = vec![Vector2::zeros(); nx * ny];
+            model
+                .update(&mut k, &mut omega, &velocity, nu, 1e-4, dx, dy)
+                .expect("invariant: valid SST grid");
+            assert_eq!(model.f2, f2, "{nx} x {ny}");
+        }
+    }
 
     /// **Positive**: `try_new` accepts valid grid dimensions.
     #[test]
@@ -362,7 +398,6 @@ mod tests {
         let model = KOmegaSSTModel::<f64>::try_new(8, 12).expect("valid grid must succeed");
         assert_eq!(model.nx, 8);
         assert_eq!(model.ny, 12);
-        assert_eq!(model.f1.len(), 96);
         assert_eq!(model.f2.len(), 96);
     }
 

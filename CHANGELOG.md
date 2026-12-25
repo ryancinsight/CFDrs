@@ -140,9 +140,9 @@
   solvers at `t > 0` (#664).
 
 - [minor] `cfd-2d` turbulence: `KEpsilonModel::set_boundaries`,
-  `KOmegaSSTModel::eddy_viscosity_at`, `WallTreatment::friction_velocity`,
-  `wall_specific_dissipation`, `roughness_function` and `SsgConstants`
-  (#721, #724, #734).
+  `KOmegaSSTModel::eddy_viscosity_at`, `blending_functions_at`,
+  `WallTreatment::friction_velocity`, `wall_specific_dissipation`,
+  `roughness_function` and `SsgConstants` (#721, #724, #734).
 
 ### Breaking
 
@@ -151,7 +151,8 @@
   `turbulent_viscosity`, `turbulent_viscosity_with_limiter` and `update`. Pass
   `μ/ρ`, and multiply `ν_t` by `ρ` in the momentum equation.
   `turbulent_viscosity` takes the molecular viscosity, which Spalart-Allmaras
-  needs (#721).
+  needs. `compute_blending_functions` of the SST model changes in the same way,
+  and `cross_diffusion` returns the signed term without a floor (#721).
 
 - [major] `cfd-2d` wall treatment (#724, #721). `WallRoughness::rough` takes a
   `Length`, and the fields `roughness_type` and `roughness_function` are removed

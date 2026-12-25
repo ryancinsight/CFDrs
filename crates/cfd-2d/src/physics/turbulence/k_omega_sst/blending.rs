@@ -79,10 +79,47 @@ pub fn cross_diffusion<T: RealField>(
     T::from_f64(2.0) * sigma_omega2 * grad_dot / omega[idx].max_scalar(T::from_f64(OMEGA_MIN))
 }
 
+/// SST blending functions `(F₁, F₂)` at one point.
+///
+/// Both are 1 on a wall (`y = 0`).
+///
+/// # Arguments
+/// * `k`, `omega` - Turbulent kinetic energy and specific dissipation rate
+/// * `y` - Wall distance
+/// * `molecular_viscosity` - Molecular viscosity ν
+/// * `cross_diffusion` - Signed cross-diffusion, see [`cross_diffusion`]
+#[inline]
+pub fn blending_functions_at<T: RealField>(
+    k: T,
+    omega: T,
+    y: T,
+    molecular_viscosity: KinematicViscosity<T>,
+    cross_diffusion: T,
+) -> (T, T) {
+    let k = k.max_scalar(T::from_f64(K_MIN));
+    let inverse_omega_y = T::ONE / (omega.max_scalar(T::from_f64(OMEGA_MIN)) * y);
+
+    let turbulent_arg =
+        <T as NumericElement>::sqrt(k) * T::from_f64(1.0 / SST_BETA_STAR) * inverse_omega_y;
+    let viscous_arg = T::from_f64(500.0) * molecular_viscosity.into_base() * inverse_omega_y / y;
+
+    let cd_kw = cross_diffusion.max_scalar(T::from_f64(CROSS_DIFFUSION_FLOOR));
+    let cross_diffusion_arg = T::from_f64(4.0 * SST_SIGMA_OMEGA2) * k / (cd_kw * y * y);
+    let arg1 = turbulent_arg
+        .max_scalar(viscous_arg)
+        .min_scalar(cross_diffusion_arg);
+    let arg1_squared = arg1 * arg1;
+
+    let arg2 = (T::from_f64(2.0) * turbulent_arg).max_scalar(viscous_arg);
+    (
+        <T as FloatElement>::tanh(arg1_squared * arg1_squared),
+        <T as FloatElement>::tanh(arg2 * arg2),
+    )
+}
+
 /// Compute SST blending functions F1 and F2 for all grid points.
 ///
-/// F1 and F2 are stored in the provided mutable slices. Both are 1 on a wall
-/// (`y = 0`).
+/// F1 and F2 are stored in the provided mutable slices.
 pub fn compute_blending_functions<T: RealField>(
     f1: &mut [T],
     f2: &mut [T],
@@ -95,33 +132,14 @@ pub fn compute_blending_functions<T: RealField>(
     dx: T,
     dy: T,
 ) {
-    let beta_star = T::from_f64(SST_BETA_STAR);
-    let sigma_omega2 = T::from_f64(SST_SIGMA_OMEGA2);
-    let k_min = T::from_f64(K_MIN);
-    let omega_min = T::from_f64(OMEGA_MIN);
-    let floor = T::from_f64(CROSS_DIFFUSION_FLOOR);
-    let two = T::from_f64(2.0);
-    let four = T::from_f64(4.0);
-    let viscous = T::from_f64(500.0) * molecular_viscosity.into_base();
-
     for idx in 0..k.len() {
-        let y = wall_distance[idx];
-        let k_val = k[idx].max_scalar(k_min);
-        let omega_val = omega[idx].max_scalar(omega_min);
-
-        let turbulent_arg = <T as NumericElement>::sqrt(k_val) / (beta_star * omega_val * y);
-        let viscous_arg = viscous / (y * y * omega_val);
-
-        let cd_kw = cross_diffusion(k, omega, idx, nx, ny, dx, dy).max_scalar(floor);
-        let cross_diffusion_arg = four * sigma_omega2 * k_val / (cd_kw * y * y);
-        let arg1 = turbulent_arg
-            .max_scalar(viscous_arg)
-            .min_scalar(cross_diffusion_arg);
-        let arg1_squared = arg1 * arg1;
-        f1[idx] = <T as FloatElement>::tanh(arg1_squared * arg1_squared);
-
-        let arg2 = (two * turbulent_arg).max_scalar(viscous_arg);
-        f2[idx] = <T as FloatElement>::tanh(arg2 * arg2);
+        (f1[idx], f2[idx]) = blending_functions_at(
+            k[idx],
+            omega[idx],
+            wall_distance[idx],
+            molecular_viscosity,
+            cross_diffusion(k, omega, idx, nx, ny, dx, dy),
+        );
     }
 }
 
