@@ -114,23 +114,21 @@ impl<T: CfdScalar + FloatElement + Copy> MurraysLaw<T> {
     /// Compute flow-split ratio Q₁/Q₂ at a bifurcation for a given diameter ratio.
     ///
     /// For a power-law fluid with index n, assuming equal pressure drop across
-    /// both daughter branches:
+    /// both daughter branches and equal branch lengths:
     ///
     /// ```text
     /// Q₁/Q₂ = (D₁/D₂)^m    where m = (3n+1)/n
     /// ```
     ///
-    /// When `power_law_n` is `None`, the Newtonian exponent m = k is used.
+    /// `None` means a Newtonian fluid, n = 1 and m = 4 (Hagen-Poiseuille).
+    ///
+    /// The diameter-conservation exponent k does not enter: it sizes the
+    /// branches, and the pressure drop then sets their flows. The relation
+    /// Q ∝ D^k describes a network at the metabolic optimum, in which daughters
+    /// of equal length have different pressure drops unless D₁ = D₂.
     pub fn flow_split_ratio(&self, d1: T, d2: T, power_law_n: Option<f64>) -> T {
-        let m = match power_law_n {
-            Some(n) => {
-                let exponent = non_newtonian_flow_split_exponent(n);
-                <T as FloatElement>::from_f64(exponent)
-            }
-            None => self.exponent,
-        };
-        let ratio = d1 / d2;
-        <T as FloatElement>::powf(ratio, m)
+        let m = non_newtonian_flow_split_exponent(power_law_n.unwrap_or(1.0));
+        <T as FloatElement>::powf(d1 / d2, <T as FloatElement>::from_f64(m))
     }
 
     /// Calculate optimal daughter diameters for symmetric bifurcation
@@ -275,13 +273,13 @@ mod tests {
         assert_relative_eq!(ar, expected, max_relative = 1e-12);
     }
 
-    /// Flow split ratio for Newtonian: (D₁/D₂)^3, but with power_law_n=None
-    /// uses exponent k=3. D₁ = 2D₂ → ratio = 8.
+    /// Newtonian flow split under one pressure drop: Hagen-Poiseuille gives
+    /// Q ∝ D⁴, so D₁ = 2D₂ → ratio = 16.
     #[test]
     fn flow_split_newtonian_d_ratio_two() {
         let murray = MurraysLaw::<f64>::new();
         let ratio = murray.flow_split_ratio(2.0e-3, 1.0e-3, None);
-        assert_relative_eq!(ratio, 8.0, max_relative = 1e-12);
+        assert_relative_eq!(ratio, 16.0, max_relative = 1e-12);
     }
 
     /// Non-Newtonian flow split: m = (3n+1)/n. For n=0.7: m = 4.857...

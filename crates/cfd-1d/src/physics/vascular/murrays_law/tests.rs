@@ -179,11 +179,17 @@ fn test_non_newtonian_exponent_zero_panics() {
     non_newtonian_flow_split_exponent(0.0);
 }
 
+/// Equal pressure drop: Q ∝ D⁴ (Hagen-Poiseuille), not the Murray exponent k.
 #[test]
-fn test_flow_split_newtonian_matches_cubic() {
-    let murray = MurraysLaw::<f64>::new();
-    let ratio = murray.flow_split_ratio(2.0, 1.0, None);
-    assert_relative_eq!(ratio, 8.0, epsilon = 1e-10);
+fn test_flow_split_newtonian_matches_hagen_poiseuille() {
+    for murray in [
+        MurraysLaw::<f64>::new(),
+        MurraysLaw::turbulent(),
+        MurraysLaw::area_preserving(),
+    ] {
+        let ratio = murray.flow_split_ratio(2.0, 1.0, None);
+        assert_relative_eq!(ratio, 16.0, epsilon = 1e-10);
+    }
 }
 
 #[test]

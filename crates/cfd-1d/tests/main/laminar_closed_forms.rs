@@ -10,6 +10,7 @@ use aequitas::systems::si::quantities::{
 };
 use cfd_1d::domain::channel::{Channel, ChannelGeometry, CrossSection};
 use cfd_1d::domain::junctions::branching::{ThreeWayBranchJunction, TwoWayBranchJunction};
+use cfd_1d::physics::vascular::murrays_law::MurraysLaw;
 use cfd_1d::physics::vascular::womersley::{WomersleyFlow, WomersleyProfile};
 use cfd_core::physics::fluid::ConstantPropertyFluid;
 use cfd_core::physics::fluid::blood::CassonBlood;
@@ -190,6 +191,32 @@ fn womersley_impedance_is_pressure_over_the_profile_flow_rate() {
             expected,
             max_relative = 1e-12
         );
+    }
+}
+
+// ── Murray's law ────────────────────────────────────────────────────────────
+
+/// Two equal-length tubes under one pressure drop carry `Q ∝ 1/R_HP ∝ D⁴`,
+/// whatever exponent sized their diameters.
+#[test]
+fn newtonian_flow_split_follows_hagen_poiseuille() {
+    let hagen_poiseuille = |d: f64| 128.0 * MU * LENGTH / (PI * d.powi(4));
+    let (d1, d2) = (1.3e-3, 0.7e-3);
+    let expected = hagen_poiseuille(d2) / hagen_poiseuille(d1);
+    for law in [
+        MurraysLaw::<f64>::new(),
+        MurraysLaw::turbulent(),
+        MurraysLaw::area_preserving(),
+        MurraysLaw::with_exponent(2.33),
+    ] {
+        let newtonian = law.flow_split_ratio(d1, d2, None);
+        assert_relative_eq!(newtonian, expected, max_relative = 1e-13);
+        assert_eq!(newtonian, law.flow_split_ratio(d1, d2, Some(1.0)));
+        // Continuous in the power-law index at the Newtonian point.
+        for n in [1.0 - 1e-9, 1.0 + 1e-9] {
+            let power_law = law.flow_split_ratio(d1, d2, Some(n));
+            assert_relative_eq!(power_law, expected, max_relative = 1e-8);
+        }
     }
 }
 
