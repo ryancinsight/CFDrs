@@ -8,15 +8,15 @@
 //! The Vreman model computes SGS viscosity as:
 //!
 //! ```math
-//! ν_SGS = C_V √(B_β / α_ij α_ij) Δ²
+//! ν_SGS = C_V √(B_β / α_ij α_ij)
 //! ```
 //!
 //! where:
 //! - C_V is the Vreman constant (typically 0.07-0.1)
 //! - Δ is the filter width
-//! - α_ij is the velocity gradient tensor
+//! - α_ij = ∂u_j/∂x_i is the velocity gradient tensor
 //! - B_β = β₁₁β₂₂ - β₁₂² + β₁₁β₃₃ - β₁₃² + β₂₂β₃₃ - β₂₃²
-//! - β_ij = Δ² α_mi α_mj
+//! - β_ij = Δ² α_mi α_mj, which brings in the filter width as Δ²
 //!
 //! ## Key Advantages over Smagorinsky
 //!
@@ -25,21 +25,16 @@
 //! 3. **Transitional Flow Handling**: Better performance in transitional regimes
 //! 4. **Mathematical Consistency**: Based on tensor invariants rather than magnitude
 //!
-//! ## Implementation Details
+//! ## Planar flow
 //!
-//! The model computes the B_β invariant:
-//!
-//! ```math
-//! B_β = β₁₁β₂₂ - β₁₂² + β₁₁β₃₃ - β₁₃² + β₂₂β₃₃ - β₂₃²
-//! ```
-//!
-//! where β_ij = Δ² Σ_k α_ki α_kj
-//!
-//! The SGS viscosity is then:
+//! A planar gradient has no third row or column, so `β₁₃ = β₂₃ = β₃₃ = 0` and
 //!
 //! ```math
-//! ν_SGS = C_V √(max(B_β, 0) / α_ij α_ij) Δ²
+//! B_β = β₁₁β₂₂ - β₁₂² = Δ⁴ det(α)²,   ν_SGS = C_V Δ² |det α| / √(α_ij α_ij)
 //! ```
+//!
+//! The viscosity is zero in pure shear and is not zero in solid rotation, as for
+//! the three-dimensional model on the same flow.
 //!
 //! ## Literature Compliance
 //!
@@ -50,10 +45,7 @@
 //!
 //! ## Numerical Stability
 //!
-//! The model includes safeguards:
-//! - B_β is clamped to non-negative values to prevent numerical instability
-//! - α_ij α_ij is checked to avoid division by zero
-//! - Natural damping in strain-dominated regions
+//! The planar form needs no clipping: B_β is a square. A zero gradient gives zero.
 //!
 //! # Theorem
 //! The turbulence model must satisfy the realizability conditions for the Reynolds stress tensor.
@@ -161,52 +153,21 @@ impl<T: RealField + Copy> VremanModel<T> {
             return T::ZERO;
         }
 
-        // Compute α_ij α_ij (square of Frobenius norm of velocity gradient)
-        let mut alpha_squared = T::ZERO;
-        for i in 0..2 {
-            for j in 0..2 {
-                let val = velocity_gradient[[i, j]];
-                alpha_squared += val * val;
-            }
-        }
-
-        // Avoid division by zero
-        if alpha_squared <= T::from_f64(1e-12) {
+        let g = velocity_gradient;
+        let norm = NumericElement::sqrt(
+            g[[0, 0]] * g[[0, 0]]
+                + g[[0, 1]] * g[[0, 1]]
+                + g[[1, 0]] * g[[1, 0]]
+                + g[[1, 1]] * g[[1, 1]],
+        );
+        if norm <= T::ZERO {
             return T::ZERO;
         }
 
-        // Compute β_ij = Δ² Σ_k α_ki α_kj
+        // √B_β = Δ² |det α|. β carries the only factor Δ².
+        let determinant = g[[0, 0]] * g[[1, 1]] - g[[0, 1]] * g[[1, 0]];
         let delta_squared = self.config.filter_width * self.config.filter_width;
-        let mut beta = Array2::zeros([2, 2]);
-
-        for i in 0..2 {
-            for j in 0..2 {
-                let mut sum = T::ZERO;
-                for k in 0..2 {
-                    sum += velocity_gradient[[k, i]] * velocity_gradient[[k, j]];
-                }
-                beta[[i, j]] = delta_squared * sum;
-            }
-        }
-
-        // Compute B_β for 2D flow
-        // For 2D LES, assume isotropy in spanwise direction: β_33 = (β_11 + β_22)/2
-        // B_β = β₁₁β₂₂ - β₁₂² + β₁₁β₃₃ + β₂₂β₃₃
-        let b11 = beta[[0, 0]];
-        let b12 = beta[[0, 1]];
-        let b22 = beta[[1, 1]];
-        let b33 = (b11 + b22) * T::from_f64(0.5); // Isotropic assumption
-
-        let b_beta = b11 * b22 - b12 * b12 + b11 * b33 + b22 * b33;
-
-        // Clamp to non-negative to ensure numerical stability
-        let b_beta_clamped = if b_beta > T::ZERO { b_beta } else { T::ZERO };
-
-        // Compute ν_SGS = C_V √(B_β / α_ij α_ij) Δ²
-        let ratio = b_beta_clamped / alpha_squared;
-        let sqrt_ratio = NumericElement::sqrt(ratio);
-
-        self.config.c_v * sqrt_ratio * delta_squared
+        self.config.c_v * delta_squared * NumericElement::abs(determinant) / norm
     }
 
     /// Get model configuration
@@ -231,8 +192,8 @@ impl<T: RealField + Copy> VremanModel<T> {
     /// # Errors
     ///
     /// Returns [`Error::InvalidConfiguration`] when `filter_width` is
-    /// non-finite or non-positive (the Vreman formula divides by
-    /// `filter_width^3`).
+    /// non-finite or non-positive (the viscosity is proportional to
+    /// `filter_width^2`).
     pub fn try_set_filter_width(&mut self, filter_width: T) -> Result<()> {
         if !filter_width.is_finite() || filter_width <= T::ZERO {
             return Err(Error::InvalidConfiguration(format!(
@@ -306,6 +267,8 @@ mod tests {
         assert_eq!(stress[[1, 1]], 0.0);
     }
 
+    /// Vreman's operator is zero in pure shear. This test used to require a
+    /// positive value, which came from an invented `β₃₃ = (β₁₁ + β₂₂)/2`.
     #[test]
     fn test_vreman_simple_shear() {
         let model = VremanModel::<f64>::new();
@@ -315,21 +278,9 @@ mod tests {
         let mut velocity_gradient = zero_gradient();
         velocity_gradient[[0, 1]] = 1.0; // ∂u/∂y = γ = 1
 
-        let nu_sgs = model.sgs_viscosity(&velocity_gradient);
-        assert!(
-            nu_sgs > 0.0,
-            "SGS viscosity should be positive for shear flow"
-        );
-
+        assert_eq!(model.sgs_viscosity(&velocity_gradient), 0.0);
         let stress = model.sgs_stress(&velocity_gradient);
-        // For simple shear, S_12 = S_21 = 0.5γ
-        // τ_12 = τ_21 = -2 ν_SGS S_12 = -ν_SGS γ
-        assert!(stress[[0, 1]] < 0.0, "Shear stress should be negative");
-        assert_eq!(
-            stress[[0, 1]],
-            stress[[1, 0]],
-            "Stress tensor should be symmetric"
-        );
+        assert!(stress.iter().all(|&value| value == 0.0));
     }
 
     #[test]

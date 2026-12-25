@@ -1,220 +1,330 @@
-//! Dynamic Smagorinsky procedure implementation
+//! Dynamic Smagorinsky procedure (Germano et al. 1991, Lilly 1992).
 //!
-//! Implements Germano's dynamic procedure for computing the Smagorinsky
-//! constant locally based on resolved scales.
+//! # Germano identity
 //!
-//! The dynamic procedure solves: C_s^2 = <L_ij * M_ij> / <M_ij * M_ij>
-//! where L_ij is the Leonard tensor and M_ij is the resolved stress tensor.
+//! Let `Δ` be the grid filter and `^` a test filter of width `αΔ`. The resolved
+//! stress between the two filters follows from the velocity alone:
 //!
-//! References:
-//! - Germano, M., et al. (1991). A dynamic subgrid-scale eddy viscosity model.
-//!   Physics of Fluids A, 3(7), 1760-1765.
-//! - Lilly, D. K. (1992). A proposed modification of the Germano subgrid-scale
-//!   closure method. Physics of Fluids A, 4(3), 633-635.
+//! ```text
+//! L_ij = (u_i u_j)^ − û_i û_j
+//! ```
 //!
-//! # Theorem
-//! The turbulence model must satisfy the realizability conditions for the Reynolds stress tensor.
+//! The Smagorinsky model `τ_ij − τ_kk δ_ij/n = −2 C_s² Δ² |S| S_ij`, applied at
+//! both filter levels with one coefficient, predicts the same tensor:
 //!
-//! **Proof sketch**:
-//! For any turbulent flow, the Reynolds stress tensor $\tau_{ij} = -\rho \overline{u_i^\prime u_j^\prime}$
-//! must be positive semi-definite. This requires that the turbulent kinetic energy $k \ge 0$
-//! and the normal stresses $\overline{u_i^\prime u_i^\prime} \ge 0$. The implemented model
-//! enforces these constraints either through exact transport equations or bounded eddy-viscosity
-//! formulations, ensuring physical realizability and numerical stability.
+//! ```text
+//! L_ij − L_kk δ_ij/n = C_s² M_ij,   M_ij = 2Δ² [ (|S| S_ij)^ − α² |Ŝ| Ŝ_ij ]
+//! ```
+//!
+//! Lilly's least-squares solution contracts both sides with `M_ij`:
+//!
+//! ```text
+//! C_s² = <L_ij M_ij> / <M_ij M_ij>
+//! ```
+//!
+//! `C_s²` is dimensionless, does not change under a Galilean transformation, and
+//! is zero in parallel shear. The stored field holds `C_s²`, not `C_s`: the
+//! viscosity is `ν_sgs = C_s² Δ² |S|`.
+//!
+//! # Discrete choices
+//!
+//! - **Planar flow.** The tensors are 2×2 and the deviator removes `L_kk/2`. A
+//!   planar field has no vortex stretching, so where the resolved flow transfers
+//!   energy to larger scales the ratio is negative and is clipped to zero.
+//! - **Test filter.** Simpson weights `(1, 4, 1)/6` along each axis. Their second
+//!   moment, `h²/3`, is that of a top-hat of width `2h` (`(2h)²/12`), so `α = 2`
+//!   holds by construction. An equal-weight three-point box has the second moment
+//!   of a top-hat of width `√8 h` and would need `α = √8`.
+//! - **Averaging.** `<·>` is one more application of the test filter, so the
+//!   coefficient is local. No direction has to be homogeneous.
+//! - **Bounds.** `0 ≤ C_s ≤ 0.23`: no negative viscosity, and no spikes where
+//!   `M_ij` is close to zero.
+//! - **Domain edge.** The stencil fits interior nodes only. An edge node takes the
+//!   value of the nearest interior node.
+//!
+//! # References
+//!
+//! - Germano, M., Piomelli, U., Moin, P. & Cabot, W.H. (1991). A dynamic
+//!   subgrid-scale eddy viscosity model. *Physics of Fluids A* 3(7), 1760-1765.
+//! - Lilly, D.K. (1992). A proposed modification of the Germano subgrid-scale
+//!   closure method. *Physics of Fluids A* 4(3), 633-635.
+//! - ANSYS Fluent Theory Guide, "Dynamic Smagorinsky-Lilly Model": test filter of
+//!   twice the grid width, both contractions averaged with the test filter, and
+//!   the default bounds 0 and 0.23.
 
+use eunomia::{NumericElement, RealField};
 use leto::Array2;
+use std::borrow::Cow;
 
-/// Dynamic Smagorinsky procedure for computing the Smagorinsky constant
+/// Upper bound of `C_s`.
+const MAX_SMAGORINSKY_COEFFICIENT: f64 = 0.23;
+
+/// Fields that pass through the test filter; see [`ResolvedFlow::resolved_fields`].
+const FILTERED_FIELDS: usize = 9;
+
+/// Rows of the last three `x` positions, already filtered along `y`.
 ///
-/// This implementation follows the Germano identity and uses proper test filtering
-/// to compute the Leonard tensor and resolved stress tensor.
-/// Update dynamic Smagorinsky constant using Germano's procedure
-///
-/// This implements the full dynamic procedure with proper test filtering,
-/// Leonard tensor computation, and least squares solution for C_s^2.
-///
-/// # Arguments
-/// * `dynamic_constant` - Matrix to store the computed C_s^2 values
-/// * `velocity_u` - x-velocity field
-/// * `velocity_v` - y-velocity field
-/// * `dx`, `dy` - grid spacing
-///
-/// # Algorithm
-/// 1. Apply test filter to velocity field (α = 2)
-/// 2. Compute Leonard tensor L_ij = <û_i û_j> - <û>_i <û>_j
-/// 3. Compute resolved stress M_ij = |Ŝ| * |Ŝ| - α^2 * |S| * |S|
-/// 4. Solve C_s^2 = <L_ij * M_ij> / <M_ij * M_ij> (with averaging)
-pub fn update_dynamic_constant(
-    dynamic_constant: &mut Array2<f64>,
-    velocity_u: &Array2<f64>,
-    velocity_v: &Array2<f64>,
-    dx: f64,
-    dy: f64,
-) {
-    let nx = velocity_u.shape()[0];
-    let ny = velocity_u.shape()[1];
+/// The test filter is a product of two three-point filters, so three rows are all
+/// the state it needs and no full-size filtered field is stored.
+struct FilterWindow<T, const N: usize> {
+    rows: [Vec<[T; N]>; 3],
+    side_weight: T,
+    centre_weight: T,
+}
 
-    // Test filter ratio (α = 2 is standard for dynamic procedure)
-    let alpha = 2.0;
-
-    // Apply test filtering to velocity fields
-    let u_filtered = apply_box_filter(velocity_u, alpha as usize);
-    let v_filtered = apply_box_filter(velocity_v, alpha as usize);
-
-    // Compute grid-filtered strain rate magnitude |S|
-    let strain_grid = compute_strain_rate_magnitude(velocity_u, velocity_v, dx, dy);
-
-    // Compute test-filtered strain rate magnitude |Ŝ|
-    let strain_test = compute_strain_rate_magnitude(&u_filtered, &v_filtered, dx, dy);
-
-    // Compute Leonard tensor and resolved stress for averaging
-    let mut numerator_sum = 0.0;
-    let mut denominator_sum = 0.0;
-    let mut point_count = 0;
-
-    // Use interior region for averaging (avoid boundary effects from filtering)
-    let margin = 4; // Wider margin for test filtering accuracy
-    for i in margin..(nx - margin) {
-        for j in margin..(ny - margin) {
-            // Compute Leonard tensor L_11 = <û û> - <û><û>
-            let leonard_11 = compute_leonard_tensor_component(
-                velocity_u,
-                velocity_v,
-                &u_filtered,
-                &v_filtered,
-                i,
-                j,
-                dx,
-                dy,
-            );
-
-            // Compute resolved stress M_11 = |Ŝ|² - α²|S|²
-            let strain_grid_sq = strain_grid[[i, j]] * strain_grid[[i, j]];
-            let strain_test_sq = strain_test[[i, j]] * strain_test[[i, j]];
-            let resolved_stress_11 = strain_test_sq - alpha * alpha * strain_grid_sq;
-
-            // Accumulate for least squares solution
-            numerator_sum += leonard_11 * resolved_stress_11;
-            denominator_sum += resolved_stress_11 * resolved_stress_11;
-            point_count += 1;
+impl<T: RealField, const N: usize> FilterWindow<T, N> {
+    fn new(ny: usize) -> Self {
+        Self {
+            rows: std::array::from_fn(|_| vec![[T::ZERO; N]; ny]),
+            side_weight: T::from_f64(1.0 / 6.0),
+            centre_weight: T::from_f64(2.0 / 3.0),
         }
     }
 
-    // Solve for C_s² using least squares: C_s² = <L_ij M_ij> / <M_ij M_ij>
-    let c_s_squared = if point_count > 0 && denominator_sum > 1e-12 {
-        (numerator_sum / denominator_sum).clamp(0.0, 1.0) // Clip to reasonable range
+    #[inline]
+    fn combine(&self, before: &[T; N], centre: &[T; N], after: &[T; N]) -> [T; N] {
+        std::array::from_fn(|n| {
+            self.centre_weight * centre[n] + self.side_weight * (before[n] + after[n])
+        })
+    }
+
+    /// Drops the oldest row and appends `row`, filtered along `y`.
+    ///
+    /// The first and last entries have no complete stencil and are left unset.
+    fn push(&mut self, row: &[[T; N]]) {
+        self.rows.rotate_left(1);
+        let mut newest = std::mem::take(&mut self.rows[2]);
+        for (filtered, stencil) in newest[1..].iter_mut().zip(row.windows(3)) {
+            *filtered = self.combine(&stencil[0], &stencil[1], &stencil[2]);
+        }
+        self.rows[2] = newest;
+    }
+
+    /// The filtered value at the middle row.
+    #[inline]
+    fn at(&self, j: usize) -> [T; N] {
+        self.combine(&self.rows[0][j], &self.rows[1][j], &self.rows[2][j])
+    }
+}
+
+/// Second-order derivative of both velocity components on a uniform line of at
+/// least three nodes.
+///
+/// The one-sided forms are written with differences, so a constant has the
+/// derivative zero without rounding error.
+#[inline]
+fn derivative<T: RealField>(
+    n: usize,
+    at: usize,
+    spacing: T,
+    sample: impl Fn(usize) -> [T; 2],
+) -> [T; 2] {
+    let four = T::from_f64(4.0);
+    let scale = T::from_f64(2.0) * spacing;
+    let (edge, near, far, sign) = if at == 0 {
+        (sample(0), sample(1), sample(2), T::ONE)
+    } else if at + 1 == n {
+        (sample(n - 1), sample(n - 2), sample(n - 3), -T::ONE)
     } else {
-        0.1 // Default fallback value
+        let (before, after) = (sample(at - 1), sample(at + 1));
+        return std::array::from_fn(|c| (after[c] - before[c]) / scale);
     };
+    std::array::from_fn(|c| sign * (four * (near[c] - edge[c]) - (far[c] - edge[c])) / scale)
+}
 
-    // Apply smoothing to avoid oscillations (common in dynamic procedures)
-    let current_avg = dynamic_constant.iter().sum::<f64>() / (nx * ny) as f64;
-    let smoothing_factor = 0.1; // Gradual update
-    let smoothed_c_s_squared =
-        current_avg * (1.0 - smoothing_factor) + c_s_squared * smoothing_factor;
+/// Uniform planar velocity samples, `x` index first.
+struct ResolvedFlow<'a, T> {
+    u: &'a [T],
+    v: &'a [T],
+    nx: usize,
+    ny: usize,
+    dx: T,
+    dy: T,
+}
 
-    // Set constant value across domain (homogeneous assumption)
-    // Advanced implementations could use local C_s values
-    for i in 0..nx {
-        for j in 0..ny {
-            dynamic_constant[[i, j]] = smoothed_c_s_squared;
+impl<T: RealField> ResolvedFlow<'_, T> {
+    /// Evaluates every field that the identity filters, along row `i`.
+    ///
+    /// With `d = (S₁₁ − S₂₂)/2` and `t = S₁₁ + S₂₂` the entries are
+    /// `[u, v, (u² − v²)/2, uv, d, S₁₂, t, |S|d, |S|S₁₂]`. The deviator of a
+    /// symmetric 2×2 tensor has two components, so `L` and `M` need no more.
+    fn resolved_fields(&self, i: usize, fields: &mut [[T; FILTERED_FIELDS]]) {
+        let half = T::from_f64(0.5);
+        for (j, field) in fields.iter_mut().enumerate() {
+            let velocity = |i: usize, j: usize| {
+                let node = i * self.ny + j;
+                [self.u[node], self.v[node]]
+            };
+            let [u, v] = velocity(i, j);
+            let [s11, dv_dx] = derivative(self.nx, i, self.dx, |i| velocity(i, j));
+            let [du_dy, s22] = derivative(self.ny, j, self.dy, |j| velocity(i, j));
+            let s12 = half * (du_dy + dv_dx);
+            let deviator = half * (s11 - s22);
+            let trace = s11 + s22;
+            let magnitude = strain_magnitude(deviator, s12, trace);
+            *field = [
+                u,
+                v,
+                half * (u * u - v * v),
+                u * v,
+                deviator,
+                s12,
+                trace,
+                magnitude * deviator,
+                magnitude * s12,
+            ];
         }
     }
 }
 
-/// Apply box filter for test filtering in dynamic procedure
+/// `|S| = √(2 S_ij S_ij)` from the deviator `d`, `S₁₂` and the trace.
+#[inline]
+fn strain_magnitude<T: RealField>(deviator: T, s12: T, trace: T) -> T {
+    let four = T::from_f64(4.0);
+    NumericElement::sqrt(four * (deviator * deviator + s12 * s12) + trace * trace)
+}
+
+/// `[L_ij M_ij, M_ij M_ij]`, both halved and divided by `Δ⁴`, from the filtered
+/// fields of one node.
+#[inline]
+fn contract<T: RealField>(filtered: &[T; FILTERED_FIELDS], inverse_filter_area: T) -> [T; 2] {
+    let half = T::from_f64(0.5);
+    let two = T::from_f64(2.0);
+    let alpha_squared = T::from_f64(4.0);
+    let [
+        u,
+        v,
+        uu_vv,
+        uv,
+        deviator,
+        s12,
+        trace,
+        magnitude_deviator,
+        magnitude_s12,
+    ] = *filtered;
+
+    let l_deviator = (uu_vv - half * (u * u - v * v)) * inverse_filter_area;
+    let l12 = (uv - u * v) * inverse_filter_area;
+    let scale = alpha_squared * strain_magnitude(deviator, s12, trace);
+    let m_deviator = two * (magnitude_deviator - scale * deviator);
+    let m12 = two * (magnitude_s12 - scale * s12);
+    [
+        l_deviator * m_deviator + l12 * m12,
+        m_deviator * m_deviator + m12 * m12,
+    ]
+}
+
+/// Computes the dynamic coefficient `C_s²` at every node.
 ///
-/// Uses a simple box filter with the specified width for test filtering.
-/// The filter width is determined by the test filter ratio α.
+/// `coefficient_squared` is overwritten: the coefficient depends on the present
+/// velocity only. See the [module documentation](self) for the filter, the
+/// averaging and the bounds.
+///
+/// Fewer than three nodes along an axis leave no node with a complete test
+/// filter; the field is then left as it is.
 ///
 /// # Arguments
-/// * `field` - Input field to filter
-/// * `filter_width` - Width of the box filter (typically 2 for α=2)
-fn apply_box_filter(field: &Array2<f64>, filter_width: usize) -> Array2<f64> {
-    let nx = field.shape()[0];
-    let ny = field.shape()[1];
-    let mut filtered = Array2::zeros([nx, ny]);
+/// * `coefficient_squared` - receives `C_s²`
+/// * `velocity_u`, `velocity_v` - velocity components, `x` index first
+/// * `dx`, `dy` - grid spacing; the grid filter width is `√(dx·dy)`
+///
+/// # Panics
+/// Panics if the three fields do not have the same shape.
+pub fn update_dynamic_constant<T: RealField>(
+    coefficient_squared: &mut Array2<T>,
+    velocity_u: &Array2<T>,
+    velocity_v: &Array2<T>,
+    dx: T,
+    dy: T,
+) {
+    let [nx, ny] = velocity_u.shape();
+    assert!(
+        velocity_v.shape() == [nx, ny] && coefficient_squared.shape() == [nx, ny],
+        "dynamic Smagorinsky fields must have one shape: u {:?}, v {:?}, coefficient {:?}",
+        velocity_u.shape(),
+        velocity_v.shape(),
+        coefficient_squared.shape()
+    );
+    if nx < 3 || ny < 3 {
+        return;
+    }
 
-    let hw = filter_width / 2; // Half width
+    let (u, v) = (row_major(velocity_u), row_major(velocity_v));
+    let flow = ResolvedFlow {
+        u: &u,
+        v: &v,
+        nx,
+        ny,
+        dx,
+        dy,
+    };
+    let inverse_filter_area = T::ONE / (dx * dy);
+    let upper = T::from_f64(MAX_SMAGORINSKY_COEFFICIENT * MAX_SMAGORINSKY_COEFFICIENT);
 
-    for i in 0..nx {
+    let mut fields = vec![[T::ZERO; FILTERED_FIELDS]; ny];
+    let mut filtered = FilterWindow::<T, FILTERED_FIELDS>::new(ny);
+    let mut contractions = vec![[T::ZERO; 2]; ny];
+    let mut averaged = FilterWindow::<T, 2>::new(ny);
+
+    let mut store = |i: usize, averaged: &FilterWindow<T, 2>| {
         for j in 0..ny {
-            let mut sum = 0.0;
-            let mut count = 0;
-
-            // Apply box filter over filter_width x filter_width neighborhood
-            for di in -(hw as isize)..=(hw as isize) {
-                for dj in -(hw as isize)..=(hw as isize) {
-                    let ii = i as isize + di;
-                    let jj = j as isize + dj;
-
-                    if ii >= 0 && ii < nx as isize && jj >= 0 && jj < ny as isize {
-                        sum += field[[ii as usize, jj as usize]];
-                        count += 1;
-                    }
-                }
-            }
-
-            filtered[[i, j]] = if count > 0 {
-                sum / f64::from(count)
+            let [lm, mm] = averaged.at(j.clamp(1, ny - 2));
+            // M = 0 only without strain, where the viscosity is zero anyway.
+            coefficient_squared[[i, j]] = if mm > T::ZERO {
+                (lm / mm).max_scalar(T::ZERO).min_scalar(upper)
             } else {
-                field[[i, j]]
+                T::ZERO
             };
         }
+    };
+
+    for i in 0..nx {
+        flow.resolved_fields(i, &mut fields);
+        filtered.push(&fields);
+        if i < 2 {
+            continue;
+        }
+        // Row i − 1 is now interior to the test filter.
+        for j in 1..ny - 1 {
+            contractions[j] = contract(&filtered.at(j), inverse_filter_area);
+        }
+        // The average replicates the outermost interior nodes.
+        contractions[0] = contractions[1];
+        contractions[ny - 1] = contractions[ny - 2];
+        if i == 2 {
+            averaged.push(&contractions);
+        }
+        averaged.push(&contractions);
+        if i > 2 {
+            store(i - 2, &averaged);
+        }
+        if i == 3 {
+            store(0, &averaged);
+        }
     }
-
-    filtered
+    averaged.push(&contractions);
+    store(nx - 2, &averaged);
+    store(nx - 1, &averaged);
+    if nx == 3 {
+        store(0, &averaged);
+    }
 }
 
-/// Compute strain rate magnitude |S| = sqrt(2*S_ij*S_ij)
-///
-/// This is the same function used in the Smagorinsky model.
-fn compute_strain_rate_magnitude(
-    velocity_u: &Array2<f64>,
-    velocity_v: &Array2<f64>,
-    dx: f64,
-    dy: f64,
-) -> Array2<f64> {
-    use super::strain::compute_strain_rate_magnitude;
-    compute_strain_rate_magnitude(velocity_u, velocity_v, dx, dy)
+/// The elements in row-major order, borrowed when they are stored that way.
+fn row_major<T: RealField>(field: &Array2<T>) -> Cow<'_, [T]> {
+    field.as_slice().map_or_else(
+        || Cow::Owned(field.iter().copied().collect()),
+        Cow::Borrowed,
+    )
 }
 
-/// Compute Leonard tensor component L_ij
-///
-/// The Leonard tensor is defined as:
-/// L_ij = <û_i û_j> - <û>_i <û>_j
-///
-/// where < > denotes test filtering, û are the grid-filtered velocities,
-/// and <û> are the test-filtered velocities.
-///
-/// For the dynamic procedure, we use the (1,1) component of the Leonard tensor.
-fn compute_leonard_tensor_component(
-    u_grid: &Array2<f64>,  // Grid-filtered u velocity
-    _v_grid: &Array2<f64>, // Grid-filtered v velocity
-    u_test: &Array2<f64>,  // Test-filtered u velocity
-    _v_test: &Array2<f64>, // Test-filtered v velocity
-    i: usize,
-    j: usize,
-    _dx: f64,
-    _dy: f64,
-) -> f64 {
-    // For the dynamic Smagorinsky procedure, we typically use L_11 = <û û> - <û><û>
-    // This represents the subgrid-scale stress component
-
-    // Grid-filtered velocity products
-    let uu_grid = u_grid[[i, j]] * u_grid[[i, j]];
-
-    // Test-filtered velocities (already filtered)
-    let u_test_filtered = u_test[[i, j]];
-
-    // Leonard tensor: L_11 = <û û> - <û><û>
-    // In discrete form: L_11 ≈ û² - (û_test)²
-    uu_grid - u_test_filtered * u_test_filtered
-}
-
-/// Initialize dynamic constant field
-pub fn initialize_dynamic_constant(nx: usize, ny: usize, initial_value: f64) -> Array2<f64> {
-    Array2::from_elem([nx, ny], initial_value)
+/// Initialize the `C_s²` field with one value.
+pub fn initialize_dynamic_constant<T: RealField>(
+    nx: usize,
+    ny: usize,
+    coefficient_squared: T,
+) -> Array2<T> {
+    Array2::from_elem([nx, ny], coefficient_squared)
 }
 
 #[cfg(test)]
@@ -249,37 +359,64 @@ mod tests {
         }
     }
 
+    /// Parallel shear has `L_ij M_ij = 0`, so one update replaces any earlier value
+    /// by zero. This test used to require a positive average, which came from a
+    /// 90% share of the previous field.
     #[test]
     fn test_dynamic_constant_update() {
         let (velocity_u, velocity_v) = create_test_velocity_fields(10, 10);
-        let mut dynamic_constant = initialize_dynamic_constant(10, 10, 0.1);
+        let mut coefficient_squared = initialize_dynamic_constant(10, 10, 0.1);
 
-        let _initial_avg = dynamic_constant.iter().sum::<f64>() / 100.0;
+        update_dynamic_constant(&mut coefficient_squared, &velocity_u, &velocity_v, 0.1, 0.1);
 
-        update_dynamic_constant(&mut dynamic_constant, &velocity_u, &velocity_v, 0.1, 0.1);
-
-        let final_avg = dynamic_constant.iter().sum::<f64>() / 100.0;
-
-        // The update should change the constant (exact value depends on implementation)
-        // Just verify it's still reasonable
-        assert!(final_avg > 0.0);
-        assert!(final_avg < 1.0);
+        assert!(coefficient_squared.iter().all(|&value| value == 0.0));
     }
 
     #[test]
     fn test_dynamic_constant_bounds() {
-        let (velocity_u, velocity_v) = create_test_velocity_fields(20, 20);
-        let mut dynamic_constant = initialize_dynamic_constant(20, 20, 0.1);
+        let velocity_u = Array2::from_shape_fn([20, 20], |[i, j]| ((i * 7 + j * 3) % 11) as f64);
+        let velocity_v = Array2::from_shape_fn([20, 20], |[i, j]| ((i * 5 + j * 9) % 13) as f64);
+        let mut coefficient_squared = initialize_dynamic_constant(20, 20, 0.1);
+        update_dynamic_constant(&mut coefficient_squared, &velocity_u, &velocity_v, 0.1, 0.1);
 
-        // Run multiple updates to test stability
-        for _ in 0..5 {
-            update_dynamic_constant(&mut dynamic_constant, &velocity_u, &velocity_v, 0.1, 0.1);
+        let bounds = 0.0..=MAX_SMAGORINSKY_COEFFICIENT * MAX_SMAGORINSKY_COEFFICIENT;
+        assert!(
+            coefficient_squared
+                .iter()
+                .all(|value| bounds.contains(value))
+        );
+        let first = coefficient_squared.clone();
+        update_dynamic_constant(&mut coefficient_squared, &velocity_u, &velocity_v, 0.1, 0.1);
+        // No memory of the previous field.
+        assert!(coefficient_squared.iter().eq(first.iter()));
+    }
+
+    /// Second moments of the filter weights fix the filter ratio: a top-hat of
+    /// width `W` has the second moment `W²/12`.
+    #[test]
+    fn test_filter_has_twice_the_grid_width() {
+        let window = FilterWindow::<f64, 1>::new(3);
+        let total = window.centre_weight + 2.0 * window.side_weight;
+        let second_moment = 2.0 * window.side_weight;
+        assert_relative_eq!(total, 1.0, epsilon = 1e-15);
+        assert_relative_eq!((12.0 * second_moment).sqrt(), 2.0, epsilon = 1e-15);
+    }
+
+    #[test]
+    fn test_smallest_grids() {
+        // Three nodes give one interior node, whose value covers the field.
+        let velocity_u = Array2::from_shape_fn([3, 3], |[i, _]| -(i as f64));
+        let velocity_v = Array2::zeros([3, 3]);
+        let mut coefficient_squared = initialize_dynamic_constant(3, 3, 0.5);
+        update_dynamic_constant(&mut coefficient_squared, &velocity_u, &velocity_v, 1.0, 1.0);
+        for &value in coefficient_squared.iter() {
+            assert_relative_eq!(value, 1.0 / (18.0 * 2.0_f64.sqrt()), epsilon = 1e-15);
         }
 
-        // Check that all values remain within reasonable bounds
-        for &val in dynamic_constant.iter() {
-            assert!(val >= 0.0);
-            assert!(val <= 0.3); // Upper bound from implementation
-        }
+        // Two nodes along an axis leave the field alone.
+        let velocity = Array2::zeros([2, 5]);
+        let mut coefficient_squared = initialize_dynamic_constant(2, 5, 0.01);
+        update_dynamic_constant(&mut coefficient_squared, &velocity, &velocity, 1.0, 1.0);
+        assert!(coefficient_squared.iter().all(|&value| value == 0.01));
     }
 }

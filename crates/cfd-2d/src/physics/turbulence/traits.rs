@@ -89,6 +89,9 @@ pub trait TurbulenceModel<T: RealField> {
 }
 
 /// Trait for LES/DES turbulence models (Smagorinsky LES, Detached Eddy Simulation)
+///
+/// Every viscosity in this trait is kinematic [m²/s], in and out. A momentum
+/// equation in conservative form multiplies the result by the density.
 pub trait LESTurbulenceModel {
     /// Update turbulence model with flow field data
     ///
@@ -97,7 +100,7 @@ pub trait LESTurbulenceModel {
     /// * `velocity_v` - y-velocity field
     /// * `pressure` - pressure field
     /// * `density` - fluid density
-    /// * `viscosity` - molecular viscosity
+    /// * `viscosity` - molecular kinematic viscosity ν [m²/s]
     /// * `dt` - time step
     /// * `dx`, `dy` - grid spacing
     fn update(
@@ -112,10 +115,11 @@ pub trait LESTurbulenceModel {
         dy: f64,
     ) -> cfd_core::error::Result<()>;
 
-    /// Get total viscosity (molecular + turbulent) at a grid point
+    /// Get the total kinematic viscosity ν + ν_t [m²/s] at a grid point
     fn get_viscosity(&self, i: usize, j: usize) -> f64;
 
-    /// Get turbulent viscosity field
+    /// Get the turbulent kinematic viscosity field ν_t [m²/s], without the
+    /// molecular part
     fn get_turbulent_viscosity_field(&self) -> &Array2<f64>;
 
     /// Get turbulent kinetic energy at a grid point.

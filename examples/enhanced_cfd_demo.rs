@@ -100,7 +100,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("📊 SGS Viscosity Comparison:");
     println!("   Vreman: ν_sgs = {:.6}", nu_vreman);
-    println!("   Sigma:  ν_sgs = {:.6}", nu_sigma);
+    println!(
+        "   Sigma:  ν_sgs = {:.6} (the σ-model is zero in every planar flow)",
+        nu_sigma
+    );
 
     // Demonstrate MILES applicability
     let reynolds = 100000.0;
