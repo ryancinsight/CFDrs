@@ -200,17 +200,16 @@ impl<T: RealField> KEpsilonModel<T> {
         self.boundaries = boundaries;
     }
 
-    /// Apply boundary conditions using the boundary condition system.
+    /// Apply the conditions of [`Self::set_boundaries`] on the grid of `manager`.
     pub(crate) fn apply_boundary_conditions(
         &self,
+        manager: &TurbulenceBoundaryManager<T>,
         k: &mut [T],
         epsilon: &mut [T],
         velocity: &[Vector2<T>],
         molecular_viscosity: KinematicViscosity<T>,
-        dx: T,
-        dy: T,
     ) {
-        TurbulenceBoundaryManager::new(self.nx, self.ny, dx, dy).apply_k_epsilon_boundaries(
+        manager.apply_k_epsilon_boundaries(
             k,
             epsilon,
             velocity,
@@ -259,6 +258,8 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
         dx: T,
         dy: T,
     ) -> Result<()> {
+        // A spacing that is not positive and finite leaves the fields as they are.
+        let manager = TurbulenceBoundaryManager::try_new(self.nx, self.ny, dx, dy)?;
         let nu = molecular_viscosity.into_base();
         let nx = self.nx;
         let ny = self.ny;
@@ -346,7 +347,7 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
         }
 
         // Apply boundary conditions
-        self.apply_boundary_conditions(k, epsilon, velocity, molecular_viscosity, dx, dy);
+        self.apply_boundary_conditions(&manager, k, epsilon, velocity, molecular_viscosity);
 
         Ok(())
     }

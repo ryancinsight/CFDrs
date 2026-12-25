@@ -1,6 +1,8 @@
 use super::kato_launder;
 use super::model::KEpsilonModel;
-use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryCondition;
+use crate::physics::turbulence::boundary_conditions::{
+    TurbulenceBoundaryCondition, TurbulenceBoundaryManager,
+};
 use crate::physics::turbulence::constants::{
     C_MU, C1_EPSILON, C2_EPSILON, EPSILON_MIN, REALIZABLE_A0, SIGMA_EPSILON, SIGMA_K,
 };
@@ -109,7 +111,8 @@ fn test_apply_boundary_conditions_enforces_positivity() {
     let mut epsilon = vec![-2.0; 25];
 
     let at_rest = vec![Vector2::zeros(); 25];
-    model.apply_boundary_conditions(&mut k, &mut epsilon, &at_rest, viscosity(1e-5), 0.1, 0.1);
+    let manager = TurbulenceBoundaryManager::new(5, 5, 0.1, 0.1);
+    model.apply_boundary_conditions(&manager, &mut k, &mut epsilon, &at_rest, viscosity(1e-5));
 
     for &val in &k {
         assert!(val >= 0.0);
@@ -126,7 +129,8 @@ fn test_apply_boundary_conditions_wall_values() {
     let mut epsilon = vec![1.0; 25];
 
     let at_rest = vec![Vector2::zeros(); 25];
-    model.apply_boundary_conditions(&mut k, &mut epsilon, &at_rest, viscosity(1e-5), 0.1, 0.1);
+    let manager = TurbulenceBoundaryManager::new(5, 5, 0.1, 0.1);
+    model.apply_boundary_conditions(&manager, &mut k, &mut epsilon, &at_rest, viscosity(1e-5));
 
     // Bottom wall (j=0)
     for i in 0..5 {
@@ -186,6 +190,28 @@ fn test_boundaries_other_than_walls() {
         assert_relative_eq!(epsilon[j * 6], epsilon_inlet, epsilon = 1e-14);
         assert_eq!(k[j * 6 + 5], k[j * 6 + 4]);
         assert_eq!(epsilon[j * 6 + 5], epsilon[j * 6 + 4]);
+    }
+}
+
+#[test]
+fn test_update_rejects_an_invalid_spacing() {
+    let mut model = KEpsilonModel::<f64>::new(5, 5);
+    let velocity = vec![Vector2::new(1.0, 0.0); 25];
+    for (dx, dy) in [(0.0, 0.1), (0.1, -0.1), (f64::NAN, 0.1)] {
+        let mut k = vec![0.1; 25];
+        let mut epsilon = vec![0.2; 25];
+        let result = model.update(
+            &mut k,
+            &mut epsilon,
+            &velocity,
+            viscosity(1e-5),
+            1e-3,
+            dx,
+            dy,
+        );
+        assert!(result.is_err());
+        assert!(k.iter().all(|&value| value == 0.1));
+        assert!(epsilon.iter().all(|&value| value == 0.2));
     }
 }
 
@@ -312,12 +338,11 @@ fn test_k_epsilon_mms_validation() {
     }
 
     model.apply_boundary_conditions(
+        &TurbulenceBoundaryManager::new(nx, ny, dx, dy),
         &mut k_field,
         &mut epsilon_field,
         &vec![Vector2::zeros(); nx * ny],
         viscosity(1e-5),
-        dx,
-        dy,
     );
 
     let initial_k_sum: f64 = k_field.iter().sum();
@@ -568,12 +593,11 @@ fn test_grid_size_independence() {
         let mut epsilon_field = vec![1.0; n * n];
 
         model.apply_boundary_conditions(
+            &TurbulenceBoundaryManager::new(n, n, dx, dy),
             &mut k_field,
             &mut epsilon_field,
             &vec![Vector2::zeros(); n * n],
             viscosity(1e-5),
-            dx,
-            dy,
         );
 
         let velocity = vec![Vector2::new(0.0, 0.0); n * n];
