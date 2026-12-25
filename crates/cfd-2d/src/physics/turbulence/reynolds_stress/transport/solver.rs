@@ -207,7 +207,7 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         Ok(())
     }
 
-    /// Optimised pressure-strain dispatch (no Option fields, inlined anisotropy).
+    /// Pressure-strain dispatch for one set of point values.
     fn pressure_strain_optimized(
         &self,
         xx: T,
@@ -216,7 +216,7 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         k: T,
         epsilon: T,
         strain_rate: &[[T; 2]; 2],
-        _rotation_rate: &[[T; 2]; 2],
+        rotation_rate: &[[T; 2]; 2],
         i: usize,
         j: usize,
     ) -> T {
@@ -252,31 +252,36 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
                 i,
                 j,
             ),
-            PressureStrainModel::SSG => pressure_strain_ssg(
-                self.c1,
-                self.c1_star,
-                self.c2,
-                self.c3,
-                self.c3_star,
-                self.c4,
-                self.c5,
-                a_xx,
-                a_xy,
-                a_yy,
-                k,
-                epsilon,
-                s11,
-                s12,
-                s22,
-                T::ZERO,
-                T::ZERO,
-                i,
-                j,
-            ),
+            PressureStrainModel::SSG => {
+                // The SSG constants belong to b_ij = a_ij / 2.
+                let half = Self::c(0.5);
+                let ssg = &self.ssg;
+                pressure_strain_ssg(
+                    ssg.c1,
+                    ssg.c1_star,
+                    ssg.c2,
+                    ssg.c3,
+                    ssg.c3_star,
+                    ssg.c4,
+                    ssg.c5,
+                    half * a_xx,
+                    half * a_xy,
+                    half * a_yy,
+                    k,
+                    epsilon,
+                    s11,
+                    s12,
+                    s22,
+                    rotation_rate[0][1],
+                    rotation_rate[1][0],
+                    i,
+                    j,
+                )
+            }
         }
     }
 
-    /// Pressure-strain dispatch for the standard (non-optimised) path.
+    /// Pressure-strain term `Φ_ij` at grid point `(x, y)`, as in the time step.
     pub fn pressure_strain_term(
         &self,
         rs: &ReynoldsStressTensor<T>,
@@ -287,68 +292,17 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         x: usize,
         y: usize,
     ) -> T {
-        let k = rs.k[[x, y]];
-        let epsilon = rs.epsilon[[x, y]];
-        let xx = rs.xx[[x, y]];
-        let xy = rs.xy[[x, y]];
-        let yy = rs.yy[[x, y]];
-
-        if epsilon <= T::ZERO || k <= T::ZERO {
-            return T::ZERO;
-        }
-
-        let two_thirds = Self::c(2.0 / 3.0);
-        let time_scale = k / epsilon;
-        let a_xx = xx / k - two_thirds;
-        let a_xy = xy / k;
-        let a_yy = yy / k - two_thirds;
-
-        let s11 = strain_rate[0][0];
-        let s12 = strain_rate[0][1];
-        let s22 = strain_rate[1][1];
-        let w12 = rotation_rate[0][1];
-        let w21 = rotation_rate[1][0];
-
-        match self.pressure_strain_model {
-            PressureStrainModel::LinearReturnToIsotropy => {
-                pressure_strain_linear(self.c1, a_xx, a_xy, a_yy, epsilon, k, i, j)
-            }
-            PressureStrainModel::Quadratic => pressure_strain_quadratic(
-                self.c1,
-                self.c1_star,
-                self.c2_star,
-                a_xx,
-                a_xy,
-                a_yy,
-                time_scale,
-                s11,
-                s12,
-                s22,
-                i,
-                j,
-            ),
-            PressureStrainModel::SSG => pressure_strain_ssg(
-                self.c1,
-                self.c1_star,
-                self.c2,
-                self.c3,
-                self.c3_star,
-                self.c4,
-                self.c5,
-                a_xx,
-                a_xy,
-                a_yy,
-                k,
-                epsilon,
-                s11,
-                s12,
-                s22,
-                w12,
-                w21,
-                i,
-                j,
-            ),
-        }
+        self.pressure_strain_optimized(
+            rs.xx[[x, y]],
+            rs.xy[[x, y]],
+            rs.yy[[x, y]],
+            rs.k[[x, y]],
+            rs.epsilon[[x, y]],
+            strain_rate,
+            rotation_rate,
+            i,
+            j,
+        )
     }
 
     /// Optimised dissipation rate update.

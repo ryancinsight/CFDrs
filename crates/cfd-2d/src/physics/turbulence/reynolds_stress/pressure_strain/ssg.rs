@@ -1,11 +1,20 @@
 //! Full SSG (Speziale-Sarkar-Gatski, 1991) pressure-strain model.
 //!
 //! ### Theorem: SSG Full Pressure-Strain
+//! ```text
 //! Φ_ij = − (C₁ ε + C₁* P) b_ij
-//!         + C₂ ε (b_ik b_kj − 1/3 II_b δ_ij)
-//!         + (C₃ − C₃* √II_b) k S_ij
-//!         + C₄ k (b_ik S_kj + b_jk S_ki − 2/3 b_kl S_kl δ_ij)
-//!         + C₅ k (b_ik W_kj − W_ik b_kj)
+//!        + C₂ ε (b_ik b_kj − 1/3 II_b δ_ij)
+//!        + (C₃ − C₃* √II_b) k S_ij
+//!        + C₄ k (b_ik S_jk + b_jk S_ik − 2/3 b_kl S_kl δ_ij)
+//!        + C₅ k (b_ik W_jk + b_jk W_ik)
+//! ```
+//!
+//! with `b_ij = <u_i u_j>/(2k) − δ_ij/3`, `S_ij = (∂U_i/∂x_j + ∂U_j/∂x_i)/2` and
+//! `W_ij = (∂U_i/∂x_j − ∂U_j/∂x_i)/2`. The constants in [`SsgConstants`] belong to
+//! this `b_ij`. For `a_ij = 2b_ij` they have other values.
+//!
+//! `W` is antisymmetric, so the last term is `−C₅ k (bW − Wb)_ij`. With the
+//! opposite sign homogeneous shear has no realizable equilibrium.
 //!
 //! **Reference**: Speziale, Sarkar & Gatski, J. Fluid Mech. 227:245-272 (1991).
 
@@ -15,7 +24,48 @@ fn c<T: RealField + Copy>(v: f64) -> T {
     T::from_f64(v)
 }
 
+/// Constants of the SSG model for `b_ij = <u_i u_j>/(2k) − δ_ij/3`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SsgConstants<T> {
+    /// Slow return to isotropy, `C₁`.
+    pub c1: T,
+    /// Production part of the return to isotropy, `C₁*`.
+    pub c1_star: T,
+    /// Quadratic slow term, `C₂`.
+    pub c2: T,
+    /// Isotropic rapid term, `C₃`.
+    pub c3: T,
+    /// Anisotropy correction of the isotropic rapid term, `C₃*`.
+    pub c3_star: T,
+    /// Strain coupling, `C₄`.
+    pub c4: T,
+    /// Rotation coupling, `C₅`.
+    pub c5: T,
+}
+
+impl<T: RealField> Default for SsgConstants<T> {
+    fn default() -> Self {
+        Self {
+            c1: T::from_f64(3.4),
+            c1_star: T::from_f64(1.8),
+            c2: T::from_f64(4.2),
+            c3: T::from_f64(0.8),
+            c3_star: T::from_f64(1.3),
+            c4: T::from_f64(1.25),
+            c5: T::from_f64(0.4),
+        }
+    }
+}
+
 /// Compute `Φ_ij` for the full SSG pressure-strain model.
+///
+/// # Arguments
+/// * `c1` … `c5` — model constants, see [`SsgConstants`]
+/// * `a_xx`, `a_xy`, `a_yy` — anisotropy `b_ij = <u_i u_j>/(2k) − δ_ij/3`
+/// * `k`, `epsilon` — turbulent kinetic energy and its dissipation rate
+/// * `s11`, `s12`, `s22` — mean strain rate
+/// * `w12`, `w21` — mean rotation rate `W_ij = (∂U_i/∂x_j − ∂U_j/∂x_i)/2`
+/// * `i`, `j` — tensor index pair
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn pressure_strain_ssg<T: RealField + Copy>(
@@ -64,7 +114,7 @@ pub fn pressure_strain_ssg<T: RealField + Copy>(
             let m_xx = c::<T>(2.0) * (a_xx * s11 + a_xy * s12);
             let b_colon_s = a_xx * s11 + a_yy * s22 + c::<T>(2.0) * a_xy * s12;
             let t4 = c4_coeff * (m_xx - two_thirds * b_colon_s);
-            let t5 = c5_coeff * c::<T>(2.0) * a_xy * w21;
+            let t5 = c5_coeff * c::<T>(2.0) * a_xy * w12;
             t1 + t2 + t3 + t4 + t5
         }
         (0, 1) | (1, 0) => {
@@ -75,7 +125,7 @@ pub fn pressure_strain_ssg<T: RealField + Copy>(
             let m_xy = a_xx * s12 + a_xy * s22 + a_xy * s11 + a_yy * s12;
             let b_colon_s = a_xx * s11 + a_yy * s22 + c::<T>(2.0) * a_xy * s12;
             let t4 = c4_coeff * (m_xy - two_thirds * b_colon_s * T::ZERO); // δ_xy = 0
-            let t5 = c5_coeff * (a_xx * w12 + a_yy * w21);
+            let t5 = c5_coeff * (a_xx * w21 + a_yy * w12);
             t1 + t2 + t3 + t4 + t5
         }
         (1, 1) => {
@@ -86,7 +136,7 @@ pub fn pressure_strain_ssg<T: RealField + Copy>(
             let m_yy = c::<T>(2.0) * (a_xy * s12 + a_yy * s22);
             let b_colon_s = a_xx * s11 + a_yy * s22 + c::<T>(2.0) * a_xy * s12;
             let t4 = c4_coeff * (m_yy - two_thirds * b_colon_s);
-            let t5 = c5_coeff * c::<T>(2.0) * a_xy * w12;
+            let t5 = c5_coeff * c::<T>(2.0) * a_xy * w21;
             t1 + t2 + t3 + t4 + t5
         }
         _ => T::ZERO,
