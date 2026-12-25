@@ -4,9 +4,18 @@
 //! Verifies correctness of the channel solver's flow regime classification
 //! and Poiseuille number (shape factor) mathematics via the `FlowRegime` API.
 //!
-//! These tests operate on the public surface only: `FlowRegime`, `KN_SLIP_MIN`.
+//! These tests operate on the public surface only: `FlowRegime`, `KN_SLIP_MIN`
+//! and `Channel`.
 
+use aequitas::systems::si::quantities::{
+    DynamicViscosity, Length, MassDensity, SpecificHeatCapacity, ThermalConductivity,
+    ThermodynamicTemperature, Velocity,
+};
+use cfd_1d::domain::channel::{Channel, ChannelGeometry, CrossSection};
 use cfd_1d::{FlowRegime, KN_SLIP_MIN};
+use cfd_core::physics::fluid::ConstantPropertyFluid;
+use cfd_core::test_support::assert_rejects;
+use eunomia::assert_relative_eq;
 
 // =========================================================================
 // Regime Classification Tests
@@ -167,46 +176,145 @@ fn test_shah_london_monotone_increasing_in_ar() {
 }
 
 // =========================================================================
-// Beskok-Karniadakis Slip Correction Tests
+// Maxwell Slip Flow Tests
 // =========================================================================
 
-/// Beskok-Karniadakis formula: R_slip = R_lam / (1 + 4*Kn).
+const AIR_TEMPERATURE: f64 = 300.0;
+
+/// Air at 300 K and 1 atm: `ρ = p/(RT)`, `c = √(γRT)`, `c_p = γR/(γ − 1)` with
+/// `R = 287.05 J/(kg·K)` and `γ = 1.4`.
+fn air_300k() -> ConstantPropertyFluid<f64> {
+    ConstantPropertyFluid::new(
+        "air".to_string(),
+        MassDensity::from_base(1.176_624_281_484_062),
+        DynamicViscosity::from_base(1.846e-5),
+        SpecificHeatCapacity::from_base(1004.675),
+        ThermalConductivity::from_base(0.0263),
+        Velocity::from_base(347.218_951_095_702_7),
+    )
+}
+
+/// `λ = (μ/p)·√(πRT/2)` of [`air_300k`], from the pressure and temperature
+/// instead of the speed of sound.
+const AIR_MEAN_FREE_PATH: f64 = 67.006_113_053_9e-9;
+
+/// `(shape, C_s)` with `Q/Q₀ = 1 + C_s·Kn` and `Kn = λ/D_h`.
 ///
-/// We verify this mathematically since the physical channel is not public.
+/// Tube and plates: `u_wall = λ ∂u/∂n` gives `1 + 4λ/R` and `1 + 6λ/h`.
+/// Rectangles: slope at `Kn = 0` of the slip-flow series of Ebert & Sparrow
+/// (1965), evaluated in SciPy. Ellipse: `(μD_h/(GQ₀)) ∮ (∂u₀/∂n)² ds` by
+/// quadrature.
+fn slip_references(size: f64) -> [(CrossSection<f64>, f64); 7] {
+    let rectangle = |width: f64, height: f64| CrossSection::Rectangular {
+        width: Length::from_base(width * size),
+        height: Length::from_base(height * size),
+    };
+    [
+        (
+            CrossSection::Circular {
+                diameter: Length::from_base(size),
+            },
+            8.0,
+        ),
+        (rectangle(1.0e8, 1.0), 12.0),
+        (rectangle(1.0, 1.0), 8.0),
+        (rectangle(2.0, 1.0), 8.737_414_2),
+        (rectangle(1.0, 4.0), 9.951_168_4),
+        (rectangle(10.0, 1.0), 11.052_590_7),
+        (
+            CrossSection::Elliptical {
+                major_axis: Length::from_base(2.0 * size),
+                minor_axis: Length::from_base(size),
+            },
+            8.767_263_744_8,
+        ),
+    ]
+}
+
+fn channel(cross_section: CrossSection<f64>) -> Channel<f64> {
+    let mut geometry = ChannelGeometry::circular(1.0e-3, 1.0, 0.0);
+    geometry.cross_section = cross_section;
+    let mut channel = Channel::new(geometry);
+    channel.flow_state.reynolds_number = Some(0.1);
+    channel
+}
+
+/// Slip flow through the public resistance API at a prescribed `Kn = λ/D_h`:
+/// `Kn = 0.05` divides the resistance by 1.4 in a tube and by 1.6 between
+/// plates.
 #[test]
-fn test_beskok_karniadakis_formula_correctness() {
-    // At Kn = 0: correction = 1.0
-    let correction = |kn: f64| 1.0 / (1.0 + 4.0 * kn);
-    assert!(
-        (correction(0.0) - 1.0).abs() < 1e-15,
-        "Kn=0 must give factor=1"
-    );
+fn slip_flow_resistance_follows_the_maxwell_solution() {
+    let air = air_300k();
+    let temperature = ThermodynamicTemperature::from_base(AIR_TEMPERATURE);
+    for (i, (unit_shape, slip_coefficient)) in slip_references(1.0).into_iter().enumerate() {
+        let unit_diameter = channel(unit_shape).geometry.hydraulic_diameter();
+        for kn in [0.002, 0.01, 0.05, 0.09] {
+            let size = AIR_MEAN_FREE_PATH / (kn * unit_diameter.into_base());
+            let mut duct = channel(slip_references(size)[i].0.clone());
+            let slip = duct
+                .calculate_resistance_at(&air, temperature)
+                .expect("slip flow");
+            assert_eq!(duct.flow_state.flow_regime, FlowRegime::SlipFlow);
+            let actual_kn = duct.flow_state.knudsen_number.expect("Knudsen number");
+            assert_relative_eq!(actual_kn, kn, max_relative = 1e-11);
 
-    // At Kn = 0.05: correction = 1/1.2
-    let c = correction(0.05);
-    assert!((c - 1.0 / 1.2).abs() < 1e-15, "Kn=0.05 must give 1/1.2");
-
-    // At Kn = 0.1: correction = 1/1.4
-    let c2 = correction(0.1);
-    assert!((c2 - 1.0 / 1.4).abs() < 1e-15, "Kn=0.1 must give 1/1.4");
-
-    // Correction must be < 1 for all Kn > 0 → R_slip < R_lam
-    for kn in [0.001, 0.01, 0.05, 0.1] {
-        assert!(correction(kn) < 1.0, "Slip factor at Kn={kn} should be < 1");
+            let no_slip = duct.laminar_resistance(&air).expect("no slip");
+            assert_relative_eq!(
+                no_slip / slip,
+                1.0 + slip_coefficient * kn,
+                max_relative = 1e-7
+            );
+        }
     }
 }
 
-/// Slip correction factor is strictly decreasing in Kn.
+/// `λ` of air is 67 nm, helium (`γ = 5/3`) checks the monatomic limit, and the
+/// default state (288.15 K) stays within 1% for air at room temperature.
 #[test]
-fn test_slip_factor_decreasing_in_kn() {
-    let correction = |kn: f64| 1.0 / (1.0 + 4.0 * kn);
-    let kns = [0.001_f64, 0.005, 0.01, 0.05, 0.1];
-    for i in 1..kns.len() {
-        assert!(
-            correction(kns[i]) < correction(kns[i - 1]),
-            "Slip factor must decrease: f({}) > f({})",
-            kns[i - 1],
-            kns[i]
-        );
+fn mean_free_path_follows_kinetic_theory() {
+    let diameter = 1.0e-6;
+    let mean_free_path = |fluid: &ConstantPropertyFluid<f64>, temperature: Option<f64>| {
+        let mut tube = channel(CrossSection::Circular {
+            diameter: Length::from_base(diameter),
+        });
+        match temperature {
+            Some(t) => tube.calculate_resistance_at(fluid, ThermodynamicTemperature::from_base(t)),
+            None => tube.calculate_resistance(fluid),
+        }
+        .expect("slip flow");
+        tube.flow_state.knudsen_number.expect("Knudsen number") * diameter
+    };
+
+    let air = air_300k();
+    let at_state = mean_free_path(&air, Some(AIR_TEMPERATURE));
+    assert_relative_eq!(at_state / AIR_MEAN_FREE_PATH, 1.0, max_relative = 1e-11);
+    let at_default = mean_free_path(&air, None);
+    assert_relative_eq!(at_default / AIR_MEAN_FREE_PATH, 1.0, max_relative = 0.01);
+
+    let (gas_constant, temperature, pressure) = (2077.1_f64, 293.15_f64, 2.0e4_f64);
+    let viscosity = 1.96e-5;
+    let rt = gas_constant * temperature;
+    let helium = ConstantPropertyFluid::new(
+        "helium".to_string(),
+        MassDensity::from_base(pressure / rt),
+        DynamicViscosity::from_base(viscosity),
+        SpecificHeatCapacity::from_base(2.5 * gas_constant),
+        ThermalConductivity::from_base(0.15),
+        Velocity::from_base((5.0 / 3.0 * rt).sqrt()),
+    );
+    let expected = viscosity / pressure * (std::f64::consts::FRAC_PI_2 * rt).sqrt();
+    let actual = mean_free_path(&helium, Some(temperature));
+    assert_relative_eq!(actual / expected, 1.0, max_relative = 1e-12);
+}
+
+#[test]
+fn resistance_at_a_nonpositive_temperature_is_rejected() {
+    for temperature in [0.0, -1.0, f64::NAN] {
+        let mut tube = channel(CrossSection::Circular {
+            diameter: Length::from_base(1.0e-6),
+        });
+        let temperature = ThermodynamicTemperature::from_base(temperature);
+        let result = tube.calculate_resistance_at(&air_300k(), temperature);
+        assert_rejects(&result, "Temperature");
     }
 }

@@ -23,13 +23,25 @@
 //! ΔP = f · (L / D_h) · (ρ ū² / 2),   R = ΔP / Q
 //! ```
 //!
-//! # Theorem: Knudsen Slip Correction (Beskok-Karniadakis 1999)
+//! # Theorem: Maxwell Slip Correction
 //!
-//! For `0.001 ≤ Kn ≤ 0.1`:
+//! For `0.001 ≤ Kn ≤ 0.1` with `Kn = λ/D_h`, the first-order wall condition
+//! `u = λ ∂u/∂n` (tangential momentum accommodation coefficient `σ_v = 1`) gives
 //! ```text
-//! R_slip = R_laminar / (1 + 4 · Kn · σ_v)
+//! R_slip = R_laminar / (1 + C_s · Kn)
 //! ```
-//! where `σ_v ≈ 1.0` is the tangential momentum accommodation coefficient (TMAC).
+//! with `C_s = 8` for a circular tube and 12 for parallel plates; the
+//! `shape_factors` module derives `C_s` for the other cross-sections. The factor
+//! `1 + 4·Kn` of Beskok & Karniadakis (1999) is the same tube result with their
+//! `Kn = λ/R`.
+//!
+//! # Theorem: Mean Free Path
+//!
+//! The Chapman-Enskog viscosity of a hard-sphere gas defines
+//! `λ = (μ/p)·√(πRT/2)`. With `p = ρRT`, `c² = γRT` and `c_p = γR/(γ − 1)`:
+//! ```text
+//! λ = μ·√(πγ/2)/(ρc),   γ = 1 + c²/(c_p·T)
+//! ```
 //!
 //! # References
 //! - White, F. M. (2011). *Fluid Mechanics*, 7th ed., §6.4.
@@ -38,18 +50,22 @@
 //! - Beskok, A. & Karniadakis, G. E. (1999). Microscale Thermophys. Eng. 3(1), 43–77.
 //! - Schlichting, H. (1979). *Boundary-Layer Theory*, 7th ed.
 
+use super::shape_factors::slip_coefficient;
 use crate::domain::channel::flow::{Channel, FlowRegime, FlowState, NumericalParameters};
 use crate::domain::channel::geometry::ChannelGeometry;
 use crate::physics::resistance::models::{DarcyWeisbachModel, FlowConditions, ResistanceModel};
-use aequitas::systems::si::quantities::{Dimensionless, Velocity};
+use aequitas::systems::si::quantities::{
+    Dimensionless, Length, ThermodynamicTemperature, Velocity,
+};
 use cfd_core::CfdScalar;
 use cfd_core::conversion::SafeFromF64;
-use cfd_core::error::Result;
+use cfd_core::error::{Error, Result};
 use cfd_core::physics::constants::physics::dimensionless::reynolds::{
     PIPE_LAMINAR_MAX, PIPE_TURBULENT_MIN,
 };
+use cfd_core::physics::constants::physics::thermo::T_STANDARD;
 use cfd_core::physics::fluid::{ConstantFluid, ConstantPropertyFluid};
-use eunomia::FloatElement;
+use eunomia::{FloatElement, NumericElement};
 
 impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
     /// Create a new channel with geometry.
@@ -77,10 +93,40 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
     /// Dispatches to the appropriate resistance model based on the current
     /// flow regime (Stokes, laminar, transitional, turbulent, or slip).
     ///
+    /// The fluid properties are taken to hold at the standard temperature
+    /// (288.15 K), the default of the resistance models' `FlowConditions`. Only
+    /// the mean free path of a gas depends on it; use
+    /// [`Self::calculate_resistance_at`] for a gas at another temperature.
+    ///
     /// # Errors
     /// Returns an error if flow state calculation or resistance computation fails.
     pub fn calculate_resistance(&mut self, fluid: &ConstantPropertyFluid<T>) -> Result<T> {
-        self.update_flow_state(fluid)?;
+        let standard = ThermodynamicTemperature::from_base(T::from_f64_or_one(T_STANDARD));
+        self.calculate_resistance_at(fluid, standard)
+    }
+
+    /// Calculate hydraulic resistance for fluid properties that hold at
+    /// `temperature`.
+    ///
+    /// The temperature fixes the heat-capacity ratio of a gas and with it the
+    /// mean free path that enters the Knudsen number.
+    ///
+    /// # Errors
+    /// Returns an error if the temperature is not positive or the resistance
+    /// computation fails.
+    pub fn calculate_resistance_at(
+        &mut self,
+        fluid: &ConstantPropertyFluid<T>,
+        temperature: ThermodynamicTemperature<T>,
+    ) -> Result<T> {
+        // False for NaN as well.
+        let is_positive = temperature.into_base() > T::ZERO;
+        if !is_positive {
+            return Err(Error::InvalidInput(
+                "Temperature must be positive".to_string(),
+            ));
+        }
+        self.update_flow_state(fluid, temperature)?;
 
         match self.flow_state.flow_regime {
             FlowRegime::Stokes => self.stokes_resistance(fluid),
@@ -93,18 +139,16 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
 
     /// Update flow state based on current conditions.
     ///
-    /// Computes Knudsen number via Chapman-Enskog mean free path (White 2006, §1.7):
-    /// ```text
-    /// λ = μ · √(π/2) / (ρ · c)   \[m]
-    /// Kn = λ / D_h
-    /// ```
-    fn update_flow_state(&mut self, fluid: &ConstantPropertyFluid<T>) -> Result<()> {
+    /// Computes the Knudsen number `Kn = λ / D_h` from [`mean_free_path`].
+    fn update_flow_state(
+        &mut self,
+        fluid: &ConstantPropertyFluid<T>,
+        temperature: ThermodynamicTemperature<T>,
+    ) -> Result<()> {
         let dh = self.geometry.hydraulic_diameter().into_base();
 
         let kn_opt = if dh > T::ZERO {
-            let sqrt_half_pi = T::from_f64_or_one(std::f64::consts::FRAC_PI_2.sqrt());
-            let lam = fluid.dynamic_viscosity().into_base() * sqrt_half_pi
-                / (fluid.density().into_base() * fluid.speed_of_sound().into_base());
+            let lam = mean_free_path(fluid, temperature).into_base();
             if lam > T::ZERO { Some(lam / dh) } else { None }
         } else {
             None
@@ -207,16 +251,38 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
             .map(aequitas::Quantity::into_base)
     }
 
-    /// Slip flow resistance (Beskok-Karniadakis 1999).
+    /// Slip flow resistance (first-order Maxwell slip).
     ///
     /// ## Theorem
-    /// `R_slip = R_laminar / (1 + 4 · Kn · σ_v)`, `σ_v = 1`.
+    /// `R_slip = R_laminar / (1 + C_s · Kn)`, `Kn = λ/D_h`, `σ_v = 1`.
     fn slip_flow_resistance(&self, fluid: &ConstantPropertyFluid<T>) -> Result<T> {
         let r_laminar = self.laminar_resistance(fluid)?;
         let kn = self.flow_state.knudsen_number.unwrap_or(T::ZERO);
-        let four = T::ONE + T::ONE + T::ONE + T::ONE;
-        Ok(r_laminar / (T::ONE + four * kn))
+        let slip = slip_coefficient(&self.geometry.cross_section);
+        Ok(r_laminar / (T::ONE + slip * kn))
     }
+}
+
+/// Mean free path `λ = μ·√(πγ/2)/(ρc)` of a gas whose properties hold at
+/// `temperature`.
+///
+/// The ideal-gas identity `γ = 1 + c²/(c_p·T)` recovers the heat-capacity ratio
+/// from the fluid. It is capped at the monatomic value 5/3, the largest that a
+/// gas can have. A liquid is not an ideal gas and has no mean free path; the
+/// expression then only yields a length of about a nanometre, which keeps
+/// `Kn < 0.001` down to `D_h` of about a micrometre.
+fn mean_free_path<T: CfdScalar>(
+    fluid: &ConstantPropertyFluid<T>,
+    temperature: ThermodynamicTemperature<T>,
+) -> Length<T> {
+    let from = <T as FloatElement>::from_f64;
+    let sound_speed = fluid.speed_of_sound().into_base();
+    let enthalpy = fluid.specific_heat().into_base() * temperature.into_base();
+    let gamma = (T::ONE + sound_speed * sound_speed / enthalpy).min(from(5.0 / 3.0));
+    let root = <T as NumericElement>::sqrt(from(std::f64::consts::FRAC_PI_2) * gamma);
+    Length::from_base(
+        fluid.dynamic_viscosity().into_base() * root / (fluid.density().into_base() * sound_speed),
+    )
 }
 
 #[cfg(test)]
@@ -293,15 +359,15 @@ mod tests {
         assert_relative_eq!(r_stokes, r_laminar, max_relative = 1e-15);
     }
 
-    /// Slip flow correction: R_slip = R_lam / (1 + 4·Kn).
-    /// For Kn=0.01: R_slip = R_lam / 1.04.
+    /// Maxwell slip in a tube: `u_wall = λ ∂u/∂n` adds `4λ/R = 8λ/D` to `Q/Q₀`.
+    /// For Kn=0.01: R_slip = R_lam / 1.08.
     #[test]
     fn slip_flow_reduces_resistance() {
         let mut chan = circular_channel(1e-3, 0.01);
         chan.flow_state.knudsen_number = Some(0.01);
         let r_slip = chan.slip_flow_resistance(&water()).expect("expected value");
         let r_laminar = chan.laminar_resistance(&water()).expect("expected value");
-        let expected = r_laminar / (1.0 + 4.0 * 0.01);
+        let expected = r_laminar / 1.08;
         assert_relative_eq!(r_slip, expected, max_relative = 1e-12);
     }
 

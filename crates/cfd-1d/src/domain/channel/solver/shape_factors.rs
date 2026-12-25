@@ -39,11 +39,43 @@
 //! models. Trapezoids use the rectangle of equal mean width (Muzychka &
 //! Yovanovich 2002).
 //!
+//! # Theorem: First-Order Slip Coefficient
+//!
+//! Let `u₀` be the no-slip velocity, `Q₀` its flow rate and `n` the inward wall
+//! normal. For the Maxwell condition `u = λ ∂u/∂n` with full accommodation,
+//! Green's second identity gives the flow rate to first order in `λ`:
+//!
+//! ```text
+//! Q/Q₀ = 1 + C_s·Kn,   Kn = λ/D_h,   C_s = (μ D_h/(G Q₀)) ∮ (∂u₀/∂n)² ds
+//! ```
+//!
+//! | Shape                        | `C_s`                                      |
+//! |------------------------------|--------------------------------------------|
+//! | Circle                       | 8 (`Q/Q₀ = 1 + 4λ/R`)                      |
+//! | Parallel plates, gap `h`     | 12 (`Q/Q₀ = 1 + 6λ/h`)                     |
+//! | Ellipse, `r = b/a`           | `(16/3)·[2 − r² K(m)/((1 + r²) E(m))]`     |
+//! | Rectangle, `ε = short/long`  | `16/(1+ε) − (4/π⁴)(1−ε²)·Po(ε)·S(ε)`       |
+//!
+//! with `S(ε) = Σ_{n odd} tanh²(nπ/2ε)/n⁴ = π⁴/96 − Σ_{n odd} sech²(nπ/2ε)/n⁴`.
+//!
+//! **Rectangle.** The cosine series of the shear on the two short walls gives
+//! their part of the integral as `S(ε)`. The long walls follow from the
+//! identity `∮ (x·n_out)(∂u₀/∂n)² ds = 4 G Q₀/μ`, in which `x·n_out` is constant
+//! on each wall. The square has `C_s = 8`, as does any polygon with an inscribed
+//! circle, because `x·n_out = D_h/2` on its whole boundary. The remaining `sech²`
+//! terms after `n = 7` are below `4e-16`.
+//!
+//! The exact solution of the slip problem is concave in `Kn`, so the linear law
+//! reads up to 1.7% high in `Q` for a square at `Kn = 0.1` and is exact for the
+//! circle and for plates. The slip condition itself holds to `O(Kn²)`.
+//!
 //! # References
 //! - Shah, R. K. & London, A. L. (1978). *Laminar Flow Forced Convection in Ducts*.
 //!   Academic Press, Supplement 1 to Advances in Heat Transfer. Table 48.
 //! - Dryden, H. L., Murnaghan, F. D. & Bateman, H. (1932). *Hydrodynamics*.
 //!   NRC Bulletin No. 84 (elliptical exact solution).
+//! - Ebert, W. A. & Sparrow, E. M. (1965). Slip flow in rectangular and annular
+//!   ducts. *J. Basic Eng.*, 87(4), 1018–1024.
 //! - Muzychka, Y. S. & Yovanovich, M. M. (2002). Laminar forced convection
 //!   heat transfer in the combined entry region of non-circular ducts.
 //!   *ASME J. Heat Transfer*, 124(2), 260–267.
@@ -119,6 +151,38 @@ pub fn poiseuille_number<T: CfdScalar>(cross_section: &CrossSection<T>) -> T {
             let (_, e) = complete_elliptic_integrals(ratio);
             let pi_over_e = T::pi() / e;
             <T as FloatElement>::from_f64(8.0) * pi_over_e * pi_over_e * (T::ONE + ratio * ratio)
+        }
+    }
+}
+
+/// First-order slip coefficient `C_s` of a cross-section: `Q/Q₀ = 1 + C_s·Kn`
+/// with `Kn = λ/D_h` and full accommodation (`σ_v = 1`).
+///
+/// See the module-level theorem for the derivation. A tube has `C_s = 8` and
+/// parallel plates have `C_s = 12`.
+pub fn slip_coefficient<T: CfdScalar>(cross_section: &CrossSection<T>) -> T {
+    let from = <T as FloatElement>::from_f64;
+    match LaminarShape::of(cross_section) {
+        LaminarShape::Round => from(8.0),
+        LaminarShape::Rectangle(epsilon) => {
+            let pi = T::pi();
+            let mut sech_sum = T::ZERO;
+            for n in [1.0, 3.0, 5.0, 7.0] {
+                let cosh = <T as FloatElement>::cosh(from(n) * pi / (from(2.0) * epsilon));
+                sech_sum += T::ONE / (from(n * n * n * n) * cosh * cosh);
+            }
+            // (4/π⁴)·S(ε)
+            let short_walls =
+                T::ONE / from(24.0) - from(4.0) / <T as FloatElement>::powi(pi, 4) * sech_sum;
+            from(16.0) / (T::ONE + epsilon)
+                - (T::ONE - epsilon * epsilon)
+                    * rectangular_duct_poiseuille_number(epsilon)
+                    * short_walls
+        }
+        LaminarShape::Ellipse(ratio) => {
+            let (k, e) = complete_elliptic_integrals(ratio);
+            let ratio_squared = ratio * ratio;
+            from(16.0 / 3.0) * (from(2.0) - ratio_squared * k / ((T::ONE + ratio_squared) * e))
         }
     }
 }
@@ -222,6 +286,36 @@ mod tests {
         }
     }
 
+    /// Rectangles: `dQ/dKn` at `Kn = 0` of the slip-flow series of Ebert &
+    /// Sparrow (1965), Richardson-extrapolated from `Kn = 1e-4, 2e-4`.
+    /// Ellipses: `(μ D_h/(G Q₀)) ∮ (∂u₀/∂n)² ds` by trapezoidal quadrature.
+    #[test]
+    fn slip_coefficient_matches_the_maxwell_solution() {
+        for (ratio, expected) in [
+            (1.0, 8.0),
+            (0.8, 8.090_661_8),
+            (0.5, 8.737_414_2),
+            (0.25, 9.951_168_4),
+            (0.1, 11.052_590_7),
+            (0.05, 11.501_292_8),
+            (0.01, 11.895_925_7),
+        ] {
+            let slip: f64 = slip_coefficient(&rectangle(ratio, 1.0));
+            assert_relative_eq!(slip, expected, max_relative = 2e-7);
+        }
+        for (ratio, expected) in [
+            (1.0, 8.0),
+            (0.5, 8.767_263_744_779_207),
+            (0.1, 10.474_589_493_895_07),
+            (0.01, 10.663_472_348_974_73),
+        ] {
+            let slip: f64 = slip_coefficient(&ellipse(1.0, ratio));
+            assert_relative_eq!(slip, expected, max_relative = 1e-13);
+        }
+        let plates: f64 = slip_coefficient(&rectangle(1.0, 1.0e-12));
+        assert_relative_eq!(plates, 12.0, max_relative = 1e-11);
+    }
+
     #[test]
     fn shape_factors_evaluate_in_single_precision() {
         let duct = |major: f32, minor: f32| CrossSection::Elliptical {
@@ -230,5 +324,7 @@ mod tests {
         };
         let po: f32 = poiseuille_number(&duct(2.0, 1.0));
         assert_relative_eq!(po, 67.293_21, max_relative = 1e-6);
+        let slip: f32 = slip_coefficient(&duct(2.0, 1.0));
+        assert_relative_eq!(slip, 8.767_264, max_relative = 1e-6);
     }
 }

@@ -18,7 +18,7 @@
 //! ```text
 //! R = Po · μ · L / (2 · A · D_h²)    (laminar / Stokes)
 //! R = f · ρ · L · V / (2 · D_h · A)  (turbulent, f from exact Colebrook-White)
-//! R_slip = R_lam / (1 + 4·Kn)        (Beskok-Karniadakis 1999)
+//! R_slip = R_lam / (1 + C_s·Kn)      (Maxwell slip, Kn = λ/D_h, C_s = 8 for a tube)
 //! ```
 
 mod flow_resistance;
