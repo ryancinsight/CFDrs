@@ -72,3 +72,6 @@ pub use model::SmagorinskyLES;
 pub use sigma::SigmaModel;
 pub use vreman::VremanModel;
 pub use wale::WaleModel;
+
+#[cfg(test)]
+mod reference_tests;
