@@ -45,7 +45,7 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
         &self,
         amg_cache: &mut Option<AlgebraicMultigrid<T>>,
         amg_matrix_values: &mut Option<Vec<T>>,
-        matrix: &cfd_math::sparse::SparseMatrix<T>,
+        matrix: &leto_ops::CsrMatrix<T>,
         rhs: &Array1<T>,
         solution: &mut Array1<T>,
     ) -> cfd_core::error::Result<()> {

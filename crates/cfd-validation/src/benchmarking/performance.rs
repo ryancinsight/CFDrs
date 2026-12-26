@@ -9,7 +9,7 @@ use crate::manufactured::navier_stokes::NavierStokesManufacturedSolution;
 use crate::scalar;
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
-use cfd_math::sparse::SparseMatrix;
+use leto_ops::CsrMatrix;
 use leto_ops::Scalar as LetoScalar;
 use std::collections::HashMap;
 use std::fmt;
@@ -664,7 +664,7 @@ impl CfdPerformanceBenchmarks {
     }
 
     /// Benchmark matrix-vector multiplication (key CFD operation)
-    pub fn benchmark_spmv<T>(&self, matrix: &SparseMatrix<T>, vector: &[T]) -> Result<TimingResult>
+    pub fn benchmark_spmv<T>(&self, matrix: &CsrMatrix<T>, vector: &[T]) -> Result<TimingResult>
     where
         T: CfdScalar + LetoScalar + std::fmt::Display,
     {

@@ -42,7 +42,8 @@ use cfd_schematics::interface::presets::serpentine_venturi_rect;
 
 // ── cfd-1d ──────────────────────────────────────────────────────────────────
 use cfd_1d::domain::network::network_from_blueprint;
-use cfd_1d::{NetworkProblem, NetworkSolver, NodeType, SolverConfig};
+use cfd_1d::{NetworkProblem, NetworkSolver, SolverConfig};
+use cfd_schematics::domain::model::NodeKind;
 
 // ── cfd-2d ──────────────────────────────────────────────────────────────────
 use cfd_2d::network::{Network2DSolver, Network2dBuilderSink};
@@ -137,8 +138,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for idx in network.graph.node_indices() {
         if let Some(node) = network.graph.node_weight(idx) {
             match node.node_type {
-                NodeType::Inlet => inlet_nodes.push(idx),
-                NodeType::Outlet => outlet_nodes.push(idx),
+                NodeKind::Inlet => inlet_nodes.push(idx),
+                NodeKind::Outlet => outlet_nodes.push(idx),
                 _ => {}
             }
         }

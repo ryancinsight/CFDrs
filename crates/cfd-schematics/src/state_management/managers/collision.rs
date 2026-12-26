@@ -7,9 +7,10 @@
 
 use crate::state_management::{
     constraints::ParameterConstraints,
-    errors::{ParameterError, ParameterResult},
+    errors::ParameterResult,
     parameters::{ConfigurableParameter, ParameterMetadata},
 };
+use cfd_core::error::ParameterErrorKind;
 
 use super::ParameterManager;
 
@@ -210,7 +211,7 @@ impl ParameterManager for CollisionParameterManager {
                 Ok(Box::new(*self.enable_neighbor_detection.get_raw_value()))
             }
             "enable_wall_detection" => Ok(Box::new(*self.enable_wall_detection.get_raw_value())),
-            _ => Err(ParameterError::not_found(name, "collision")),
+            _ => Err(ParameterErrorKind::not_found(name, "collision")),
         }
     }
 
@@ -225,52 +226,52 @@ impl ParameterManager for CollisionParameterManager {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.min_channel_distance.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "min_wall_distance" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.min_wall_distance.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "safety_margin_factor" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.safety_margin_factor.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "max_reduction_factor" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.max_reduction_factor.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "detection_sensitivity" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.detection_sensitivity.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "enable_neighbor_detection" => {
                 if let Some(val) = value.downcast_ref::<bool>() {
                     self.enable_neighbor_detection.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "bool", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "bool", "unknown"))
                 }
             }
             "enable_wall_detection" => {
                 if let Some(val) = value.downcast_ref::<bool>() {
                     self.enable_wall_detection.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "bool", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "bool", "unknown"))
                 }
             }
-            _ => Err(ParameterError::not_found(name, "collision")),
+            _ => Err(ParameterErrorKind::not_found(name, "collision")),
         }
     }
 
@@ -302,7 +303,7 @@ impl ParameterManager for CollisionParameterManager {
             "detection_sensitivity" => Ok(self.detection_sensitivity.metadata()),
             "enable_neighbor_detection" => Ok(self.enable_neighbor_detection.metadata()),
             "enable_wall_detection" => Ok(self.enable_wall_detection.metadata()),
-            _ => Err(ParameterError::not_found(name, "collision")),
+            _ => Err(ParameterErrorKind::not_found(name, "collision")),
         }
     }
 

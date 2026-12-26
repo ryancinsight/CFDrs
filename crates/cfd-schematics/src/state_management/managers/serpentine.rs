@@ -7,9 +7,10 @@ use crate::state_management::{
         LengthBasedWavelengthAdapter,
     },
     constraints::ParameterConstraints,
-    errors::{ParameterError, ParameterResult},
+    errors::ParameterResult,
     parameters::{ConfigurableParameter, ParameterMetadata},
 };
+use cfd_core::error::ParameterErrorKind;
 use std::collections::HashMap;
 
 use super::ParameterManager;
@@ -286,7 +287,7 @@ impl ParameterManager for SerpentineParameterManager {
             "wave_shape" => Ok(Box::new(*self.wave_shape.get_raw_value())),
             "optimization_profile" => Ok(Box::new(*self.optimization_profile.get_raw_value())),
             "target_fill_ratio" => Ok(Box::new(*self.target_fill_ratio.get_raw_value())),
-            _ => Err(ParameterError::not_found(name, "serpentine")),
+            _ => Err(ParameterErrorKind::not_found(name, "serpentine")),
         }
     }
 
@@ -301,59 +302,59 @@ impl ParameterManager for SerpentineParameterManager {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.amplitude.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "wavelength_factor" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.wavelength_factor.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "fill_factor" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.fill_factor.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "wave_density_factor" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.wave_density_factor.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "gaussian_width_factor" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.gaussian_width_factor.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "frequency_multiplier" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.frequency_multiplier.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "phase_offset" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.phase_offset.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "target_fill_ratio" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.target_fill_ratio.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
-            _ => Err(ParameterError::not_found(name, "serpentine")),
+            _ => Err(ParameterErrorKind::not_found(name, "serpentine")),
         }
     }
 
@@ -402,7 +403,7 @@ impl ParameterManager for SerpentineParameterManager {
             "wave_shape" => Ok(self.wave_shape.metadata()),
             "optimization_profile" => Ok(self.optimization_profile.metadata()),
             "target_fill_ratio" => Ok(self.target_fill_ratio.metadata()),
-            _ => Err(ParameterError::not_found(name, "serpentine")),
+            _ => Err(ParameterErrorKind::not_found(name, "serpentine")),
         }
     }
 

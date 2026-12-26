@@ -65,9 +65,10 @@
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::boundary::BoundaryCondition;
 use cfd_math::linear_solver::krylov;
-use cfd_math::sparse::{SparseMatrix, SparseMatrixBuilder};
+use cfd_math::sparse::SparseMatrixBuilder;
 use eunomia::{FloatElement, NumericElement};
 use leto::{Array1, Vector3};
+use leto_ops::CsrMatrix;
 use std::collections::HashSet;
 
 use crate::fem::leto_bridge::build_with_vector_rhs;
@@ -251,7 +252,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> ProjectionSol
     fn assemble_momentum_system(
         &mut self,
         problem: &StokesFlowProblem<T>,
-    ) -> Result<(SparseMatrix<T>, Array1<T>)> {
+    ) -> Result<(CsrMatrix<T>, Array1<T>)> {
         let n_nodes = problem.mesh.vertex_count();
         let n_velocity_dof = n_nodes * 3;
 
@@ -335,7 +336,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> ProjectionSol
         &mut self,
         problem: &StokesFlowProblem<T>,
         u_star: &Array1<T>,
-    ) -> Result<(SparseMatrix<T>, Array1<T>)> {
+    ) -> Result<(CsrMatrix<T>, Array1<T>)> {
         let n_corner_nodes = problem.n_corner_nodes;
 
         if self

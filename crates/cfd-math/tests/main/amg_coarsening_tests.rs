@@ -19,12 +19,13 @@
 //!   connected component as the F-point.
 
 use athena_leto::{CoarseningResult, ruge_stueben_coarsening};
-use cfd_math::sparse::{SparseMatrix, SparseMatrixBuilder};
+use cfd_math::sparse::SparseMatrixBuilder;
+use leto_ops::CsrMatrix;
 
 /// 5×5 two-dimensional five-point Laplacian (25 strongly connected
 /// points) — the same schema as the coarsening module's unit helpers,
 /// rebuilt through the public `SparseMatrixBuilder`.
-fn grid_laplacian(n: usize) -> SparseMatrix<f64> {
+fn grid_laplacian(n: usize) -> CsrMatrix<f64> {
     let size = n * n;
     let mut builder = SparseMatrixBuilder::new(size, size);
     for i in 0..n {
@@ -63,7 +64,7 @@ fn grid_laplacian(n: usize) -> SparseMatrix<f64> {
 /// 6-point block-diagonal matrix holding two disconnected 3-point
 /// 1D path Laplacians — the "island" topology. No entry couples the
 /// two blocks.
-fn island_matrix() -> SparseMatrix<f64> {
+fn island_matrix() -> CsrMatrix<f64> {
     let points = 6;
     let block = 3;
     let mut builder = SparseMatrixBuilder::new(points, points);

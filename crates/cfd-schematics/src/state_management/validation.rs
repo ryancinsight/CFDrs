@@ -4,7 +4,8 @@
 //! relationships, dependencies, and cross-parameter constraints.
 
 use crate::config::constants::primitives as constants;
-use crate::state_management::errors::{ParameterResult, ValidationError};
+use crate::state_management::errors::ParameterResult;
+use cfd_core::error::ValidationErrorKind;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 
@@ -106,10 +107,10 @@ impl ValidationRuleSet {
         } else if errors.len() == 1 {
             Err(errors.into_iter().next().expect("structural invariant"))
         } else {
-            Err(ValidationError::multiple(
+            Err(ValidationErrorKind::multiple(
                 errors
                     .into_iter()
-                    .map(|e| ValidationError::custom(&e.to_string()))
+                    .map(|e| ValidationErrorKind::custom(&e.to_string()))
                     .collect(),
             )
             .into())
@@ -171,7 +172,7 @@ impl ValidationRule for RangeValidationRule {
             && let Some(value) = param.downcast_ref::<f64>()
             && (*value < self.min_value || *value > self.max_value)
         {
-            return Err(ValidationError::rule_failed(
+            return Err(ValidationErrorKind::rule_failed(
                 &self.parameter_name,
                 &format!(
                     "Value {} is outside range [{}, {}]",
@@ -279,7 +280,7 @@ impl ValidationRule for RelationshipValidationRule {
         if let (Some(&primary), Some(&dependent)) = (primary_value, dependent_value)
             && !(self.validator)(primary, dependent)
         {
-            return Err(ValidationError::rule_failed(
+            return Err(ValidationErrorKind::rule_failed(
                 &format!("{}+{}", self.primary_param, self.dependent_param),
                 &self.error_message,
             )
@@ -337,7 +338,7 @@ impl ValidationRule for CustomValidationRule {
         parameters: &HashMap<String, Box<dyn std::any::Any>>,
     ) -> ParameterResult<()> {
         (self.validator)(parameters)
-            .map_err(|msg| ValidationError::custom(&format!("{}: {}", self.name, msg)).into())
+            .map_err(|msg| ValidationErrorKind::custom(&format!("{}: {}", self.name, msg)).into())
     }
 
     fn name(&self) -> &str {
@@ -431,7 +432,7 @@ impl CommonValidationRules {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state_management::errors::ParameterError;
+    use cfd_core::error::ParameterErrorKind;
     use std::any::Any;
 
     fn create_test_parameters() -> HashMap<String, Box<dyn Any>> {
@@ -514,7 +515,7 @@ mod tests {
             .validate_all(&height_violation)
             .expect_err("channel_height upper bound should be enforced");
         match height_err {
-            ParameterError::InvalidValue { constraint, .. } => {
+            ParameterErrorKind::InvalidValue { constraint, .. } => {
                 assert!(constraint.contains("channel_height"));
                 assert!(constraint.contains("25"));
             }
@@ -528,7 +529,7 @@ mod tests {
             .validate_all(&clearance_violation)
             .expect_err("wall_clearance must stay below channel_width");
         match clearance_err {
-            ParameterError::InvalidValue { constraint, .. } => {
+            ParameterErrorKind::InvalidValue { constraint, .. } => {
                 assert!(constraint.contains("channel_width+wall_clearance"));
                 assert!(constraint.contains("wall_clearance must be less than channel_width"));
             }

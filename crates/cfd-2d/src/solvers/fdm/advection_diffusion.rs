@@ -152,7 +152,7 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> AdvectionDiffusionSo
         diffusivity: T,
         source: &HashMap<(usize, usize), T>,
         boundary_values: &HashMap<(usize, usize), T>,
-    ) -> Result<cfd_math::SparseMatrix<T>> {
+    ) -> Result<leto_ops::CsrMatrix<T>> {
         matrix_builder.reset(n, n);
         let one: T = scalar::one();
 

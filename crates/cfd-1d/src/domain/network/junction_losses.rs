@@ -42,7 +42,7 @@ where
     T: CfdScalar + Copy + SafeFromF64,
     F: FluidTrait<T> + Clone,
 {
-    use crate::domain::network::NodeType;
+    use cfd_schematics::domain::model::NodeKind;
 
     let mut stats = JunctionLossAuditStats::default();
     // Derive fluid density from the network's fluid model at reference conditions
@@ -82,7 +82,7 @@ where
         .node_indices()
         .filter_map(|idx| {
             let node = network.graph.node_weight(idx)?;
-            if node.node_type != NodeType::Junction {
+            if node.node_type != NodeKind::Junction {
                 return None;
             }
             let in_deg = network

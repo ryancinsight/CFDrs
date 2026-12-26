@@ -2,10 +2,11 @@
 use aequitas::systems::si::quantities::{
     HydraulicResistance, Pressure, QuadraticHydraulicResistance, VolumetricFlowRate,
 };
-use cfd_1d::domain::network::{Edge, EdgeType, Network, NetworkBuilder};
+use cfd_1d::domain::network::{Edge, Network, NetworkBuilder};
 use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::newtonian::ConstantPropertyFluid;
+use cfd_schematics::domain::model::EdgeKind;
 use leto::Array1;
 
 fn build_simple_network<T: cfd_core::CfdScalar + Copy + SafeFromF64>() -> (
@@ -18,7 +19,7 @@ fn build_simple_network<T: cfd_core::CfdScalar + Copy + SafeFromF64>() -> (
     let mut builder = NetworkBuilder::<T>::new();
     let inlet = builder.add_inlet("inlet".to_string());
     let outlet = builder.add_outlet("outlet".to_string());
-    let edge_idx = builder.add_edge(inlet, outlet, Edge::new("pipe".to_string(), EdgeType::Pipe));
+    let edge_idx = builder.add_edge(inlet, outlet, Edge::new("pipe".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
 
     let fluid = ConstantPropertyFluid::<T>::water_20c().expect("test invariant");
@@ -163,9 +164,9 @@ fn dirichlet_enforcement_interior_junction() -> Result<()> {
     let split = builder.add_junction("split".to_string());
     let outlet = builder.add_outlet("outlet".to_string());
 
-    let mut e1 = Edge::new("b1".to_string(), EdgeType::Pipe);
-    let mut e2 = Edge::new("b2".to_string(), EdgeType::Pipe);
-    let mut merge = Edge::new("merge".to_string(), EdgeType::Pipe);
+    let mut e1 = Edge::new("b1".to_string(), EdgeKind::Pipe);
+    let mut e2 = Edge::new("b2".to_string(), EdgeKind::Pipe);
+    let mut merge = Edge::new("merge".to_string(), EdgeKind::Pipe);
     e1.resistance = HydraulicResistance::from_base(4.0);
     e2.resistance = HydraulicResistance::from_base(6.0);
     merge.resistance = HydraulicResistance::from_base(1e-9);

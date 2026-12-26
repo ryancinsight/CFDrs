@@ -7,9 +7,10 @@
 
 use crate::state_management::{
     constraints::ParameterConstraints,
-    errors::{ParameterError, ParameterResult},
+    errors::ParameterResult,
     parameters::{ConfigurableParameter, ParameterMetadata},
 };
+use cfd_core::error::ParameterErrorKind;
 
 use super::ParameterManager;
 
@@ -165,7 +166,7 @@ impl ParameterManager for SymmetryParameterManager {
                 Ok(Box::new(*self.enable_adaptive_symmetry.get_raw_value()))
             }
             "enforcement_strength" => Ok(Box::new(*self.enforcement_strength.get_raw_value())),
-            _ => Err(ParameterError::not_found(name, "symmetry")),
+            _ => Err(ParameterErrorKind::not_found(name, "symmetry")),
         }
     }
 
@@ -180,38 +181,38 @@ impl ParameterManager for SymmetryParameterManager {
                 if let Some(val) = value.downcast_ref::<bool>() {
                     self.enable_vertical_symmetry.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "bool", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "bool", "unknown"))
                 }
             }
             "enable_horizontal_symmetry" => {
                 if let Some(val) = value.downcast_ref::<bool>() {
                     self.enable_horizontal_symmetry.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "bool", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "bool", "unknown"))
                 }
             }
             "symmetry_tolerance" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.symmetry_tolerance.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "enable_adaptive_symmetry" => {
                 if let Some(val) = value.downcast_ref::<bool>() {
                     self.enable_adaptive_symmetry.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "bool", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "bool", "unknown"))
                 }
             }
             "enforcement_strength" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.enforcement_strength.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
-            _ => Err(ParameterError::not_found(name, "symmetry")),
+            _ => Err(ParameterErrorKind::not_found(name, "symmetry")),
         }
     }
 
@@ -239,7 +240,7 @@ impl ParameterManager for SymmetryParameterManager {
             "symmetry_tolerance" => Ok(self.symmetry_tolerance.metadata()),
             "enable_adaptive_symmetry" => Ok(self.enable_adaptive_symmetry.metadata()),
             "enforcement_strength" => Ok(self.enforcement_strength.metadata()),
-            _ => Err(ParameterError::not_found(name, "symmetry")),
+            _ => Err(ParameterErrorKind::not_found(name, "symmetry")),
         }
     }
 

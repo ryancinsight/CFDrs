@@ -16,9 +16,9 @@
 
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
-use cfd_math::SparseMatrix;
 use eunomia::{FloatElement, NumericElement, RealField as EunomiaRealField};
 use leto::Array1;
+use leto_ops::CsrMatrix;
 
 use super::config::FdmConfig;
 use crate::scalar;
@@ -34,7 +34,7 @@ use crate::scalar;
 ///
 /// Returns an error if convergence is not achieved within `max_iterations`.
 pub fn solve_gauss_seidel<T: CfdScalar + EunomiaRealField + Copy + FloatElement>(
-    matrix: &SparseMatrix<T>,
+    matrix: &CsrMatrix<T>,
     rhs: &Array1<T>,
     config: &FdmConfig<T>,
     solver_name: &str,

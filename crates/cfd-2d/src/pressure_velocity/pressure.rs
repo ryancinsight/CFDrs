@@ -33,7 +33,7 @@ use std::fmt::Debug;
 pub(super) struct PressureSolverCache<T: CfdScalar + Copy> {
     pub(super) amg_preconditioner: Option<AlgebraicMultigrid<T>>,
     pub(super) amg_matrix_values: Option<Vec<T>>,
-    pub(super) laplacian: Option<cfd_math::sparse::SparseMatrix<T>>,
+    pub(super) laplacian: Option<leto_ops::CsrMatrix<T>>,
     pub(super) rhs: Option<Array1<T>>,
     pub(super) solution: Option<Array1<T>>,
     pub(super) matrix_builder: Option<SparseMatrixBuilder<T>>,

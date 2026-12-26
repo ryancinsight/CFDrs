@@ -3,7 +3,7 @@ use super::types::{
     DropletPosition, DropletSnapshot, DropletSplitPolicy, DropletState, DropletTrackingState,
     SplitMode,
 };
-use crate::domain::network::{Network, NodeType};
+use crate::domain::network::Network;
 use crate::solver::core::transient::composition::{
     CompositionState, EdgeFlowEvent, InletCompositionEvent, PressureBoundaryEvent,
     TransientCompositionSimulator,
@@ -12,6 +12,7 @@ use aequitas::systems::si::quantities::{Dimensionless, Time, Volume, VolumetricF
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::FluidTrait;
+use cfd_schematics::domain::model::NodeKind;
 use eunomia::{FloatElement, NumericElement};
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::EdgeRef;
@@ -650,7 +651,7 @@ impl TransientDropletSimulator {
             .graph
             .node_weight(node)
             .ok_or_else(|| Error::InvalidConfiguration("Node not found".to_string()))?;
-        if matches!(node_weight.node_type, NodeType::Outlet) {
+        if matches!(node_weight.node_type, NodeKind::Outlet) {
             return Ok(true);
         }
 

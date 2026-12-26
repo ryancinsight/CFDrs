@@ -4,12 +4,13 @@ use aequitas::systems::si::quantities::{
 };
 use cfd_1d::domain::network::ComponentType;
 use cfd_1d::{
-    Edge, EdgeProperties, EdgeType, Network, NetworkBuilder, NetworkProblem, NetworkSolver,
+    Edge, EdgeProperties, Network, NetworkBuilder, NetworkProblem, NetworkSolver,
     ResistanceUpdatePolicy,
 };
 use cfd_core::compute::solver::traits::Solver;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::database;
+use cfd_schematics::domain::model::EdgeKind;
 use eunomia::assert_relative_eq;
 
 #[test]
@@ -21,9 +22,9 @@ fn test_series_additivity() -> Result<()> {
     let n_mid = builder.add_junction("mid".to_string());
     let n_out = builder.add_outlet("out".to_string());
 
-    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeType::Pipe);
+    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeKind::Pipe);
     e1.resistance = HydraulicResistance::from_base(2.0);
-    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeType::Pipe);
+    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeKind::Pipe);
     e2.resistance = HydraulicResistance::from_base(3.0);
 
     let eidx1 = builder.add_edge(n_in, n_mid, e1);
@@ -92,13 +93,13 @@ fn test_parallel_quadratic_branches() -> Result<()> {
     let n_split = builder.add_junction("split".to_string());
     let n_out = builder.add_outlet("out".to_string());
 
-    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeType::Pipe);
+    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeKind::Pipe);
     e1.resistance = HydraulicResistance::from_base(1.0);
     e1.quad_coeff = QuadraticHydraulicResistance::from_base(0.5);
-    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeType::Pipe);
+    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeKind::Pipe);
     e2.resistance = HydraulicResistance::from_base(2.0);
     e2.quad_coeff = QuadraticHydraulicResistance::from_base(1.0);
-    let mut merge = Edge::<T>::new("merge".to_string(), EdgeType::Pipe);
+    let mut merge = Edge::<T>::new("merge".to_string(), EdgeKind::Pipe);
     merge.resistance = HydraulicResistance::from_base(1e-9);
 
     let eidx1 = builder.add_edge(n_in, n_split, e1);
@@ -206,11 +207,11 @@ fn test_parallel_additivity() -> Result<()> {
     let n_split = builder.add_junction("split".to_string());
     let n_out = builder.add_outlet("out".to_string());
 
-    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeType::Pipe);
+    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeKind::Pipe);
     e1.resistance = HydraulicResistance::from_base(2.0);
-    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeType::Pipe);
+    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeKind::Pipe);
     e2.resistance = HydraulicResistance::from_base(3.0);
-    let mut merge = Edge::<T>::new("merge".to_string(), EdgeType::Pipe);
+    let mut merge = Edge::<T>::new("merge".to_string(), EdgeKind::Pipe);
     merge.resistance = HydraulicResistance::from_base(1e-9);
 
     let eidx1 = builder.add_edge(n_in, n_split, e1);
@@ -291,11 +292,11 @@ fn test_conservation_at_junction() -> Result<()> {
     let n_out1 = builder.add_outlet("o1".to_string());
     let n_out2 = builder.add_outlet("o2".to_string());
 
-    let mut e_in = Edge::<T>::new("ein".to_string(), EdgeType::Pipe);
+    let mut e_in = Edge::<T>::new("ein".to_string(), EdgeKind::Pipe);
     e_in.resistance = HydraulicResistance::from_base(1.0);
-    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeType::Pipe);
+    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeKind::Pipe);
     e1.resistance = HydraulicResistance::from_base(2.0);
-    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeType::Pipe);
+    let mut e2 = Edge::<T>::new("e2".to_string(), EdgeKind::Pipe);
     e2.resistance = HydraulicResistance::from_base(3.0);
 
     let _ein = builder.add_edge(n_in, n_j, e_in);
@@ -342,7 +343,7 @@ fn test_quadratic_resistance() -> Result<()> {
     let n_in = builder.add_inlet("in".to_string());
     let n_out = builder.add_outlet("out".to_string());
 
-    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeType::Pipe);
+    let mut e1 = Edge::<T>::new("e1".to_string(), EdgeKind::Pipe);
     e1.resistance = HydraulicResistance::from_base(1.0);
     e1.quad_coeff = QuadraticHydraulicResistance::from_base(1.0); // Non-zero quadratic coefficient
 

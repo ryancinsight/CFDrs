@@ -52,10 +52,11 @@
 use aequitas::systems::si::quantities::{
     HydraulicResistance, Pressure, QuadraticHydraulicResistance,
 };
-use cfd_1d::domain::network::{Edge, EdgeType, Network, NetworkBuilder};
+use cfd_1d::domain::network::{Edge, Network, NetworkBuilder};
 use cfd_1d::{NetworkProblem, NetworkSolver, PrimarySolveError, SolveFailureReason, SolverConfig};
 use cfd_core::error::{ConvergenceErrorKind, Error};
 use cfd_core::physics::fluid::newtonian::ConstantPropertyFluid;
+use cfd_schematics::domain::model::EdgeKind;
 
 /// Tolerance of the stalled solve; also JFNK's `atol`.
 const TOLERANCE: f64 = 1.0e-8;
@@ -75,12 +76,12 @@ fn scaled_chain(inlet_pressure: f64, quad: f64) -> Network<f64, ConstantProperty
     let first = builder.add_edge(
         inlet,
         junction,
-        Edge::new("first".to_string(), EdgeType::Pipe),
+        Edge::new("first".to_string(), EdgeKind::Pipe),
     );
     let second = builder.add_edge(
         junction,
         outlet,
-        Edge::new("second".to_string(), EdgeType::Pipe),
+        Edge::new("second".to_string(), EdgeKind::Pipe),
     );
     let graph = builder.build().expect("series graph is valid");
     let fluid = ConstantPropertyFluid::<f64>::water_20c().expect("water properties are valid");

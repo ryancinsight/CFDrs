@@ -128,8 +128,8 @@ pub use physics::vascular::womersley_pulsatility_index;
 pub use domain::network::{
     BoundaryCondition, ChannelProperties, ComponentType, EDGE_PROPERTY_HEMATOCRIT,
     EDGE_PROPERTY_LOCAL_APPARENT_VISCOSITY_PA_S, EDGE_PROPERTY_LOCAL_HEMATOCRIT,
-    EDGE_PROPERTY_PLASMA_VISCOSITY_PA_S, Edge, EdgeProperties, EdgeType, Network, NetworkBuilder,
-    NetworkBuilderSink, NetworkGraph, NetworkMetadata, Node, NodeProperties, NodeType,
+    EDGE_PROPERTY_PLASMA_VISCOSITY_PA_S, Edge, EdgeProperties, Network, NetworkBuilder,
+    NetworkBuilderSink, NetworkGraph, NetworkMetadata, Node, NodeProperties,
     ResistanceUpdatePolicy, blood_microchannel_apparent_viscosity, validate_blueprint_for_1d_solve,
 };
 
@@ -207,7 +207,7 @@ pub mod prelude {
             BranchingValidator, DownstreamBranchRoute, ThreeWayBranchJunction,
             ThreeWayBranchSolution, TwoWayBranchJunction, TwoWayBranchSolution,
         },
-        domain::network::{Edge, EdgeProperties, EdgeType, Node, NodeProperties, NodeType},
+        domain::network::{Edge, EdgeProperties, Node, NodeProperties},
         physics::resistance::{
             DarcyWeisbachModel, FlowConditions, ResistanceCalculator, ResistanceModelFactory,
         },

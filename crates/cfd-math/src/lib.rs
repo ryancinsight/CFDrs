@@ -128,7 +128,6 @@ pub mod time_stepping;
 // Users should interact with the module hierarchy for most types.
 
 // `Interpolation` was removed; use `cfd_math::interp::Interpolation` instead.
-pub use self::sparse::SparseMatrix;
 
 /// Re-export the SSOT interpolation types from `leto-ops`.
 ///
@@ -175,6 +174,6 @@ pub mod prelude {
         fd::{FiniteDifference, FiniteDifferenceScheme},
         fd_extensions::{Gradient, compute_gradient_2d, compute_gradient_3d},
         linear_solver::{IterativeSolverConfig, krylov},
-        sparse::{SparseMatrix, SparseMatrixBuilder},
+        sparse::SparseMatrixBuilder,
     };
 }

@@ -37,7 +37,7 @@ mod integration_test;
 pub use self::{
     adaptive::{AdaptiveParameter, ChannelGenerationContext},
     constraints::ParameterConstraints,
-    errors::{ConstraintError, ParameterError, StateManagementError, StateManagementResult},
+    errors::StateManagementResult,
     managers::{
         ArcParameterManager, CollisionParameterManager, GeometryParameterManager, ParameterManager,
         SerpentineParameterManager, SymmetryParameterManager,
@@ -48,9 +48,9 @@ pub use self::{
 };
 
 /// Re-export commonly used types for convenience
-pub type ParameterResult<T> = Result<T, ParameterError>;
+pub type ParameterResult<T> = Result<T, cfd_core::error::ParameterErrorKind>;
 /// State-management operation result alias.
-pub type StateResult<T> = Result<T, StateManagementError>;
+pub type StateResult<T> = Result<T, cfd_core::error::Error>;
 
 /// Version information for the state management system
 pub const STATE_MANAGEMENT_VERSION: &str = "1.0.0";

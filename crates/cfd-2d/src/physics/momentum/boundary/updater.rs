@@ -5,7 +5,7 @@ use cfd_math::sparse::SparseMatrixBuilder;
 ///
 /// Permits generalized solvers to reuse matrix buffers regardless of whether they are initially
 /// constructing the CSR topology (via `SparseMatrixBuilder`) or performing in-place numerical
-/// updates on an existing structure (via `SparseMatrix`).
+/// updates on an existing structure (via `CsrMatrix`).
 pub trait MatrixUpdater<T> {
     /// Inserts or aggregates `val` into the block matrix at location `(row, col)`.
     ///
@@ -19,7 +19,7 @@ impl<T: CfdScalar + Copy> MatrixUpdater<T> for SparseMatrixBuilder<T> {
     }
 }
 
-impl<T: CfdScalar + Copy> MatrixUpdater<T> for cfd_math::sparse::SparseMatrix<T> {
+impl<T: CfdScalar + Copy> MatrixUpdater<T> for leto_ops::CsrMatrix<T> {
     fn add_entry(&mut self, row: usize, col: usize, val: T) -> cfd_core::error::Result<()> {
         let row_ptr = self.row_ptr().to_vec();
         let col_indices = self.col_indices().to_vec();

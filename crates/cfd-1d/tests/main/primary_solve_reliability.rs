@@ -66,20 +66,18 @@ fn solve_blueprint(
         .graph
         .node_indices()
         .filter(|idx| {
-            network
-                .graph
-                .node_weight(*idx)
-                .is_some_and(|node| node.node_type == cfd_1d::NodeType::Inlet)
+            network.graph.node_weight(*idx).is_some_and(|node| {
+                node.node_type == cfd_schematics::domain::model::NodeKind::Inlet
+            })
         })
         .collect();
     let outlet_nodes: Vec<_> = network
         .graph
         .node_indices()
         .filter(|idx| {
-            network
-                .graph
-                .node_weight(*idx)
-                .is_some_and(|node| node.node_type == cfd_1d::NodeType::Outlet)
+            network.graph.node_weight(*idx).is_some_and(|node| {
+                node.node_type == cfd_schematics::domain::model::NodeKind::Outlet
+            })
         })
         .collect();
     for inlet in &inlet_nodes {
