@@ -30,6 +30,7 @@ pub mod k_epsilon;
 pub mod k_omega_sst;
 pub mod les_smagorinsky;
 pub mod reynolds_stress;
+pub(crate) mod scalar_transport;
 pub mod spalart_allmaras;
 pub mod traits;
 pub mod validation;
