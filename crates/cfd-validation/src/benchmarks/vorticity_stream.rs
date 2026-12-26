@@ -4,7 +4,7 @@
 //! cavity, reporting convergence, centerline profiles, enstrophy, and basic
 //! divergence diagnostics for fast incompressible microfluidic analysis.
 
-use super::cavity::LidDrivenCavity;
+use super::cavity::{GHIA_TOLERANCE, LidDrivenCavity, STEADY_TOLERANCE};
 use super::{Benchmark, BenchmarkConfig, BenchmarkResult};
 use cfd_2d::grid::StructuredGrid2D;
 use cfd_2d::grid::array2d::Array2D;
@@ -260,7 +260,9 @@ impl VorticityStreamCavityBenchmark {
             vorticity_tolerance: config.stream_tolerance,
             sor_omega: 1.85,
         };
-        let mut solver = VorticityStreamSolver::new(solver_config, &grid, config.reynolds);
+        // The solver takes the inverse of the viscosity, which is Re/(U L).
+        let inverse_viscosity = config.reynolds / (config.lid_velocity * config.size);
+        let mut solver = VorticityStreamSolver::new(solver_config, &grid, inverse_viscosity);
         solver.initialize_lid_driven_cavity(config.lid_velocity)?;
 
         let reference_profiles = self.reference_profiles(&config);
@@ -268,7 +270,7 @@ impl VorticityStreamCavityBenchmark {
         let mut history = VorticityStreamCavityHistory::default();
         let start = Instant::now();
 
-        history.push(Self::checkpoint(0, 0.0, &solver, &grid)?);
+        history.push(Self::checkpoint(0, 0.0, 0.0, &solver, &grid)?);
 
         for step in 1..=config.step_count() {
             let previous_stream = solver.stream_function().clone();
@@ -283,6 +285,7 @@ impl VorticityStreamCavityBenchmark {
                 history.push(Self::checkpoint(
                     step,
                     step as f64 * config.time_step,
+                    residual,
                     &solver,
                     &grid,
                 )?);
@@ -404,6 +407,11 @@ impl VorticityStreamCavityBenchmark {
         result
             .metrics
             .insert("Final Residual".to_string(), final_checkpoint.residual);
+        // Change of ψ in one unit of time L/U, in units of U L
+        result.metrics.insert(
+            "Final Change Rate".to_string(),
+            final_checkpoint.residual / (config.time_step * config.lid_velocity.powi(2)),
+        );
         result.metrics.insert(
             "Final Stream Center".to_string(),
             final_checkpoint.stream_center,
@@ -465,13 +473,14 @@ impl VorticityStreamCavityBenchmark {
     fn checkpoint(
         step: usize,
         time: f64,
+        residual: f64,
         solver: &VorticityStreamSolver<f64>,
         grid: &StructuredGrid2D<f64>,
     ) -> Result<VorticityStreamCavityCheckpoint> {
         Ok(VorticityStreamCavityCheckpoint {
             step,
             time,
-            residual: 0.0,
+            residual,
             stream_center: solver.stream_at_center(),
             vorticity_center: solver.vorticity_at_center(),
             max_speed: Self::max_speed(solver.velocity_field()),
@@ -682,45 +691,22 @@ impl Benchmark<f64> for VorticityStreamCavityBenchmark {
         Some(result)
     }
 
+    /// Whether the flow is steady and both centrelines agree with Ghia's tables, with a root
+    /// mean square deviation of at most 2% of the lid velocity.
+    ///
+    /// # Errors
+    /// Returns an error if there is no table for the Reynolds number of the run.
     fn validate(&self, result: &BenchmarkResult<f64>) -> Result<bool> {
-        let Some(final_residual) = result.metrics.get("Final Residual") else {
-            return Ok(false);
+        let metric = |name: &str| result.metrics.get(name).copied();
+        let (Some(u), Some(v)) = (metric("Centerline U RMSE"), metric("Centerline V RMSE")) else {
+            return Err(Error::InvalidInput(
+                "vorticity-stream cavity: Ghia et al. have no table for this Reynolds number"
+                    .into(),
+            ));
         };
-        let Some(final_enstrophy) = result.metrics.get("Final Enstrophy") else {
-            return Ok(false);
-        };
-        let Some(final_max_speed) = result.metrics.get("Final Max Speed") else {
-            return Ok(false);
-        };
-        let Some(final_divergence) = result.metrics.get("Final Divergence Max") else {
-            return Ok(false);
-        };
-
-        let finite_history = result.values.iter().all(|value| value.is_finite())
-            && result.errors.iter().all(|value| value.is_finite())
-            && result.convergence.iter().all(|value| value.is_finite());
-
-        let reference_metrics_ok = result
-            .metrics
-            .get("Centerline U RMSE")
-            .is_none_or(|value| value.is_finite() && *value >= 0.0)
-            && result
-                .metrics
-                .get("Centerline V RMSE")
-                .is_none_or(|value| value.is_finite() && *value >= 0.0);
-
-        Ok(finite_history
-            && final_residual.is_finite()
-            && *final_residual >= 0.0
-            && final_enstrophy.is_finite()
-            && *final_enstrophy > 0.0
-            && final_max_speed.is_finite()
-            && *final_max_speed > 0.0
-            && final_divergence.is_finite()
-            && *final_divergence >= 0.0
-            && result.values.len() >= 2
-            && !result.convergence.is_empty()
-            && reference_metrics_ok)
+        let steady = metric("Final Change Rate").is_some_and(|rate| rate <= STEADY_TOLERANCE);
+        let limit = GHIA_TOLERANCE * self.config.lid_velocity;
+        Ok(steady && u <= limit && v <= limit)
     }
 }
 
@@ -805,28 +791,53 @@ mod tests {
         }
     }
 
+    /// The impulsive start of the flow is not valid, the steady flow is. Every finite result
+    /// used to be valid, and the final residual was always zero.
     #[test]
-    fn benchmark_trait_adapter_runs_through_validation_framework() {
-        let benchmark = VorticityStreamCavityBenchmark::default();
-        let runtime = BenchmarkConfig {
-            resolution: 17,
-            tolerance: 0.01,
-            max_iterations: 16,
-            reynolds_number: 100.0,
-            time_step: Some(0.001),
-            parallel: false,
+    fn only_the_steady_flow_is_valid() {
+        let benchmark = |lid_velocity: f64| {
+            VorticityStreamCavityBenchmark::new(VorticityStreamCavityConfig {
+                lid_velocity,
+                time_step: 0.008 / lid_velocity,
+                max_steps: 4000,
+                stream_tolerance: 1e-7,
+                ..VorticityStreamCavityConfig::default()
+            })
         };
+        let runtime = |max_iterations: usize| BenchmarkConfig {
+            resolution: 33,
+            tolerance: 1e-7,
+            max_iterations,
+            ..BenchmarkConfig::default()
+        };
+        let run = |lid_velocity: f64, max_iterations: usize| {
+            let benchmark = benchmark(lid_velocity);
+            let result = BenchmarkRunner::run_benchmark(&benchmark, &runtime(max_iterations))
+                .expect("the benchmark must run");
+            let valid = benchmark.validate(&result).expect("a table for Re = 100");
+            assert!(result.metrics["Final Residual"] > 0.0);
+            assert_eq!(
+                Some(&result.metrics["Final Residual"]),
+                result.convergence.last()
+            );
+            (result, valid)
+        };
+        assert!(!run(1.0, 16).1);
+        let (unit, valid) = run(1.0, 4000);
+        assert!(valid, "{:?}", unit.metrics);
+        // The same Reynolds number with another lid velocity. The tolerances have units.
+        let (fast, valid) = run(2.0, 4000);
+        assert!(valid, "{:?}", fast.metrics);
+        for (unit, fast) in unit.values.iter().zip(&fast.values) {
+            assert!((2.0 * unit - fast).abs() < 1e-3, "{unit} and {fast}");
+        }
 
-        let result = BenchmarkRunner::run_benchmark(&benchmark, &runtime)
-            .expect("benchmark runner should execute the vorticity-stream cavity benchmark");
-
-        assert!(
-            benchmark
-                .validate(&result)
-                .expect("validation should be computable")
-        );
-        assert!(result.metrics.contains_key("Final Residual"));
-        assert!(result.metrics.contains_key("Final Enstrophy"));
-        assert!(result.metrics.contains_key("Final Max Speed"));
+        // Without a table there is nothing to compare with.
+        let other_reynolds = BenchmarkConfig {
+            reynolds_number: 250.0,
+            ..runtime(2)
+        };
+        let result = benchmark(1.0).run(&other_reynolds).expect("a result");
+        assert!(benchmark(1.0).validate(&result).is_err());
     }
 }
