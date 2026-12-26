@@ -57,7 +57,7 @@ impl CheckpointManager {
         let filename = format!(
             "checkpoint_iter_{:08}_tbits_{:016x}.bin",
             checkpoint.metadata.iteration,
-            checkpoint.metadata.time.to_bits()
+            checkpoint.metadata.time.into_time().into_base().to_bits()
         );
         let path = self.base_dir.join(filename);
 

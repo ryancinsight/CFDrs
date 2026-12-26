@@ -31,6 +31,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tracing.workspace = true
 horae-civil-time.workspace = true
+horae-time.workspace = true
 num_cpus = "1.16"
 eunomia.workspace = true
 moirai.workspace = true

@@ -22,7 +22,16 @@ use cfd_3d::spectral::{
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid_dynamics::VelocityField;
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::time::Instant as WallClock;
+
+use cfd_core::time::{self, Instant};
+
+fn instant_at(seconds: f64) -> Instant<f64> {
+    match Instant::new(Time::from_base(seconds)) {
+        Ok(instant) => instant,
+        Err(error) => unreachable!("Taylor-Green time must be finite: {error}"),
+    }
+}
 
 /// Configuration for the Taylor-Green DNS benchmark.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,8 +48,10 @@ pub struct TaylorGreenBenchmarkConfig {
     pub density: f64,
     /// Explicit DNS time step.
     pub time_step: f64,
-    /// Final physical time for the benchmark run.
-    pub final_time: f64,
+    /// Final physical time point for the benchmark run.
+    #[serde(serialize_with = "time::serialize_instant")]
+    #[serde(deserialize_with = "time::deserialize_instant")]
+    pub final_time: Instant<f64>,
     /// Sample the spectrum every `spectrum_stride` steps.
     pub spectrum_stride: usize,
     /// Relative energy error threshold used by `validate()`.
@@ -116,7 +127,7 @@ impl TaylorGreenBenchmarkConfig {
             kinematic_viscosity,
             density,
             time_step,
-            final_time,
+            final_time: instant_at(final_time),
             spectrum_stride,
             validation_tolerance,
         })
@@ -132,7 +143,7 @@ impl TaylorGreenBenchmarkConfig {
     /// Number of DNS steps implied by the benchmark horizon.
     #[must_use]
     pub fn step_count(&self) -> usize {
-        let steps = (self.final_time / self.time_step).round();
+        let steps = (self.final_time.into_time().into_base() / self.time_step).round();
         steps.max(1.0) as usize
     }
 
@@ -158,7 +169,7 @@ impl TaylorGreenBenchmarkConfig {
         let max_steps = runtime.max_iterations.max(1);
         let configured_steps = resolved.step_count();
         let effective_steps = configured_steps.min(max_steps);
-        resolved.final_time = effective_steps as f64 * resolved.time_step;
+        resolved.final_time = instant_at(effective_steps as f64 * resolved.time_step);
 
         resolved
     }
@@ -173,7 +184,7 @@ impl Default for TaylorGreenBenchmarkConfig {
             kinematic_viscosity: 0.01,
             density: 1.0,
             time_step: 0.0025,
-            final_time: 0.025,
+            final_time: instant_at(0.025),
             spectrum_stride: 1,
             validation_tolerance: 0.25,
         }
@@ -185,8 +196,10 @@ impl Default for TaylorGreenBenchmarkConfig {
 pub struct TaylorGreenCheckpoint {
     /// Step index for the checkpoint.
     pub step: usize,
-    /// Physical time of the checkpoint.
-    pub time: f64,
+    /// Physical time point of the checkpoint, stored as SI seconds.
+    #[serde(serialize_with = "time::serialize_instant")]
+    #[serde(deserialize_with = "time::deserialize_instant")]
+    pub time: Instant<f64>,
     /// Numerically measured kinetic energy.
     ///
     /// Integrated over one vortex cell `L³`, like the reference.
@@ -277,7 +290,7 @@ impl TaylorGreenBenchmark3D {
 
         let mut velocity = Self::initial_velocity_field(&config, &solution);
         let mut history = TaylorGreenBenchmarkHistory::default();
-        let start = Instant::now();
+        let start = WallClock::now();
         let step_count = config.step_count();
         let mut current_time = 0.0_f64;
 
@@ -395,7 +408,7 @@ impl TaylorGreenBenchmark3D {
             .insert("time_step".to_string(), format!("{:.6}", config.time_step));
         result.metadata.insert(
             "final_time".to_string(),
-            format!("{:.6}", config.final_time),
+            format!("{:.6}", config.final_time.into_time().into_base()),
         );
         result
             .metadata
@@ -475,7 +488,7 @@ impl TaylorGreenBenchmark3D {
 
         Ok(TaylorGreenCheckpoint {
             step,
-            time,
+            time: instant_at(time),
             numerical_energy,
             analytic_energy,
             relative_energy_error,

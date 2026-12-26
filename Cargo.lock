@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-1d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -480,6 +480,7 @@ dependencies = [
  "criterion",
  "electra-network",
  "eunomia",
+ "horae-time",
  "iris-viz",
  "leto",
  "leto-ops",
@@ -495,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-2d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -527,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-3d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -556,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -568,6 +569,7 @@ dependencies = [
  "gaia-mesh",
  "hephaestus-wgpu",
  "horae-civil-time",
+ "horae-time",
  "indexmap",
  "leto",
  "leto-ops",
@@ -586,14 +588,18 @@ dependencies = [
 
 [[package]]
 name = "cfd-io"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "aequitas",
  "bincode",
+ "cfd-core",
  "consus-core",
  "consus-hdf5",
  "consus-io",
  "csv",
  "eunomia",
+ "horae-civil-time",
+ "horae-time",
  "leto",
  "proptest",
  "ritk-vtk",
@@ -606,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-math"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "athena-core",
@@ -617,6 +623,7 @@ dependencies = [
  "eunomia",
  "futures",
  "hermes-simd",
+ "horae-time",
  "leto",
  "leto-ops",
  "moirai-runtime",
@@ -629,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-optim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -659,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-python"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "cfd-1d",
@@ -679,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematic-mesh"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "cfd-io",
@@ -693,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "cfd-core",
@@ -708,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-validation"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -725,6 +732,7 @@ dependencies = [
  "eunomia",
  "gaia-mesh",
  "horae-civil-time",
+ "horae-time",
  "leto",
  "leto-ops",
  "moirai-runtime",

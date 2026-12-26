@@ -43,7 +43,10 @@ fn dg_advection_benchmark(c: &mut Criterion) {
                         // solver passes t_final after the first few iterations
                         // and every later call returns the completed
                         // early-exit, so the bench measured nothing.
-                        solver.t = 0.0;
+                        solver.t = horae::time::Instant::new(
+                            aequitas::systems::si::quantities::Time::from_base(0.0),
+                        )
+                        .expect("finite benchmark epoch");
                         solver
                             .step(&f, None::<&fn(f64, &Array2<f64>) -> Result<Array2<f64>>>)
                             .expect("expected value")
@@ -90,7 +93,10 @@ fn dg_burgers_benchmark(c: &mut Criterion) {
                         };
                         // Same reset as the advection bench: measure one real
                         // step, not the completed early-exit.
-                        solver.t = 0.0;
+                        solver.t = horae::time::Instant::new(
+                            aequitas::systems::si::quantities::Time::from_base(0.0),
+                        )
+                        .expect("finite benchmark epoch");
                         solver
                             .step(&f, None::<&fn(f64, &Array2<f64>) -> Result<Array2<f64>>>)
                             .expect("expected value")
