@@ -12,6 +12,10 @@ use cfd_core::physics::fluid::blood::{CarreauYasudaBlood, CassonBlood};
 ///
 /// The daughters are 1.5 times as long as the parent. Their width follows Murray's law,
 /// `w_p^3 = 3 w_d^3`, and the outer ones enclose `angle` with the parent.
+///
+/// The solution has two known faults. The outlets of the outer daughters close when the grid
+/// is refined (issue #650), and the solver counts the convection across the stream twice
+/// (issue #661).
 #[pyclass(name = "TrifurcationSolver2D", skip_from_py_object)]
 pub struct PyTrifurcationSolver2D {
     #[pyo3(get)]
@@ -45,8 +49,22 @@ impl PyTrifurcationSolver2D {
     ///
     /// `flow_rate` is the flow through the parent per unit depth in m²/s. `blood_type` is
     /// "casson", "carreau_yasuda" or anything else for a Newtonian fluid.
+    ///
+    /// Raises `RuntimeError` if the width or the length is not positive, a value is not finite,
+    /// no row of cells fits into the parent, or the solver diverges. Issues #650 and #661
+    /// affect the solution, see the class.
     fn solve(&self, flow_rate: f64, blood_type: &str) -> PyResult<PyTrifurcationResult2D> {
         use cfd_2d::solvers::n_furcation_flow::{NFurcationGeometry, NFurcationSolver2D};
+
+        let error =
+            |reason: &str| PyRuntimeError::new_err(format!("Trifurcation solver error: {reason}"));
+        let positive = |value: f64| value.is_finite() && value > 0.0;
+        if !positive(self.width) || !positive(self.length) {
+            return Err(error("width and length must be positive and finite"));
+        }
+        if !self.angle.is_finite() || !flow_rate.is_finite() {
+            return Err(error("angle and flow_rate must be finite"));
+        }
 
         let geometry = NFurcationGeometry::new_symmetric(
             self.width,
@@ -58,6 +76,12 @@ impl PyTrifurcationSolver2D {
         );
         let [x_min, x_max, y_min, y_max] = geometry.bounding_box();
         let ny = (self.nx as f64 * (y_max - y_min) / (x_max - x_min)).ceil() as usize;
+        // Lower cells than the parent is wide have at least one row of centres in it.
+        if (y_max - y_min) / ny as f64 >= self.width {
+            return Err(error(
+                "nx is too small, no row of cells fits into the parent",
+            ));
+        }
         let density = cfd_core::physics::fluid::blood::constants::BLOOD_DENSITY.into_base();
         let mut solver = NFurcationSolver2D::new(
             geometry,
@@ -71,7 +95,7 @@ impl PyTrifurcationSolver2D {
         let start = std::time::Instant::now();
         let solution = solver
             .solve(flow_rate / self.width)
-            .map_err(|e| PyRuntimeError::new_err(format!("Trifurcation solver error: {e}")))?;
+            .map_err(|e| error(&e.to_string()))?;
         Ok(PyTrifurcationResult2D {
             execution_time: start.elapsed().as_secs_f64(),
             q_parent: solution.q_parent,
