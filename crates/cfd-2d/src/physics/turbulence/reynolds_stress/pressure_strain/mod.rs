@@ -21,4 +21,4 @@ pub mod ssg;
 
 pub use linear::pressure_strain_linear;
 pub use quadratic::pressure_strain_quadratic;
-pub use ssg::pressure_strain_ssg;
+pub use ssg::{SsgConstants, pressure_strain_ssg};

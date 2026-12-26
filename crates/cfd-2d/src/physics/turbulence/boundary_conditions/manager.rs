@@ -1,7 +1,9 @@
 use crate::physics::turbulence::constants::{C_MU, EPSILON_MIN, OMEGA_MIN};
 use crate::physics::turbulence::wall_functions::WallTreatment;
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::Error;
 use eunomia::{FloatElement, NumericElement, RealField};
+use leto::geometry::Vector2;
 
 /// Turbulence boundary condition types
 #[derive(Debug, Clone)]
@@ -30,9 +32,22 @@ pub enum TurbulenceBoundaryCondition<T: RealField> {
 pub struct TurbulenceBoundaryManager<T: RealField> {
     pub(crate) nx: usize,
     pub(crate) ny: usize,
-    dx: T,
-    dy: T,
-    pub(crate) wall_distances: Vec<T>,
+    pub(super) dx: T,
+    pub(super) dy: T,
+}
+
+/// Nodes on one side of the grid.
+pub(super) struct Side<T> {
+    /// Index of the first node.
+    pub(super) first: usize,
+    /// Index step along the side.
+    pub(super) stride: usize,
+    /// Number of nodes.
+    pub(super) count: usize,
+    /// Distance of the first cell centre from the side.
+    pub(super) centre_distance: T,
+    /// Velocity component along the side.
+    pub(super) tangential: usize,
 }
 
 impl<T: RealField> TurbulenceBoundaryManager<T> {
@@ -73,46 +88,75 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
                 "TurbulenceBoundaryManager::try_new: dy must be finite and positive, got {dy:?}"
             )));
         }
-        let mut manager = Self {
-            nx,
-            ny,
-            dx,
-            dy,
-            wall_distances: vec![T::ZERO; nx * ny],
-        };
-        manager.calculate_wall_distances();
-        Ok(manager)
+        Ok(Self { nx, ny, dx, dy })
     }
 
-    /// Calculate wall distances for all grid points
-    fn calculate_wall_distances(&mut self) {
+    /// Distance of every cell centre from the nearest side of the grid.
+    pub(crate) fn wall_distances(&self) -> Vec<T> {
+        let half = T::from_f64(0.5);
+        let mut distances = Vec::with_capacity(self.nx * self.ny);
         for j in 0..self.ny {
             for i in 0..self.nx {
-                let idx = j * self.nx + i;
-
-                let half = T::from_f64(0.5);
                 let dist_left = (T::from_f64(i as f64) + half) * self.dx;
                 let dist_right = (T::from_f64((self.nx - 1 - i) as f64) + half) * self.dx;
                 let dist_bottom = (T::from_f64(j as f64) + half) * self.dy;
                 let dist_top = (T::from_f64((self.ny - 1 - j) as f64) + half) * self.dy;
 
-                let min_dist = dist_left
-                    .min_scalar(dist_right)
-                    .min_scalar(dist_bottom)
-                    .min_scalar(dist_top);
-                self.wall_distances[idx] = min_dist;
+                distances.push(
+                    dist_left
+                        .min_scalar(dist_right)
+                        .min_scalar(dist_bottom)
+                        .min_scalar(dist_top),
+                );
             }
+        }
+        distances
+    }
+
+    /// The side called `name`, or `None` for an unknown name.
+    pub(super) fn side(&self, name: &str) -> Option<Side<T>> {
+        let half = T::from_f64(0.5);
+        let vertical = |first: usize| Side {
+            first,
+            stride: self.nx,
+            count: self.ny,
+            centre_distance: half * self.dx,
+            tangential: 1,
+        };
+        let horizontal = |first: usize| Side {
+            first,
+            stride: 1,
+            count: self.nx,
+            centre_distance: half * self.dy,
+            tangential: 0,
+        };
+        match name {
+            "west" => Some(vertical(0)),
+            "east" => Some(vertical(self.nx - 1)),
+            "south" => Some(horizontal(0)),
+            "north" => Some(horizontal((self.ny - 1) * self.nx)),
+            _ => None,
         }
     }
 
     /// Apply k-ε boundary conditions
+    ///
+    /// The nodes on a wall are the centres of the cells next to it, half a cell
+    /// away. Their `k` and `ε` are those of the equilibrium log layer,
+    /// `u_τ²/√C_μ` and `u_τ³/(κy)`, with `u_τ` from the tangential velocity at the
+    /// node and the wall function of the boundary. The wall is at rest. A node at
+    /// rest, and [`WallFunction::LowReynolds`], give `k = 0` and the smallest `ε`.
+    ///
+    /// [`WallFunction::LowReynolds`]: crate::physics::turbulence::WallFunction::LowReynolds
     pub fn apply_k_epsilon_boundaries(
         &self,
         k: &mut [T],
         epsilon: &mut [T],
+        velocity: &[Vector2<T>],
+        molecular_viscosity: KinematicViscosity<T>,
         boundaries: &[(String, TurbulenceBoundaryCondition<T>)],
     ) {
-        self.apply_wall_boundaries_k_epsilon(k, epsilon, boundaries);
+        self.apply_wall_boundaries_k_epsilon(k, epsilon, velocity, molecular_viscosity, boundaries);
         self.apply_inlet_boundaries_k_epsilon(k, epsilon, boundaries);
         self.apply_outlet_boundaries(k, epsilon, boundaries);
 
@@ -124,13 +168,17 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
     }
 
     /// Apply k-ω SST boundary conditions
+    ///
+    /// A wall gets `k = 0` and Menter's `ω_w = 60ν/(β₁ y₁²)`, where `y₁` is the
+    /// distance of the first cell centre from that wall, half a cell.
     pub fn apply_k_omega_sst_boundaries(
         &self,
         k: &mut [T],
         omega: &mut [T],
+        molecular_viscosity: KinematicViscosity<T>,
         boundaries: &[(String, TurbulenceBoundaryCondition<T>)],
     ) {
-        self.apply_wall_boundaries_k_omega(k, omega, boundaries);
+        self.apply_wall_boundaries_k_omega(k, omega, molecular_viscosity, boundaries);
         self.apply_inlet_boundaries_k_omega(k, omega, boundaries);
         self.apply_outlet_boundaries(k, omega, boundaries);
 
@@ -438,7 +486,7 @@ mod tests {
             .expect("valid must succeed");
         assert_eq!(mgr.nx, 8);
         assert_eq!(mgr.ny, 12);
-        assert_eq!(mgr.wall_distances.len(), 96);
+        assert_eq!(mgr.wall_distances().len(), 96);
     }
 
     /// **Adversarial**: zero `nx` is rejected.

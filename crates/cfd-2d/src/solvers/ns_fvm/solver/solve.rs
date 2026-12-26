@@ -1,8 +1,10 @@
+use crate::physics::turbulence::TurbulenceModel;
 use crate::scalar;
 use crate::solvers::ns_fvm::boundary::{BloodModel, BoundaryCondition};
 use crate::solvers::ns_fvm::config::SolveResult;
 use crate::solvers::ns_fvm::solver::NavierStokesSolver2D;
 use crate::solvers::ns_fvm::solver::types::InletProfile;
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::CfdScalar;
 use cfd_core::error::Error;
 use eunomia::{FloatElement, NumericElement};
@@ -97,24 +99,27 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
                     &mut turb.k,
                     &mut turb.omega,
                     &velocity,
-                    self.density,
-                    mu_mol / self.density, // kinematic viscosity
+                    KinematicViscosity::from_base(mu_mol / self.density),
                     dt_pseudo,
                     self.grid.dx,
                     self.grid.dy_at(0),
                 );
-                // Update nu_t field from k and omega.
-                use crate::physics::turbulence::TurbulenceModel;
+                // Update nu_t field from k, omega and the strain-rate limiter.
                 for i in 0..nx {
                     for j in 0..ny {
-                        let idx = j * nx + i;
-                        let nu_t = turb.model.turbulent_viscosity(
-                            turb.k[idx],
-                            turb.omega[idx],
-                            self.density,
-                        );
-                        let nu_t_val = nu_t / self.density;
-                        self.field.nu_t[(i, j)] = if nu_t_val > zero { nu_t_val } else { zero };
+                        let nu_t = turb
+                            .model
+                            .eddy_viscosity_at(
+                                &turb.k,
+                                &turb.omega,
+                                &velocity,
+                                i,
+                                j,
+                                self.grid.dx,
+                                self.grid.dy_at(0),
+                            )
+                            .into_base();
+                        self.field.nu_t[(i, j)] = if nu_t > zero { nu_t } else { zero };
                     }
                 }
             }

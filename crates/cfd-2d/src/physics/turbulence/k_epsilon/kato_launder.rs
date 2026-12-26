@@ -25,6 +25,8 @@
 //! Around Stationary and Vibrating Square Cylinders", *Proc. 9th Symposium
 //! on Turbulent Shear Flows*, Kyoto, pp. 10.4.1–10.4.6.
 
+use eunomia::{NumericElement, RealField};
+
 /// Compute Kato-Launder production P_k = ν_t · S · Ω from the 2D velocity
 /// gradient tensor.
 ///
@@ -36,24 +38,21 @@
 /// # Returns
 ///
 /// Non-negative production term [m²/s³].
-pub fn kato_launder_production(velocity_gradient: &[[f64; 2]; 2], turbulent_viscosity: f64) -> f64 {
-    // Strain rate tensor: S_ij = 0.5 * (du_i/dx_j + du_j/dx_i)
-    let s_xx = velocity_gradient[0][0];
-    let s_yy = velocity_gradient[1][1];
-    let s_xy = 0.5 * (velocity_gradient[0][1] + velocity_gradient[1][0]);
+pub fn kato_launder_production<T: RealField>(
+    velocity_gradient: &[[T; 2]; 2],
+    turbulent_viscosity: T,
+) -> T {
+    let two = T::from_f64(2.0);
+    let [[du_dx, du_dy], [dv_dx, dv_dy]] = *velocity_gradient;
 
     // Strain rate magnitude: S = sqrt(2 * S_ij * S_ij)
-    // For 2D: 2 * (S_xx² + S_yy² + 2·S_xy²)  [S_xy = S_yx]
-    let s_mag = (2.0 * (s_xx * s_xx + s_yy * s_yy + 2.0 * s_xy * s_xy)).sqrt();
-
-    // Vorticity tensor: Ω_ij = 0.5 * (du_i/dx_j − du_j/dx_i)
-    // For 2D, the only independent component is:
-    // Ω_xy = 0.5 * (du/dy − dv/dx), Ω_yx = −Ω_xy
-    let omega_xy = 0.5 * (velocity_gradient[0][1] - velocity_gradient[1][0]);
+    // For 2D: 2 * (S_xx² + S_yy² + 2·S_xy²) with 2·S_xy = du/dy + dv/dx
+    let shear = du_dy + dv_dx;
+    let s_mag = <T as NumericElement>::sqrt(two * (du_dx * du_dx + dv_dy * dv_dy) + shear * shear);
 
     // Vorticity magnitude: Ω = sqrt(2 * Ω_ij * Ω_ij)
-    // For 2D: 2 * (Ω_xy² + Ω_yx²) = 4·Ω_xy²  ⇒  Ω = 2|Ω_xy|
-    let omega_mag = (4.0 * omega_xy * omega_xy).sqrt();
+    // For 2D the only independent component is Ω_xy = 0.5 * (du/dy − dv/dx) ⇒ Ω = 2|Ω_xy|
+    let omega_mag = <T as NumericElement>::abs(du_dy - dv_dx);
 
     turbulent_viscosity * s_mag * omega_mag
 }

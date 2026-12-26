@@ -13,6 +13,7 @@
 
 use super::super::constants::C_MU;
 use super::PressureStrainModel;
+use super::pressure_strain::SsgConstants;
 use super::tensor::ReynoldsStressTensor;
 use eunomia::RealField;
 use leto::Array2;
@@ -26,13 +27,10 @@ pub struct ReynoldsStressModel<T: RealField + Copy> {
     pub(super) c_mu: T,
     /// Redistribution coefficient $C_1$.
     pub c1: T,
-    pub(super) c2: T,
     pub(super) c1_star: T,
     pub(super) c2_star: T,
-    pub(super) c3: T,
-    pub(super) c3_star: T,
-    pub(super) c4: T,
-    pub(super) c5: T,
+    /// Constants of [`PressureStrainModel::SSG`].
+    pub(super) ssg: SsgConstants<T>,
     /// Active pressure-strain closure model.
     pub pressure_strain_model: PressureStrainModel,
     pub(super) _wall_reflection: bool,
@@ -59,13 +57,9 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             wall_distance: None,
             c_mu: constant(C_MU),
             c1: constant(1.8),
-            c2: constant(0.6),
             c1_star: constant(1.7),
             c2_star: constant(-1.05),
-            c3: constant(0.8),
-            c3_star: constant(1.3),
-            c4: constant(1.25),
-            c5: constant(0.40),
+            ssg: SsgConstants::default(),
             pressure_strain_model: PressureStrainModel::Quadratic,
             _wall_reflection: true,
             _curvature_correction: true,

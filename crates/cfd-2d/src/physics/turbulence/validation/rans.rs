@@ -4,6 +4,7 @@ use super::ValidationResult;
 use crate::physics::turbulence::constants::{C2_EPSILON, EPSILON_MIN, SST_BETA_1};
 use crate::physics::turbulence::traits::TurbulenceModel;
 use crate::physics::turbulence::{KEpsilonModel, KOmegaSSTModel, SpalartAllmaras};
+use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::{FloatElement, NumericElement, RealField as EunomiaRealField};
 use leto::geometry::Vector2;
 use std::fmt::Write;
@@ -157,8 +158,7 @@ impl<T: EunomiaRealField> TurbulenceValidator<T> {
                             &mut k,
                             &mut epsilon,
                             &vec![Vector2::new(T::ZERO, T::ZERO); nx * ny],
-                            T::ONE,
-                            Self::scalar(1e-5),
+                            KinematicViscosity::from_base(Self::scalar(1e-5)),
                             Self::scalar(0.01),
                             Self::scalar(0.1),
                             Self::scalar(0.1),
@@ -179,8 +179,7 @@ impl<T: EunomiaRealField> TurbulenceValidator<T> {
                             &mut k,
                             &mut omega,
                             &vec![Vector2::new(T::ZERO, T::ZERO); nx * ny],
-                            T::ONE,
-                            Self::scalar(1e-5),
+                            KinematicViscosity::from_base(Self::scalar(1e-5)),
                             Self::scalar(0.01),
                             Self::scalar(0.1),
                             Self::scalar(0.1),

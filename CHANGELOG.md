@@ -112,6 +112,41 @@
     match its reference. Checkpoints and metrics hold the energy of one
     vortex cell, and validation fails when the initial energies differ (#664).
 
+- [patch] The RANS models of `cfd-2d` no longer depend on the fluid density.
+  Production and diffusion carried `ρ` and the sinks did not, so water and blood
+  gave a different state than a fluid of unit density. `k`, `ε`, `ω` and `ν_t`
+  change as follows (#721):
+  - `KOmegaSSTModel` is the 2003 version. `ν_t = a₁k/max(a₁ω, S F₂)`; it was
+    `0.31 k/ω` everywhere. The cross-diffusion keeps its sign, `F₁` tends to
+    zero in the freestream instead of one, `γ₁ = 5/9` and `γ₂ = 0.44`, and the
+    wall value is `ω = 60ν/(β₁y₁²)`; it was `60/(1e-10 m)²`.
+  - `KEpsilonModel` applies the wall function of its walls. It wrote `k = 0` on
+    all four sides, inlets and outlets included.
+  - `SpalartAllmaras` uses the viscosity of the fluid in
+    `TurbulenceModel::turbulent_viscosity`. It assumed `1e-5 m²/s`.
+  - The turbulent solver of `NavierStokesSolver2D` uses the limited SST
+    viscosity.
+  - `ReynoldsStressModel::production_term` of the `TurbulenceModel` trait uses
+    the symmetric strain rate; it was 4 times high in simple shear.
+
+- [patch] Wall functions in `cfd-2d` match their published laws (#724):
+  - Roughness heights are lengths. `k_s⁺ = k_s u_τ/ν` is evaluated from the
+    friction velocity, and `ΔB` follows Cebeci & Bradshaw between the smooth
+    and the fully rough limit `ln(k_s⁺)/κ + B − 8.5`. A height in metres used
+    to give a smooth wall, and `k_s⁺ = 200` gave a negative velocity.
+  - `calculate_y_plus` and `wall_shear_stress` solve for the friction velocity.
+    The former one-step estimate gave wall shear stresses 23 to 34% high in
+    the log layer.
+  - `Blended` is Kader's law and `WernerWengle` is the two-layer power law.
+  - `spalding_u_plus` uses `exp(−κB) = 0.1287`; it was 0.1108, which raised the
+    log layer by 0.37.
+
+- [patch] `PressureStrainModel::SSG` in `cfd-2d` is the published model. The
+  rotation term had the opposite sign, the constants were those of other
+  models, and the anisotropy was twice `b_ij`. Homogeneous shear now reaches the
+  published equilibrium. The time step passes the rotation rate, which was zero
+  before. `ReynoldsStressModel::c1` no longer affects this model (#734).
+
 ### Added
 
 - [minor] `WomersleyFlow::complex_impedance` in `cfd-1d`: resistance and
@@ -125,7 +160,29 @@
   time-dependent, three-dimensional Navier-Stokes solution for comparing
   solvers at `t > 0` (#664).
 
+- [minor] `cfd-2d` turbulence: `KEpsilonModel::set_boundaries`,
+  `KOmegaSSTModel::eddy_viscosity_at`, `blending_functions_at`,
+  `WallTreatment::friction_velocity`, `wall_specific_dissipation`,
+  `roughness_function` and `SsgConstants` (#721, #724, #734).
+
 ### Breaking
+
+- [major] Every viscosity in the `cfd-2d` trait `TurbulenceModel` is an Aequitas
+  `KinematicViscosity`, and the density argument is gone from
+  `turbulent_viscosity`, `turbulent_viscosity_with_limiter` and `update`. Pass
+  `μ/ρ`, and multiply `ν_t` by `ρ` in the momentum equation.
+  `turbulent_viscosity` takes the molecular viscosity, which Spalart-Allmaras
+  needs. `compute_blending_functions` of the SST model changes in the same way,
+  and `cross_diffusion` returns the signed term without a floor (#721).
+
+- [major] `cfd-2d` wall treatment (#724, #721). `WallRoughness::rough` takes a
+  `Length`, and the fields `roughness_type` and `roughness_function` are removed
+  because they depend on the flow; use `RoughnessType::classify(k_s⁺)` and
+  `roughness_function(k_s⁺)`. `WallTreatment::u_plus` takes `k_s⁺` after `y⁺`,
+  and `wall_omega` takes the friction velocity first.
+  `TurbulenceBoundaryManager::apply_k_omega_sst_boundaries` takes the molecular
+  viscosity, and `apply_k_epsilon_boundaries` the velocity and the molecular
+  viscosity.
 
 - [major] `cfd-validation` separates the two Taylor-Green cases by type,
   because only the 2D vortex solves the Navier-Stokes equations for `t > 0`

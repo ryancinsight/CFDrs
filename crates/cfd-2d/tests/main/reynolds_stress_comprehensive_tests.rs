@@ -17,6 +17,7 @@
 //! - Launder, B. E., et al. (1975). Progress in RSTM development. J. Fluid Mech.
 //! - Speziale, C. G., et al. (1991). Modelling pressure-strain correlation. J. Fluid Mech.
 
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_2d::physics::turbulence::reynolds_stress::{
     PressureStrainModel, ReynoldsStressModel, ReynoldsStressTensor,
 };
@@ -393,7 +394,9 @@ fn test_turbulence_model_trait() {
     assert!(!model.is_valid_for_reynolds(500.0)); // Too low Re
 
     // Test turbulent viscosity calculation
-    let nu_t = model.turbulent_viscosity(1.0, 0.1, 1.0);
+    let nu_t = model
+        .turbulent_viscosity(1.0, 0.1, KinematicViscosity::from_base(1e-5))
+        .into_base();
     let expected_nu_t = 0.09 * 1.0 * 1.0 / 0.1; // C_μ k² / ε
     assert_relative_eq!(nu_t, expected_nu_t, epsilon = 1e-10);
 

@@ -6,6 +6,7 @@ use crate::physics::turbulence::traits::TurbulenceModel;
 use crate::physics::turbulence::{
     DetachedEddySimulation, KEpsilonModel, KOmegaSSTModel, SmagorinskyLES,
 };
+use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::{FloatElement, RealField as EunomiaRealField};
 use leto::Array2;
 use leto::geometry::Vector2;
@@ -196,8 +197,7 @@ impl<T: EunomiaRealField + Copy> TurbulenceValidator<T> {
                     &mut k_field,
                     &mut eps_field,
                     &velocity_field,
-                    1.0,
-                    kinematic_viscosity,
+                    KinematicViscosity::from_base(kinematic_viscosity),
                     dt,
                     dx,
                     dy,
@@ -263,8 +263,7 @@ impl<T: EunomiaRealField + Copy> TurbulenceValidator<T> {
                     &mut k_field,
                     &mut omega_field,
                     &velocity_field,
-                    1.0,
-                    kinematic_viscosity,
+                    KinematicViscosity::from_base(kinematic_viscosity),
                     dt,
                     dx,
                     dy,

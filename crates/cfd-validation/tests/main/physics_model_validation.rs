@@ -134,17 +134,26 @@ fn taskin_and_giersiepen_agree_within_factor_of_two() {
 
 #[test]
 fn spalding_matches_piecewise_in_log_layer() {
-    // For y+ >= 50 (fully in the log layer), Spalding and log-law agree within 2%.
-    // The buffer layer extends to y+ ~ 30, so we start at y+ = 50.
-    // Log-law: u+ = (1/kappa) * ln(y+) + B, kappa=0.41, B=5.0
+    // Roots of Spalding's relation for kappa = 0.41 and B = 5.0 (SciPy brentq), and
+    // their distance from the log-law u+ = (1/kappa) * ln(y+) + B. The law of
+    // Spalding approaches the log-law from below: 2.5% at y+ = 50, 1.0% at 100.
+    // A 2% comparison at y+ = 50 used to pass because the implementation had
+    // exp(-kappa B) = 0.1108 instead of 0.1287.
     let kappa = 0.41;
     let b = 5.0;
 
-    for &y_plus in &[50.0, 100.0, 200.0, 500.0, 1000.0] {
-        let u_plus_spalding = cfd_2d::physics::turbulence::wall_functions::spalding_u_plus(y_plus);
-        let u_plus_log_law = y_plus.ln() / kappa + b;
+    for (y_plus, expected, below_log_law) in [
+        (50.0_f64, 14.178_686_000_912_4, 0.025),
+        (100.0, 16.077_101_074_138_586, 0.0096),
+        (200.0, 17.862_088_045_114_58, 0.0034),
+        (500.0, 20.145_491_916_726_77, 0.000_61),
+        (1000.0, 21.848_234_369_251_724, 0.000_01),
+    ] {
+        let u_plus = cfd_2d::physics::turbulence::wall_functions::spalding_u_plus(y_plus);
+        assert_relative_eq!(u_plus, expected, epsilon = 1e-9);
 
-        assert_relative_eq!(u_plus_spalding, u_plus_log_law, max_relative = 0.02,);
+        let log_law = y_plus.ln() / kappa + b;
+        assert_relative_eq!(u_plus, log_law, max_relative = below_log_law);
     }
 }
 

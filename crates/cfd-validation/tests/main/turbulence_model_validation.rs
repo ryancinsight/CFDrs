@@ -12,8 +12,12 @@
 //! - Menter, F.R. (1994). "Two-equation eddy-viscosity turbulence models for
 //!   engineering applications". AIAA Journal, 32(8), 1598-1605.
 
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_2d::physics::turbulence::{k_epsilon::KEpsilonModel, traits::TurbulenceModel};
 use eunomia::{FloatElement, assert_relative_eq};
+
+/// Kinematic viscosity of air at 20°C [m²/s].
+const NU_AIR: f64 = 1.5e-5;
 
 /// Flat plate boundary layer test case per White (2006)
 ///
@@ -24,8 +28,7 @@ fn test_k_epsilon_flat_plate_boundary_layer() {
     // Problem setup: Flat plate at Re_x = 1e6
     let re_x = 1.0e6_f64;
     let u_inf = 10.0; // Free-stream velocity (m/s)
-    let nu = 1.5e-5; // Kinematic viscosity (m²/s) for air at 20°C
-    let rho = 1.225; // Density (kg/m³) for air at 20°C
+    let nu = NU_AIR; // Kinematic viscosity (m²/s) for air at 20°C
 
     // Characteristic length from Reynolds number: Re_x = U∞ x / ν
     let x = re_x * nu / u_inf; // ≈ 1.5 m
@@ -46,20 +49,20 @@ fn test_k_epsilon_flat_plate_boundary_layer() {
     let epsilon = 0.09_f64.powf(0.75) * k.powf(1.5) / (0.09 * delta); // ≈ 0.23 m²/s³
 
     // Calculate turbulent viscosity
-    let nu_t = model.turbulent_viscosity(k, epsilon, rho);
+    let nu_t = model.turbulent_viscosity(k, epsilon, KinematicViscosity::from_base(NU_AIR));
 
     // Expected turbulent viscosity: ν_t ≈ C_μ k² / ε
     let nu_t_expected = 0.09 * k * k / epsilon;
 
     // Verify turbulent viscosity calculation (should match theoretical formula)
-    assert_relative_eq!(nu_t / rho, nu_t_expected, epsilon = 1e-10);
+    assert_relative_eq!(nu_t.into_base(), nu_t_expected, epsilon = 1e-10);
 
     // Skin friction coefficient: C_f = 2 τ_w / (ρ U∞²)
     // For turbulent flat plate: C_f ≈ 0.058 / Re_x^(1/5) (White correlation)
     let cf_white = 0.058 / re_x.nth_root(5); // ≈ 0.00296
 
     // Turbulent viscosity ratio near wall
-    let nu_t_ratio = nu_t / rho / nu;
+    let nu_t_ratio = nu_t.into_base() / nu;
 
     // Assert turbulent viscosity is significantly higher than laminar (factor > 10)
     assert!(
@@ -84,8 +87,7 @@ fn test_k_epsilon_channel_flow_production() {
     // Problem setup: Channel flow at Re_τ = 180
     let re_tau = 180.0_f64;
     let u_tau = 1.0; // Friction velocity (m/s)
-    let nu = 1.5e-5; // Kinematic viscosity (m²/s)
-    let rho = 1.225; // Density (kg/m³)
+    let nu = NU_AIR; // Kinematic viscosity (m²/s)
 
     // Channel half-height: _h = Re_τ ν / u_τ
     let _h = re_tau * nu / u_tau; // ≈ 2.7e-3 m (used for reference, not in calculations)
@@ -109,14 +111,20 @@ fn test_k_epsilon_channel_flow_production() {
     let epsilon = u_tau.powi(3) / (0.41 * y);
 
     // Calculate turbulent viscosity
-    let nu_t = model.turbulent_viscosity(k, epsilon, rho);
+    let nu_t = model.turbulent_viscosity(k, epsilon, KinematicViscosity::from_base(NU_AIR));
 
     // Production term: P_k = ν_t (∂U_i/∂x_j + ∂U_j/∂x_i) ∂U_i/∂x_j
     // For simple shear: P_k = ν_t * 2 * strain²
-    let production = model.production_term(&velocity_gradient, nu_t, k, y, nu);
+    let production = model.production_term(
+        &velocity_gradient,
+        nu_t,
+        k,
+        y,
+        KinematicViscosity::from_base(nu),
+    );
 
     // Expected production from DNS (approximate): P_k ≈ ε in equilibrium log layer
-    let production_expected = epsilon * rho;
+    let production_expected = epsilon;
 
     // Verify production term has correct order of magnitude
     // In equilibrium layer: P_k ≈ ε (production ≈ dissipation)
@@ -203,16 +211,15 @@ fn test_wall_distance_calculation() {
 /// (`ν_t/ν` typically 10-10,000 for engineering flows).
 #[test]
 fn test_turbulent_viscosity_ratio_bounds() {
-    let rho = 1.225_f64;
-    let nu = 1.5e-5; // Laminar kinematic viscosity
+    let nu = NU_AIR; // Laminar kinematic viscosity
 
     // k-ε model test
     {
         let model = KEpsilonModel::<f64>::new(100, 50);
         let k = 0.1; // m²/s²
         let epsilon = 1.0; // m²/s³
-        let nu_t = model.turbulent_viscosity(k, epsilon, rho);
-        let ratio = (nu_t / rho) / nu;
+        let nu_t = model.turbulent_viscosity(k, epsilon, KinematicViscosity::from_base(NU_AIR));
+        let ratio = nu_t.into_base() / nu;
 
         assert!(
             ratio >= 1.0,
@@ -231,7 +238,6 @@ fn test_turbulent_viscosity_ratio_bounds() {
 #[test]
 fn test_turbulent_viscosity_formula_consistency() {
     // Common flow conditions
-    let rho = 1.225_f64;
     let k = 0.01_f64; // m²/s²
     let u_tau = 1.0_f64; // Friction velocity
     let y = 0.01_f64; // Distance from wall
@@ -239,20 +245,20 @@ fn test_turbulent_viscosity_formula_consistency() {
     // k-ε model
     let ke_model = KEpsilonModel::<f64>::new(100, 50);
     let epsilon = u_tau.powi(3) / (0.41 * y); // Dissipation in log layer
-    let nu_t_ke = ke_model.turbulent_viscosity(k, epsilon, rho);
+    let nu_t_ke = ke_model.turbulent_viscosity(k, epsilon, KinematicViscosity::from_base(NU_AIR));
 
     // Expected from C_μ k²/ε formula
     let c_mu = 0.09_f64;
-    let nu_t_expected = rho * c_mu * k * k / epsilon;
+    let nu_t_expected = c_mu * k * k / epsilon;
 
     // k-ε model should match theoretical formula exactly
-    assert_relative_eq!(nu_t_ke, nu_t_expected, epsilon = 1e-10);
+    assert_relative_eq!(nu_t_ke.into_base(), nu_t_expected, epsilon = 1e-10);
 
     // Verify relationship: For k-ε, ω = ε/(C_μ*k) yields consistent turbulent viscosity
     // ν_t = C_μ k²/ε = C_μ k * (C_μ k/ε) = C_μ k/(ε/(C_μ k)) = C_μ k/ω (with β*=C_μ)
     // Allow factor of 11 due to different model constants (β* vs C_μ)
     let omega = epsilon / (c_mu * k);
-    let nu_t_from_omega = rho * c_mu * k / omega;
+    let nu_t_from_omega = c_mu * k / omega;
     assert_relative_eq!(nu_t_from_omega, nu_t_expected, epsilon = 11.0);
 }
 
@@ -272,10 +278,15 @@ fn test_strain_rate_calculation() {
 
     let k = 0.1;
     let epsilon = 1.0;
-    let rho = 1.225;
-    let nu_t = model.turbulent_viscosity(k, epsilon, rho);
+    let nu_t = model.turbulent_viscosity(k, epsilon, KinematicViscosity::from_base(NU_AIR));
 
-    let production = model.production_term(&velocity_gradient, nu_t, k, 0.0, 1.5e-5);
+    let production = model.production_term(
+        &velocity_gradient,
+        nu_t,
+        k,
+        0.0,
+        KinematicViscosity::from_base(NU_AIR),
+    );
 
     // Production term formula: P = ν_t * strain² * 2
     // where strain = sqrt(2 * S_ij * S_ij)
@@ -283,7 +294,7 @@ fn test_strain_rate_calculation() {
     // S_ij * S_ij = S_12² + S_21² = 2 * (γ/2)² = γ²/2
     // strain = sqrt(2 * γ²/2) = γ
     // P = ν_t * γ²
-    let production_expected = nu_t * gamma * gamma;
+    let production_expected = nu_t.into_base() * gamma * gamma;
 
     assert_relative_eq!(production, production_expected, epsilon = 1e-10);
 }

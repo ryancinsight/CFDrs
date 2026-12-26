@@ -2,6 +2,7 @@
 
 use super::SpalartAllmaras;
 use super::wall_distance::wall_distance_field_2d;
+use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::{error::Result, physics::constants::mathematical::numeric::TWO};
 use eunomia::RealField;
 use leto::geometry::Vector2;
@@ -141,32 +142,45 @@ impl<T: RealField> SpalartAllmaras<T> {
 
 // Implement TurbulenceModel trait for Spalart-Allmaras
 impl<T: RealField> crate::physics::turbulence::TurbulenceModel<T> for SpalartAllmaras<T> {
-    fn turbulent_viscosity(&self, _k: T, epsilon_or_omega: T, density: T) -> T {
-        // For SA model, k is not used, epsilon_or_omega represents ν̃ (modified viscosity)
-        let nu_tilde = epsilon_or_omega;
-        let molecular_viscosity = T::from_f64(1e-5); // Typical air viscosity
-        density * self.eddy_viscosity(nu_tilde, molecular_viscosity)
+    /// `ν_t = ν̃ f_v1(ν̃/ν)`. `k` is not used; `epsilon_or_omega` is ν̃.
+    fn turbulent_viscosity(
+        &self,
+        _k: T,
+        epsilon_or_omega: T,
+        molecular_viscosity: KinematicViscosity<T>,
+    ) -> KinematicViscosity<T> {
+        KinematicViscosity::from_base(
+            self.eddy_viscosity(epsilon_or_omega, molecular_viscosity.into_base()),
+        )
     }
 
     fn production_term(
         &self,
         velocity_gradient: &[[T; 2]; 2],
-        _turbulent_viscosity: T,
+        _turbulent_viscosity: KinematicViscosity<T>,
         turbulence_variable: T,
         wall_distance: T,
-        molecular_viscosity: T,
+        molecular_viscosity: KinematicViscosity<T>,
     ) -> T {
         // For SA model, production is calculated as P = Cb1 * S̃ * ν̃
         // turbulence_variable corresponds to ν̃ (nu_tilde)
         let nu_tilde = turbulence_variable;
         let vorticity = self.vorticity_magnitude(velocity_gradient);
 
-        let s_tilde =
-            self.modified_vorticity(vorticity, nu_tilde, molecular_viscosity, wall_distance);
+        let s_tilde = self.modified_vorticity(
+            vorticity,
+            nu_tilde,
+            molecular_viscosity.into_base(),
+            wall_distance,
+        );
 
         self.cb1 * s_tilde * nu_tilde
     }
 
+    /// Destruction `C_w1 f_w (ν̃/d)²` at `f_w = 1`, its value in the log layer.
+    ///
+    /// `f_w` depends on the vorticity, which this method does not receive. Use
+    /// [`SpalartAllmaras::destruction`] with the actual `f_w` elsewhere.
     fn dissipation_term(&self, nu_tilde: T, wall_distance: T) -> T {
         use crate::physics::turbulence::constants::EPSILON_MIN;
         let wall_distance = wall_distance.max_scalar(T::from_f64(EPSILON_MIN));
@@ -179,8 +193,7 @@ impl<T: RealField> crate::physics::turbulence::TurbulenceModel<T> for SpalartAll
         k: &mut [T],
         epsilon_or_omega: &mut [T],
         velocity: &[Vector2<T>],
-        _density: T,
-        molecular_viscosity: T,
+        molecular_viscosity: KinematicViscosity<T>,
         dt: T,
         dx: T,
         dy: T,
@@ -191,7 +204,7 @@ impl<T: RealField> crate::physics::turbulence::TurbulenceModel<T> for SpalartAll
             self,
             epsilon_or_omega,
             velocity,
-            molecular_viscosity,
+            molecular_viscosity.into_base(),
             dx,
             dy,
             dt,

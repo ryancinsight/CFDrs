@@ -18,11 +18,27 @@
 //! - κ ≈ 0.41 (von Kármán constant)
 //! - B ≈ 5.5 (log-law intercept)
 //!
+//! A rough wall lowers the intercept by `ΔB(k_s⁺)`; see [`roughness`].
+//!
+//! ### Friction Velocity
+//!
+//! The solver knows the velocity `U` at the distance `y` from the wall, and not
+//! `u_τ`. With `u⁺ = f(y⁺, k_s⁺)` the friction velocity is the root of
+//!
+//! ```text
+//! U = u_τ f(y u_τ/ν, k_s u_τ/ν)
+//! ```
+//!
+//! [`WallTreatment::friction_velocity`] solves this equation. `y⁺`, the wall shear
+//! stress and `k_s⁺` all follow from its root.
+//!
 //! ## Literature References
 //!
 //! - Schlichting (1979): *Boundary Layer Theory*
 //! - Spalding, D.B. (1961). *J. Appl. Mech.* 28(3):455–458.
 //! - Cebeci & Bradshaw (1977): *Momentum Transfer in Boundary Layers*
+//! - Kader, B.A. (1981). *Int. J. Heat Mass Transfer* 24(9):1541–1544.
+//! - Werner, H. & Wengle, H. (1991). *8th Symp. on Turbulent Shear Flows*, Munich.
 
 /// Wall roughness classification and roughness function computation.
 pub mod roughness;
@@ -31,12 +47,14 @@ pub mod roughness;
 pub mod spalding;
 
 use super::constants::{
-    BLENDING_FACTOR, C_MU, E_WALL_FUNCTION, EPSILON_MIN, KAPPA, OMEGA_WALL_COEFFICIENT,
+    BLENDING_FACTOR, C_MU, E_WALL_FUNCTION, EPSILON_MIN, KAPPA, LOG_LAW_INTERCEPT, SST_BETA_1,
     Y_PLUS_LOG_LAW, Y_PLUS_VISCOUS_SUBLAYER,
 };
+use super::k_omega_sst::wall_specific_dissipation;
+use aequitas::systems::si::quantities::{KinematicViscosity, Velocity};
 use eunomia::{FloatElement, NumericElement, RealField};
 
-pub use roughness::{RoughnessType, WallRoughness};
+pub use roughness::{RoughnessType, WallRoughness, roughness_function};
 pub use spalding::spalding_u_plus;
 
 /// Wall function types with enhanced physics.
@@ -44,15 +62,15 @@ pub use spalding::spalding_u_plus;
 pub enum WallFunction {
     /// Standard wall function (log-law) — Launder & Spalding (1974).
     Standard,
-    /// Blended wall treatment (all y⁺) — Menter (1994).
+    /// Smooth wall, one formula for all y⁺ — Kader (1981) blending.
     Blended,
     /// Low-Reynolds number (resolve to wall).
     LowReynolds,
     /// Rough wall function with equivalent sand-grain roughness.
     RoughWall,
-    /// Werner-Wengle wall function for complex surfaces.
+    /// Smooth wall, two-layer 1/7 power law — Werner & Wengle (1991).
     WernerWengle,
-    /// Automatic wall treatment (blends all approaches).
+    /// Sublayer, smooth or rough log-law, chosen from y⁺ and k_s⁺.
     Automatic,
 }
 
@@ -106,19 +124,24 @@ impl<T: RealField> WallTreatment<T> {
         self.roughness = roughness;
     }
 
-    /// Calculate u⁺ from y⁺ using wall function with roughness effects.
-    pub fn u_plus(&self, y_plus: T) -> T {
+    /// Calculate u⁺ from y⁺ and the roughness Reynolds number k_s⁺.
+    ///
+    /// `k_s_plus` is `k_s u_τ/ν`; see [`WallRoughness::sand_grain_plus`]. It is zero
+    /// on a smooth wall. Only [`WallFunction::RoughWall`] and
+    /// [`WallFunction::Automatic`] use it, the other laws are for smooth walls.
+    pub fn u_plus(&self, y_plus: T, k_s_plus: T) -> T {
         let result = match self.wall_function {
             WallFunction::Standard => self.standard_wall_function(y_plus),
             WallFunction::Blended => self.blended_wall_function(y_plus),
             WallFunction::LowReynolds => y_plus,
-            WallFunction::RoughWall => self.rough_wall_function(y_plus),
-            WallFunction::WernerWengle => self.werner_wengle_wall_function(y_plus),
-            WallFunction::Automatic => self.automatic_wall_function(y_plus),
+            WallFunction::RoughWall | WallFunction::Automatic => {
+                self.rough_wall_function(y_plus, k_s_plus)
+            }
+            WallFunction::WernerWengle => Self::werner_wengle_wall_function(y_plus),
         };
 
         if self.validation_mode {
-            self.validate_log_law(y_plus, result);
+            self.validate_log_law(y_plus, k_s_plus, result);
         }
 
         result
@@ -132,102 +155,69 @@ impl<T: RealField> WallTreatment<T> {
         if y_plus <= y_visc {
             y_plus
         } else if y_plus >= y_log {
-            <T as FloatElement>::ln(y_plus) / self.kappa + T::from_f64(5.5)
+            self.log_law(y_plus)
         } else {
             let u_visc = y_visc;
-            let u_log = <T as FloatElement>::ln(y_log) / self.kappa + T::from_f64(5.5);
+            let u_log = self.log_law(y_log);
             let blend = (y_plus - y_visc) / (y_log - y_visc);
             u_visc * (T::ONE - blend) + u_log * blend
         }
     }
 
-    /// Blended wall function for all y⁺ values (Reichardt blending).
-    fn blended_wall_function(&self, y_plus: T) -> T {
-        let blending = T::from_f64(BLENDING_FACTOR);
-        let exp_factor = <T as FloatElement>::exp(-y_plus * blending);
-
-        let u_visc = y_plus;
-        let u_log = (T::ONE / self.kappa) * <T as FloatElement>::ln(self.e_wall * y_plus);
-
-        u_visc * exp_factor + u_log * (T::ONE - exp_factor)
+    /// Smooth log-law `ln(y⁺)/κ + B`.
+    fn log_law(&self, y_plus: T) -> T {
+        <T as FloatElement>::ln(y_plus) / self.kappa + T::from_f64(LOG_LAW_INTERCEPT)
     }
 
-    /// Rough wall function with equivalent sand-grain roughness.
+    /// Blended wall function for all y⁺ values.
     ///
-    /// Based on Cebeci & Bradshaw (1977) formulation for rough surfaces.
-    fn rough_wall_function(&self, y_plus: T) -> T {
-        let k_s = self.roughness.equivalent_sand_grain;
-        let delta_b = self.roughness.roughness_function;
-
-        let k_s_plus = k_s;
-
-        if k_s_plus <= T::from_f64(0.1) {
-            self.standard_wall_function(y_plus)
-        } else {
-            let y_visc = T::from_f64(Y_PLUS_VISCOUS_SUBLAYER);
-
-            if y_plus <= y_visc {
-                y_plus
-            } else {
-                let b_smooth = T::from_f64(5.5);
-                let b_rough = b_smooth - delta_b;
-                (T::ONE / self.kappa) * <T as FloatElement>::ln((y_plus + k_s_plus) / k_s_plus)
-                    + b_rough
-            }
+    /// `u⁺ = y⁺ e^Γ + ln(E y⁺)/κ · e^{1/Γ}` with `Γ = −0.01 y⁺⁴/(1 + 5y⁺)`
+    /// (Kader 1981).
+    fn blended_wall_function(&self, y_plus: T) -> T {
+        let y_squared = y_plus * y_plus;
+        let gamma = -T::from_f64(BLENDING_FACTOR) * y_squared * y_squared
+            / (T::ONE + T::from_f64(5.0) * y_plus);
+        // Γ → 0 leaves the sublayer alone; 1/Γ is then not finite.
+        if gamma >= T::ZERO {
+            return y_plus;
         }
+        let u_log = <T as FloatElement>::ln(self.e_wall * y_plus) / self.kappa;
+        y_plus * <T as FloatElement>::exp(gamma) + u_log * <T as FloatElement>::exp(T::ONE / gamma)
     }
 
-    /// Werner-Wengle wall function for complex surfaces.
-    fn werner_wengle_wall_function(&self, y_plus: T) -> T {
-        let k_s_plus = self.roughness.equivalent_sand_grain;
-
-        if k_s_plus <= T::from_f64(0.1) {
-            self.blended_wall_function(y_plus)
-        } else {
-            let a1 = T::from_f64(8.3);
-            let a2 = T::from_f64(1.0 / 7.0);
-            let b = T::from_f64(1.0 / 7.0);
-
-            let y_eff = T::ONE / self.kappa * <T as FloatElement>::ln(y_plus + k_s_plus) - T::ONE;
-            let exp_term = <T as FloatElement>::exp(-a1 * y_eff * y_eff);
-
-            a1 * (T::ONE - exp_term)
-                + a2 * (T::ONE - <T as FloatElement>::exp(-b * y_eff)) * (T::ONE - exp_term)
+    /// Wall function with equivalent sand-grain roughness.
+    ///
+    /// The smooth law below `u⁺ = ln(y⁺)/κ + B − ΔB(k_s⁺)` and this law above it.
+    /// The two meet, so `u⁺` is continuous in both arguments, and `k_s⁺ ≤ 2.25`
+    /// gives the smooth law.
+    ///
+    /// The log-law starts at the top of the roughness. A node closer to the wall
+    /// than `k_s` gets the value at `y = k_s`, which is 8.5 on a fully rough wall.
+    fn rough_wall_function(&self, y_plus: T, k_s_plus: T) -> T {
+        let smooth = self.standard_wall_function(y_plus);
+        if let RoughnessType::Smooth = RoughnessType::classify(k_s_plus) {
+            return smooth;
         }
+        let rough = self.log_law(y_plus.max_scalar(k_s_plus)) - roughness_function(k_s_plus);
+        smooth.min_scalar(rough)
     }
 
-    /// Automatic wall treatment that blends all approaches based on y⁺.
-    fn automatic_wall_function(&self, y_plus: T) -> T {
-        let y_visc = T::from_f64(Y_PLUS_VISCOUS_SUBLAYER);
-        let y_log = T::from_f64(Y_PLUS_LOG_LAW);
-
-        if y_plus <= y_visc {
-            y_plus
-        } else if y_plus >= y_log {
-            if self.roughness.equivalent_sand_grain > T::from_f64(0.1) {
-                self.rough_wall_function(y_plus)
-            } else {
-                self.standard_wall_function(y_plus)
-            }
-        } else {
-            let viscous_part = self.blended_wall_function(y_plus.min_scalar(y_visc));
-            let log_part = if self.roughness.equivalent_sand_grain > T::from_f64(0.1) {
-                self.rough_wall_function(y_plus.max_scalar(y_log))
-            } else {
-                self.standard_wall_function(y_plus.max_scalar(y_log))
-            };
-
-            let blend_factor = (y_plus - y_visc) / (y_log - y_visc);
-            viscous_part * (T::ONE - blend_factor) + log_part * blend_factor
-        }
+    /// Werner-Wengle wall function.
+    ///
+    /// `u⁺ = y⁺` up to `y⁺ = 11.81` and `u⁺ = 8.3 y⁺^{1/7}` above. The limit is the
+    /// intersection of the two, `8.3^{7/6}`.
+    fn werner_wengle_wall_function(y_plus: T) -> T {
+        let power_law =
+            T::from_f64(8.3) * <T as FloatElement>::powf(y_plus, T::from_f64(1.0 / 7.0));
+        y_plus.min_scalar(power_law)
     }
 
     /// Validate log-law compliance and issue warnings if needed.
-    fn validate_log_law(&self, y_plus: T, u_plus: T) {
+    fn validate_log_law(&self, y_plus: T, k_s_plus: T, u_plus: T) {
         let y_log = T::from_f64(Y_PLUS_LOG_LAW);
 
         if y_plus >= y_log {
-            let log_law_value = <T as FloatElement>::ln(y_plus) / self.kappa + T::from_f64(5.5);
+            let log_law_value = self.log_law(y_plus) - roughness_function(k_s_plus);
             let relative_error = <T as NumericElement>::abs(u_plus - log_law_value) / log_law_value;
 
             if relative_error > T::from_f64(0.1) {
@@ -240,7 +230,100 @@ impl<T: RealField> WallTreatment<T> {
         }
     }
 
-    /// Calculate wall shear stress.
+    /// Friction velocity `u_τ` from the velocity at one point of the wall layer.
+    ///
+    /// Solves `|U| = u_τ f(y u_τ/ν, k_s u_τ/ν)` for the selected wall function `f`.
+    ///
+    /// # Arguments
+    /// * `velocity_parallel` - Velocity component along the wall, relative to it
+    /// * `wall_distance` - Distance of the point from the wall
+    /// * `density`, `viscosity` - Density and dynamic viscosity
+    ///
+    /// # Theorem -- Unique Root
+    ///
+    /// The right-hand side `g(u_τ) = u_τ f` increases from zero without bound, so
+    /// the root exists and is unique. **Proof.** For `y⁺ ≥ 1` every law has
+    /// `u⁺ ≥ 0.9`, so `g` is unbounded. `g` can only decrease where `f` falls faster
+    /// than `1/u_τ`. `f` falls only between smooth and fully rough, by less than
+    /// one unit of `u⁺` per e-fold of `u_τ`, where `u⁺` exceeds that by far.
+    ///
+    /// The laminar value `√(ν|U|/y)` is the root for `u⁺ = y⁺` and starts the
+    /// search. Doubling or halving it encloses the root, and the Illinois form of
+    /// the secant method keeps it enclosed. A solve takes 7 evaluations of the wall
+    /// function on average.
+    pub fn friction_velocity(
+        &self,
+        velocity_parallel: T,
+        wall_distance: T,
+        density: T,
+        viscosity: T,
+    ) -> T {
+        let nu = viscosity / density;
+        let speed = <T as NumericElement>::abs(velocity_parallel);
+        let laminar = <T as NumericElement>::sqrt(nu * speed / wall_distance);
+        if laminar <= T::ZERO || !<T as NumericElement>::is_finite(laminar) {
+            return laminar;
+        }
+
+        let excess = |u_tau: T| {
+            let y_plus = wall_distance * u_tau / nu;
+            let k_s_plus = self.roughness.sand_grain_plus(
+                Velocity::from_base(u_tau),
+                KinematicViscosity::from_base(nu),
+            );
+            u_tau * self.u_plus(y_plus, k_s_plus) - speed
+        };
+
+        let two = T::from_f64(2.0);
+        let half = T::from_f64(0.5);
+        let (mut low, mut excess_low) = (laminar, excess(laminar));
+        let (mut high, mut excess_high) = (low, excess_low);
+        while excess_high < T::ZERO {
+            (low, excess_low) = (high, excess_high);
+            high = two * low;
+            excess_high = excess(high);
+        }
+        while excess_low > T::ZERO {
+            (high, excess_high) = (low, excess_low);
+            low = half * high;
+            excess_low = excess(low);
+        }
+
+        const MAX_ITERATIONS: usize = 100;
+        let tolerance = T::from_f64(4.0) * T::EPSILON;
+        let mut root = high;
+        // Which end the last step moved: a repeat halves the excess at the other end,
+        // so that neither end can stall.
+        let mut moved_low = None;
+        for _ in 0..MAX_ITERATIONS {
+            if excess_high == excess_low {
+                break;
+            }
+            let next = high - excess_high * (high - low) / (excess_high - excess_low);
+            let converged = <T as NumericElement>::abs(next - root) <= tolerance * next;
+            root = next;
+            let excess_root = excess(root);
+            if converged || excess_root == T::ZERO {
+                break;
+            }
+            let below = excess_root < T::ZERO;
+            if below {
+                (low, excess_low) = (root, excess_root);
+                if moved_low == Some(true) {
+                    excess_high *= half;
+                }
+            } else {
+                (high, excess_high) = (root, excess_root);
+                if moved_low == Some(false) {
+                    excess_low *= half;
+                }
+            }
+            moved_low = Some(below);
+        }
+        root
+    }
+
+    /// Magnitude of the wall shear stress, `τ_w = ρ u_τ²`.
     pub fn wall_shear_stress(
         &self,
         velocity_parallel: T,
@@ -248,18 +331,13 @@ impl<T: RealField> WallTreatment<T> {
         density: T,
         viscosity: T,
     ) -> T {
-        let y_plus = self.calculate_y_plus(wall_distance, velocity_parallel, density, viscosity);
-        let u_plus = self.u_plus(y_plus);
-
-        if u_plus > T::ZERO {
-            let u_tau = velocity_parallel / u_plus;
-            density * u_tau * u_tau
-        } else {
-            viscosity * velocity_parallel / wall_distance
-        }
+        let u_tau = self.friction_velocity(velocity_parallel, wall_distance, density, viscosity);
+        density * u_tau * u_tau
     }
 
-    /// Calculate y⁺ dimensionless wall distance.
+    /// Calculate the dimensionless wall distance `y⁺ = y u_τ/ν`.
+    ///
+    /// `u_τ` is that of [`Self::friction_velocity`].
     pub fn calculate_y_plus(
         &self,
         wall_distance: T,
@@ -267,10 +345,8 @@ impl<T: RealField> WallTreatment<T> {
         density: T,
         viscosity: T,
     ) -> T {
-        let u_tau_init = <T as NumericElement>::sqrt(
-            viscosity * <T as NumericElement>::abs(velocity_parallel) / (density * wall_distance),
-        );
-        let y_plus = density * u_tau_init * wall_distance / viscosity;
+        let u_tau = self.friction_velocity(velocity_parallel, wall_distance, density, viscosity);
+        let y_plus = density * u_tau * wall_distance / viscosity;
         y_plus.max_scalar(T::from_f64(EPSILON_MIN))
     }
 
@@ -286,24 +362,28 @@ impl<T: RealField> WallTreatment<T> {
         u_tau.powi(3) / (kappa * wall_distance)
     }
 
-    /// Calculate omega at wall.
-    pub fn wall_omega(&self, wall_distance: T, viscosity: T, density: T) -> T {
+    /// Calculate omega for the wall treatment.
+    ///
+    /// - [`WallFunction::LowReynolds`] resolves the sublayer. The result is Menter's
+    ///   value for the wall node, `60ν/(β₁y²)`, with `y` the distance of the first
+    ///   node; see [`wall_specific_dissipation`].
+    /// - The other treatments place the first node at `y`. The result is ω at that
+    ///   node: the larger of the sublayer solution `6ν/(β₁y²)` and the log-layer
+    ///   solution `u_τ/(√C_μ κ y)`. The two are equal at `y⁺ = 9.8`.
+    ///
+    /// # Arguments
+    /// * `u_tau` - Friction velocity, see [`Self::friction_velocity`]
+    /// * `wall_distance` - Distance of the first node
+    /// * `viscosity`, `density` - Dynamic viscosity and density
+    pub fn wall_omega(&self, u_tau: T, wall_distance: T, viscosity: T, density: T) -> T {
+        let nu = viscosity / density;
         if let WallFunction::LowReynolds = self.wall_function {
-            let coeff = T::from_f64(OMEGA_WALL_COEFFICIENT);
-            let nu = viscosity / density;
-            coeff * nu / (wall_distance * wall_distance)
-        } else {
-            let u_tau = <T as NumericElement>::sqrt(viscosity / (density * wall_distance));
-            let y_plus = density * u_tau * wall_distance / viscosity;
-
-            if y_plus < T::from_f64(Y_PLUS_VISCOUS_SUBLAYER) {
-                let coeff = T::from_f64(OMEGA_WALL_COEFFICIENT);
-                let nu = viscosity / density;
-                coeff * nu / (wall_distance * wall_distance)
-            } else {
-                u_tau / (self.kappa * wall_distance)
-            }
+            return wall_specific_dissipation(KinematicViscosity::from_base(nu), wall_distance);
         }
+        let sublayer = T::from_f64(6.0 / SST_BETA_1) * nu / (wall_distance * wall_distance);
+        let sqrt_c_mu = <T as NumericElement>::sqrt(T::from_f64(C_MU));
+        let log_layer = u_tau / (sqrt_c_mu * self.kappa * wall_distance);
+        sublayer.max_scalar(log_layer)
     }
 
     /// Get wall function type.

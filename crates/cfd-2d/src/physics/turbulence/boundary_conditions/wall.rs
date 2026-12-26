@@ -3,8 +3,12 @@
 //! Provides wall boundary conditions for k-ε, k-ω SST, and Spalart-Allmaras models.
 
 use super::manager::{TurbulenceBoundaryCondition, TurbulenceBoundaryManager};
-use crate::physics::turbulence::constants::{EPSILON_MIN, SST_BETA_1};
+use crate::physics::turbulence::constants::{C_MU, EPSILON_MIN};
+use crate::physics::turbulence::k_omega_sst::wall_specific_dissipation;
+use crate::physics::turbulence::wall_functions::WallFunction;
+use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::RealField;
+use leto::geometry::Vector2;
 
 impl<T: RealField> TurbulenceBoundaryManager<T> {
     /// Apply wall boundaries for k-ε model
@@ -12,42 +16,40 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
         &self,
         k: &mut [T],
         epsilon: &mut [T],
+        velocity: &[Vector2<T>],
+        molecular_viscosity: KinematicViscosity<T>,
         boundaries: &[(String, TurbulenceBoundaryCondition<T>)],
     ) {
         let eps_min = T::from_f64(EPSILON_MIN);
+        let c_mu = T::from_f64(C_MU);
 
         for (name, bc) in boundaries {
-            if let TurbulenceBoundaryCondition::Wall { .. } = bc {
-                match name.as_str() {
-                    "west" => {
-                        for j in 0..self.ny {
-                            let idx = j * self.nx;
-                            k[idx] = T::ZERO;
-                            epsilon[idx] = eps_min;
-                        }
-                    }
-                    "east" => {
-                        for j in 0..self.ny {
-                            let idx = j * self.nx + (self.nx - 1);
-                            k[idx] = T::ZERO;
-                            epsilon[idx] = eps_min;
-                        }
-                    }
-                    "south" => {
-                        for i in 0..self.nx {
-                            k[i] = T::ZERO;
-                            epsilon[i] = eps_min;
-                        }
-                    }
-                    "north" => {
-                        let base_idx = (self.ny - 1) * self.nx;
-                        for i in 0..self.nx {
-                            k[base_idx + i] = T::ZERO;
-                            epsilon[base_idx + i] = eps_min;
-                        }
-                    }
-                    _ => {}
-                }
+            let TurbulenceBoundaryCondition::Wall { wall_treatment } = bc else {
+                continue;
+            };
+            let Some(side) = self.side(name) else {
+                continue;
+            };
+            let resolves_sublayer = matches!(
+                wall_treatment.wall_function_type(),
+                WallFunction::LowReynolds
+            );
+            for node in 0..side.count {
+                let idx = side.first + node * side.stride;
+                let u_tau = if resolves_sublayer {
+                    T::ZERO
+                } else {
+                    wall_treatment.friction_velocity(
+                        velocity[idx][side.tangential],
+                        side.centre_distance,
+                        T::ONE,
+                        molecular_viscosity.into_base(),
+                    )
+                };
+                k[idx] = wall_treatment.wall_k(u_tau, c_mu);
+                epsilon[idx] = wall_treatment
+                    .wall_epsilon(u_tau, side.centre_distance)
+                    .max_scalar(eps_min);
             }
         }
     }
@@ -57,53 +59,19 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
         &self,
         k: &mut [T],
         omega: &mut [T],
+        molecular_viscosity: KinematicViscosity<T>,
         boundaries: &[(String, TurbulenceBoundaryCondition<T>)],
     ) {
         for (name, bc) in boundaries {
-            if let TurbulenceBoundaryCondition::Wall { wall_treatment: _ } = bc {
-                match name.as_str() {
-                    "west" => {
-                        for j in 0..self.ny {
-                            let idx = j * self.nx;
-                            k[idx] = T::ZERO;
-                            // ω_wall = 6ν/(β₁ y_wall²) for SST model
-                            let y_wall = self.wall_distances[idx].max_scalar(T::from_f64(1e-6));
-                            let omega_wall =
-                                T::from_f64(6.0) / (T::from_f64(SST_BETA_1) * y_wall * y_wall);
-                            omega[idx] = omega_wall;
-                        }
-                    }
-                    "east" => {
-                        for j in 0..self.ny {
-                            let idx = j * self.nx + (self.nx - 1);
-                            k[idx] = T::ZERO;
-                            let y_wall = self.wall_distances[idx].max_scalar(T::from_f64(1e-6));
-                            let omega_wall =
-                                T::from_f64(6.0) / (T::from_f64(SST_BETA_1) * y_wall * y_wall);
-                            omega[idx] = omega_wall;
-                        }
-                    }
-                    "south" => {
-                        for i in 0..self.nx {
-                            k[i] = T::ZERO;
-                            let y_wall = self.wall_distances[i].max_scalar(T::from_f64(1e-6));
-                            let omega_wall =
-                                T::from_f64(6.0) / (T::from_f64(SST_BETA_1) * y_wall * y_wall);
-                            omega[i] = omega_wall;
-                        }
-                    }
-                    "north" => {
-                        let base_idx = (self.ny - 1) * self.nx;
-                        for i in 0..self.nx {
-                            let idx = base_idx + i;
-                            k[idx] = T::ZERO;
-                            let y_wall = self.wall_distances[idx].max_scalar(T::from_f64(1e-6));
-                            let omega_wall =
-                                T::from_f64(6.0) / (T::from_f64(SST_BETA_1) * y_wall * y_wall);
-                            omega[idx] = omega_wall;
-                        }
-                    }
-                    _ => {}
+            if let TurbulenceBoundaryCondition::Wall { .. } = bc
+                && let Some(side) = self.side(name)
+            {
+                let omega_wall =
+                    wall_specific_dissipation(molecular_viscosity, side.centre_distance);
+                for node in 0..side.count {
+                    let idx = side.first + node * side.stride;
+                    k[idx] = T::ZERO;
+                    omega[idx] = omega_wall;
                 }
             }
         }

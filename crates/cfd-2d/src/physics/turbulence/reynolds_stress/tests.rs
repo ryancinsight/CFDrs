@@ -1,4 +1,5 @@
 use super::*;
+use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::assert_relative_eq;
 use leto::Array2;
 
@@ -126,8 +127,14 @@ fn test_reynolds_stress_initialization() {
 fn test_turbulent_viscosity() {
     let model = ReynoldsStressModel::<f64>::new(10, 10);
     use super::super::traits::TurbulenceModel;
-    let nu_t = model.turbulent_viscosity(1.0, 0.1, 1.0);
-    assert_relative_eq!(nu_t, 0.9, epsilon = 1e-6);
+    let nu = KinematicViscosity::from_base(1e-5);
+    let nu_t = model.turbulent_viscosity(1.0, 0.1, nu);
+    assert_relative_eq!(nu_t.into_base(), 0.9, epsilon = 1e-6);
+
+    // P_k = ν_t |S|², and |S| = γ in the simple shear ∂u/∂y = γ.
+    let production =
+        TurbulenceModel::production_term(&model, &[[0.0, 3.0], [0.0, 0.0]], nu_t, 1.0, 0.0, nu);
+    assert_relative_eq!(production, 0.9 * 9.0, epsilon = 1e-12);
 }
 
 #[test]
