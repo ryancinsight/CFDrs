@@ -26,7 +26,7 @@ use super::super::tensor::ReynoldsStressTensor;
 use crate::physics::turbulence::constants::{C1_EPSILON, C2_EPSILON, EPSILON_MIN, K_MIN};
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, FaceVelocity, Grid, Rows, ScalarTransport, SubSteps, UniformAxis,
-    admissible_diffusivity, everywhere, larger, largest, smaller,
+    admissible_diffusivity, everywhere, larger, largest, smaller, within,
 };
 use cfd_core::error::{Error, Result};
 use eunomia::{NumericElement, RealField};
@@ -139,7 +139,8 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
     /// # Errors
     /// Rejects arrays that do not fit the grid, a spacing that is not positive and
     /// finite, a time step that is negative or not finite or takes more than a million
-    /// sub-steps, and fields that are not finite.
+    /// sub-steps, and fields that are not finite. An error is also returned if a value
+    /// overflows during a step. The fields are not usable then.
     pub fn update_reynolds_stresses(
         &mut self,
         rs: &mut ReynoldsStressTensor<T>,
@@ -166,7 +167,8 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         // The array of k holds ⟨w'w'⟩ during the step.
         let [xx, _, yy, k, _] = &mut fields;
         for ((k, &xx), &yy) in k.iter_mut().zip(xx.iter()).zip(yy.iter()) {
-            *k = (*k + *k - xx - yy).max_scalar(T::ZERO);
+            let zz = *k + *k - xx - yy;
+            *k = larger(T::ZERO, zz) + not_finite(zz);
         }
         // The closure borrows the model, so the row buffers leave it.
         let mut transport = std::mem::replace(
@@ -244,25 +246,27 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             Self::c(EPSILON_MIN),
         ];
 
-        let (half, scale) = (Self::c(0.5), Self::c(3.0 * STRESS_TRANSPORT));
         let mut steps = SubSteps::try_new(dt)?;
         project_onto_schwarz_interval(fields);
         loop {
             // The off-diagonal diffusivity is at most the geometric mean of the diagonal
             // ones, and its part of the transport rate at most twice theirs.
-            let [xx, xy, yy, zz, epsilon] = fields.each_ref().map(|field| &**field);
+            let present = fields.each_ref().map(|field| &**field);
             let step = steps.next(
+                present,
                 |dt| {
-                    let limit = admissible_diffusivity(grid, fastest, dt);
-                    everywhere([xx, xy, yy, zz, epsilon], |[xx, xy, yy, zz, epsilon]| {
-                        let k = half * (xx + yy + zz);
-                        (scale * k * larger(xx, yy) <= limit * epsilon)
-                            & <T as NumericElement>::is_finite(xy)
+                    // 3 C_s (k/ε) R is the bound of the diffusivity, with k half of the trace.
+                    let limit =
+                        admissible_diffusivity(grid, fastest, dt) / Self::c(1.5 * STRESS_TRANSPORT);
+                    everywhere(present, |[xx, xy, yy, zz, epsilon]| {
+                        let trace = xx + yy + zz;
+                        within(trace * larger(xx, yy), limit * epsilon)
+                            & <T as NumericElement>::is_finite(trace + xy)
                     })
                 },
-                || transport.largest_rate([xx, xy, yy, zz, epsilon], grid, &flow, &mut closure),
+                || transport.largest_rate(present, grid, &flow, &mut closure),
             )?;
-            transport.advance(fields, grid, &flow, &step, floor, &mut closure);
+            transport.advance(fields, grid, &flow, &step, floor, &mut closure)?;
 
             for field in fields.iter_mut() {
                 for i in 0..self.nx {
@@ -367,12 +371,18 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
     }
 }
 
+/// Zero for a finite value and NaN for another one. Added to a limited value, it keeps the
+/// limit from hiding an invalid input before the fields are checked.
+#[inline]
+fn not_finite<T: RealField>(value: T) -> T {
+    value * T::ZERO
+}
+
 /// Schwarz inequality: `|⟨u'v'⟩|² ≤ ⟨u'u'⟩⟨v'v'⟩`
 fn project_onto_schwarz_interval<T: RealField>([xx, xy, yy, _, _]: &mut [&mut [T]; 5]) {
     for ((xy, &xx), &yy) in xy.iter_mut().zip(xx.iter()).zip(yy.iter()) {
         let bound = <T as NumericElement>::sqrt(xx * yy);
-        // A value that is not a number stays one.
-        *xy = smaller(bound, larger(-bound, *xy));
+        *xy = smaller(bound, larger(-bound, *xy)) + not_finite(*xy);
     }
 }
 
@@ -475,6 +485,45 @@ impl<T: RealField + Copy, X: Axis<T>, Y: Axis<T>> Closure<T, 5> for StressClosur
             let decay = c2 * epsilon * inverse_k;
             rows[4].source[j] = epsilon * (c1 * production.max_scalar(T::ZERO) * inverse_k + decay);
             rows[4].sink[j] = decay + decay + c1 * (-production).max_scalar(T::ZERO) * inverse_k;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::turbulence::scalar_transport::tests::{
+        assert_diffusivity_is_bounded, random_field,
+    };
+
+    /// All three components of the diffusivity tensor, for the four stresses and `ε`.
+    #[test]
+    fn step_limit_uses_a_bound_of_the_diffusivity() {
+        let (nx, ny) = (13, 17);
+        let model = ReynoldsStressModel::<f64>::new(nx, ny);
+        let (u, v) = (
+            random_field(1, nx * ny, [-2.0, 1.0]),
+            random_field(2, nx * ny, [-2.0, 1.0]),
+        );
+        let grid = Grid {
+            x: UniformAxis::try_new(ny, 0.02).expect("valid axis"),
+            y: UniformAxis::try_new(nx, 0.1).expect("valid axis"),
+        };
+        for seed in 10..30 {
+            let [xx, yy, zz] =
+                [0, 1, 2].map(|n| random_field(seed + 100 * n, nx * ny, [-6.0, 1.0]));
+            let xy: Vec<_> = xx
+                .iter()
+                .zip(&yy)
+                .map(|(xx, yy)| -0.7 * (xx * yy).sqrt())
+                .collect();
+            let epsilon = random_field(seed + 300, nx * ny, [-6.0, 3.0]);
+            let mut closure = StressClosure {
+                model: &model,
+                velocity: [&u, &v],
+                grid: &grid,
+            };
+            assert_diffusivity_is_bounded(&mut closure, [&xx, &xy, &yy, &zz, &epsilon], [ny, nx]);
         }
     }
 }

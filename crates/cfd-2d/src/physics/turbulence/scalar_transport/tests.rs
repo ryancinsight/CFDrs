@@ -6,7 +6,7 @@
 use super::{
     Axis, CellAxis, Closure, Coefficients, FaceVelocity, GlobalStep, Grid, LocalStep,
     NodalVelocity, ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, everywhere,
-    largest, largest_velocity,
+    largest, largest_velocity, within,
 };
 use eunomia::assert_relative_eq;
 use leto::geometry::Vector2;
@@ -133,14 +133,16 @@ fn manufactured_error<X: Axis<f64>, Y: Axis<f64>>(grid: &Grid<X, Y>) -> f64 {
     }
     let mut transport = ScalarTransport::<_, 1>::new(nx);
     for _ in 0..200_000 {
-        let change = transport.advance(
-            &mut [&mut field],
-            grid,
-            &flow,
-            &LocalStep,
-            [f64::MIN],
-            &mut closure,
-        );
+        let change = transport
+            .advance(
+                &mut [&mut field],
+                grid,
+                &flow,
+                &LocalStep,
+                [f64::MIN],
+                &mut closure,
+            )
+            .expect("finite fields");
         if change < 1e-12 {
             break;
         }
@@ -245,14 +247,16 @@ fn transport_conserves_the_integral() {
         let rate = transport.largest_rate([&phi], &grid, &flow, &mut closure);
         let step = GlobalStep(1.0 / rate);
         for _ in 0..200 {
-            transport.advance(
-                &mut [&mut phi],
-                &grid,
-                &flow,
-                &step,
-                [f64::MIN],
-                &mut closure,
-            );
+            transport
+                .advance(
+                    &mut [&mut phi],
+                    &grid,
+                    &flow,
+                    &step,
+                    [f64::MIN],
+                    &mut closure,
+                )
+                .expect("finite fields");
             fill_images(&mut phi);
         }
         assert_relative_eq!(integral(&phi) / start, 1.0, epsilon = 1e-13);
@@ -290,14 +294,16 @@ fn transport_is_monotone_at_the_stability_limit() {
         let step = GlobalStep(1.0 / rate);
 
         let mut moved = phi.clone();
-        transport.advance(
-            &mut [&mut moved],
-            &grid,
-            &flow,
-            &step,
-            [f64::MIN],
-            &mut plain,
-        );
+        transport
+            .advance(
+                &mut [&mut moved],
+                &grid,
+                &flow,
+                &step,
+                [f64::MIN],
+                &mut plain,
+            )
+            .expect("finite fields");
         for j in 1..ny - 1 {
             for i in 1..nx - 1 {
                 // The stencil of the limiter reaches two nodes.
@@ -323,14 +329,16 @@ fn transport_is_monotone_at_the_stability_limit() {
             source: sources,
             sink: sinks,
         };
-        transport.advance(
-            &mut [&mut phi],
-            &grid,
-            &flow,
-            &step,
-            [f64::MIN],
-            &mut closure,
-        );
+        transport
+            .advance(
+                &mut [&mut phi],
+                &grid,
+                &flow,
+                &step,
+                [f64::MIN],
+                &mut closure,
+            )
+            .expect("finite fields");
         assert!(phi.iter().all(|&value| value >= 0.0), "case {case}");
     }
 }
@@ -356,14 +364,16 @@ fn a_pulse_moves_with_the_flow() {
     let mut phi = pulse(0.3);
     for _ in 0..200 {
         // A Courant number of 0.2.
-        transport.advance(
-            &mut [&mut phi],
-            &grid,
-            &flow,
-            &GlobalStep(2e-3),
-            [0.0],
-            &mut closure,
-        );
+        transport
+            .advance(
+                &mut [&mut phi],
+                &grid,
+                &flow,
+                &GlobalStep(2e-3),
+                [0.0],
+                &mut closure,
+            )
+            .expect("finite fields");
     }
     let (exact, start) = (pulse(0.7), pulse(0.3));
     // The edge rows keep their values.
@@ -403,11 +413,12 @@ fn stretched_axis_is_second_order() {
 /// interval that cannot be covered.
 #[test]
 fn sub_steps_respect_the_stability_limit() {
+    let field = [1.0; 3];
     let mut steps = SubSteps::try_new(1.0).expect("valid interval");
     let (mut time, mut count, mut rate) = (0.0, 0, 3.5);
     while !steps.is_done() {
         let GlobalStep(step) = steps
-            .next(|step| step * rate * 1.2 <= 1.0, || rate)
+            .next([&field], |step| step * rate * 1.2 <= 1.0, || rate)
             .expect("finite rate");
         assert!(step * rate <= 1.0 + 1e-15);
         time += step;
@@ -418,7 +429,7 @@ fn sub_steps_respect_the_stability_limit() {
     assert!(count > 4);
 
     let GlobalStep(step) = SubSteps::try_new(0.1)
-        .and_then(|mut steps| steps.next(|step| step * 2.0 <= 1.0, || unreachable!()))
+        .and_then(|mut steps| steps.next([&field], |step| step * 2.0 <= 1.0, || unreachable!()))
         .expect("finite rate");
     assert_relative_eq!(step, 0.1, epsilon = 1e-17);
 
@@ -428,7 +439,9 @@ fn sub_steps_respect_the_stability_limit() {
     for rate in [f64::NAN, f64::INFINITY, 1e7] {
         let mut steps = SubSteps::try_new(1.0).expect("valid interval");
         assert!(
-            steps.next(|step| step * rate <= 1.0, || rate).is_err(),
+            steps
+                .next([&field], |step| step * rate <= 1.0, || rate)
+                .is_err(),
             "rate {rate}"
         );
     }
@@ -563,7 +576,9 @@ fn tensor_diffusion_converges_with_second_order() {
         for _ in 0..100_000 {
             let floor = [f64::MIN];
             let fields = &mut [field.as_mut_slice()];
-            let change = transport.advance(fields, &grid, &rest, &LocalStep, floor, &mut closure);
+            let change = transport
+                .advance(fields, &grid, &rest, &LocalStep, floor, &mut closure)
+                .expect("finite fields");
             if change < 1e-12 {
                 break;
             }
@@ -617,14 +632,16 @@ fn tensor_diffusion_is_conservative_and_monotone() {
         let rate = transport.largest_rate([&phi], &grid, &rest, &mut closure);
         let step = GlobalStep(1.0 / rate);
         let floor = [f64::MIN];
-        transport.advance(
-            &mut [phi.as_mut_slice()],
-            &grid,
-            &rest,
-            &step,
-            floor,
-            &mut closure,
-        );
+        transport
+            .advance(
+                &mut [phi.as_mut_slice()],
+                &grid,
+                &rest,
+                &step,
+                floor,
+                &mut closure,
+            )
+            .expect("finite fields");
 
         let sum = |phi: &[f64]| phi.iter().sum::<f64>();
         assert_relative_eq!(sum(&phi) / sum(&before), 1.0, epsilon = 1e-13);
@@ -646,4 +663,81 @@ fn tensor_diffusion_is_conservative_and_monotone() {
             }
         }
     }
+}
+
+/// The cheap test and the search for a stable step reject every value that is not finite,
+/// also an infinite one in the denominator of the diffusivity.
+#[test]
+fn fields_that_are_not_finite_are_rejected() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(!within(value.abs(), 1.0) && !within(1.0, value) && !within(value.abs(), value));
+        let field = [1.0, value, 2.0];
+        let mut steps = SubSteps::try_new(1.0).expect("valid interval");
+        assert!(steps.next([&field], |_| false, || 0.5).is_err());
+    }
+    assert!(within(1.0, 1.0) && !within(2.0, 1.0));
+}
+
+/// A value that overflows in the step is an error and not hidden by the floor.
+#[test]
+fn an_overflow_is_reported() {
+    let (nx, ny) = (5, 4);
+    let grid = Grid {
+        x: UniformAxis::try_new(nx, 1.0).expect("valid axis"),
+        y: UniformAxis::try_new(ny, 1.0).expect("valid axis"),
+    };
+    for source in [f64::MAX, -f64::MAX] {
+        let mut closure = Given::without_sources(vec![0.0; nx * ny]);
+        closure.source[2 * nx + 2] = source;
+        let mut phi = vec![1.0; nx * ny];
+        let rest = FaceField(|_, _| 0.0, |_, _| 0.0);
+        ScalarTransport::new(nx)
+            .advance(
+                &mut [&mut phi],
+                &grid,
+                &rest,
+                &GlobalStep(4.0),
+                [0.0],
+                &mut closure,
+            )
+            .expect_err("the new value overflows");
+    }
+}
+
+/// Compare [`Closure::limiting_diffusivity`] with the diffusivity of every scalar in
+/// [`Closure::evaluate`]. A step limit from a smaller value would not be stable.
+pub(crate) fn assert_diffusivity_is_bounded<const N: usize, C: Closure<f64, N>>(
+    closure: &mut C,
+    fields: [&[f64]; N],
+    [nx, ny]: [usize; 2],
+) {
+    let mut rows: [Coefficients<f64>; N] =
+        std::array::from_fn(|_| Coefficients::new(nx, C::TENSOR));
+    let mut limit = Coefficients::new(nx, C::TENSOR);
+    for j in 0..ny {
+        closure.evaluate(j, fields, &mut rows);
+        closure.limiting_diffusivity(j, fields, &mut limit);
+        for (n, row) in rows.iter().enumerate() {
+            for (component, bound) in [
+                (&row.diffusivity, &limit.diffusivity),
+                (&row.diffusivity_across, &limit.diffusivity_across),
+                (&row.diffusivity_cross, &limit.diffusivity_cross),
+            ] {
+                for (i, (&value, &bound)) in component.iter().zip(bound).enumerate() {
+                    assert!(
+                        value.abs() <= bound.abs() * (1.0 + 1e-14),
+                        "scalar {n} at ({i}, {j}): {value} exceeds {bound}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Positive values spread evenly over the decades between `10^low` and `10^high`.
+pub(crate) fn random_field(seed: u64, count: usize, [low, high]: [f64; 2]) -> Vec<f64> {
+    let mut noise = Noise(seed);
+    (0..count)
+        .map(|_| 10.0_f64.powf(low + (high - low) * noise.next()))
+        .collect()
 }

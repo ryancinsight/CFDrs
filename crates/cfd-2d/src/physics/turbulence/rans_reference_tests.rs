@@ -495,3 +495,43 @@ fn ssg_term_is_frame_invariant() {
         }
     }
 }
+
+/// A field that is not finite is an error and stays as it is, with a step below and above
+/// the stability limit. An infinite `ε` or `ω` gives a finite diffusivity and used to pass.
+#[test]
+fn fields_that_are_not_finite_are_reported() {
+    type NewModel = fn(usize, usize) -> Box<dyn TurbulenceModel<f64>>;
+    let (nx, ny, spacing) = (6, 5, 0.1);
+    let nu = KinematicViscosity::from_base(1e-3);
+    let velocity = vec![Vector2::new(0.1, 0.0); nx * ny];
+    let models: [NewModel; 4] = [
+        |nx, ny| Box::new(KEpsilonModel::new(nx, ny)),
+        |nx, ny| Box::new(KEpsilonModel::new_realizable(nx, ny)),
+        |nx, ny| Box::new(KOmegaSSTModel::new(nx, ny)),
+        |nx, ny| Box::new(SpalartAllmaras::new(nx, ny)),
+    ];
+    for (index, model) in models.into_iter().enumerate() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            // Spalart-Allmaras does not read the first field.
+            for field in usize::from(index == 3)..2 {
+                for dt in [1e-6, 10.0] {
+                    let mut fields = [vec![0.01; nx * ny], vec![0.1; nx * ny]];
+                    fields[field][2 * nx + 3] = value;
+                    let [k, second] = &mut fields;
+                    let result =
+                        model(nx, ny).update(k, second, &velocity, nu, dt, spacing, spacing);
+                    assert!(
+                        result.is_err(),
+                        "model {index}, field {field} = {value}, dt = {dt}"
+                    );
+                    for (n, start) in [0.01, 0.1].into_iter().enumerate() {
+                        for (node, &present) in fields[n].iter().enumerate() {
+                            let changed = present != start;
+                            assert_eq!(changed, n == field && node == 2 * nx + 3);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -549,3 +549,33 @@ fn invalid_input_is_reported() {
         assert_relative_eq!(rs.xx[[2, 2]], 2.0 / 3.0, epsilon = 1e-15);
     }
 }
+
+/// A stress, `k` or `ε` that is not finite is an error, with a step below and above the
+/// stability limit. An infinite `ε` gives a zero diffusivity, and `k = NaN` used to become
+/// `⟨w'w'⟩ = 0`.
+#[test]
+fn stresses_that_are_not_finite_are_reported() {
+    let rest = [Array2::<f64>::zeros([N, N]), Array2::zeros([N, N])];
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for component in 0..5 {
+            for dt in [1e-6, 10.0] {
+                let mut rsm = ReynoldsStressModel::<f64>::new(N, N);
+                let mut rs = rsm.initialize_reynolds_stresses(1.0, 0.1);
+                let ReynoldsStressTensor {
+                    xx,
+                    xy,
+                    yy,
+                    k,
+                    epsilon,
+                    ..
+                } = &mut rs;
+                [xx, xy, yy, k, epsilon][component][[2, 1]] = value;
+                let result = rsm.update_reynolds_stresses(&mut rs, &rest, dt, 1.0, 1.0);
+                assert!(
+                    result.is_err(),
+                    "component {component} = {value}, dt = {dt}"
+                );
+            }
+        }
+    }
+}

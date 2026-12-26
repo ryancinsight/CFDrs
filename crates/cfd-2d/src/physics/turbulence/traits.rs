@@ -93,7 +93,9 @@ pub trait TurbulenceModel<T: RealField> {
     /// # Errors
     /// Rejects a spacing that is not positive and finite, a time step that is negative
     /// or not finite, one of more than a million sub-steps, and fields that are not
-    /// finite.
+    /// finite. The fields are unchanged then. An error is also returned if a value
+    /// overflows during a step, which extreme states can reach in single precision. The
+    /// fields are not usable then.
     ///
     /// # Arguments
     /// * `k`, `epsilon_or_omega` - Fields to advance, `j * nx + i`

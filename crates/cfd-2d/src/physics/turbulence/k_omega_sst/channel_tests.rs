@@ -98,15 +98,17 @@ fn channel_profile_matches_an_independent_solution_and_the_log_law() {
             velocity[(j + 1) * nx..(j + 2) * nx].fill(Vector2::new(u, 0.0));
         }
         let kinematic = |_| nu;
-        change = model.relax(
-            &mut k,
-            &mut omega,
-            &velocity,
-            &NoConvection,
-            &grid,
-            kinematic,
-            |node| 1.0 / wall_distance(node),
-        );
+        change = model
+            .relax(
+                &mut k,
+                &mut omega,
+                &velocity,
+                &NoConvection,
+                &grid,
+                kinematic,
+                |node| 1.0 / wall_distance(node),
+            )
+            .expect("finite fields");
         for j in 1..ny - 1 {
             for side in [j * nx, j * nx + 2] {
                 (k[side], omega[side]) = (k[j * nx + 1], omega[j * nx + 1]);

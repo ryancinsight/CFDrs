@@ -5,7 +5,7 @@ use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryManager;
 use crate::physics::turbulence::constants::EPSILON_MIN;
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
-    admissible_diffusivity, everywhere, larger, largest_velocity,
+    admissible_diffusivity, everywhere, larger, largest_velocity, within,
 };
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::{Error, Result};
@@ -20,7 +20,8 @@ impl<T: RealField> SpalartAllmaras<T> {
     ///
     /// # Errors
     /// Rejects a spacing or a step that is not finite and positive, and fields that are
-    /// not finite. The field is unchanged then.
+    /// not finite. The field is unchanged then. An error is also returned if a value
+    /// overflows during a step. The field is not usable then.
     #[instrument(skip(
         self,
         nu_tilde,
@@ -69,7 +70,8 @@ impl<T: RealField> SpalartAllmaras<T> {
     ///
     /// # Errors
     /// Rejects a spacing or a step that is not finite and positive, and fields that are
-    /// not finite. The field is unchanged then.
+    /// not finite. The field is unchanged then. An error is also returned if a value
+    /// overflows during a step. The field is not usable then.
     #[instrument(skip(self, nu_tilde, velocity, molecular_viscosity, dx, dy, dt))]
     pub fn update(
         &mut self,
@@ -126,11 +128,14 @@ impl<T: RealField> SpalartAllmaras<T> {
             let fastest = largest_velocity(velocity);
             loop {
                 let step = steps.next(
+                    [&*nu_tilde],
                     |dt| {
                         let diffusivity =
                             admissible_diffusivity(&grid, fastest, dt * gradient_margin);
                         let limit = diffusivity * model.sigma - molecular_viscosity;
-                        everywhere([&*nu_tilde], |[nu_tilde]| nu_tilde <= limit)
+                        everywhere([&*nu_tilde], |[nu_tilde]| {
+                            within(<T as NumericElement>::abs(nu_tilde), limit)
+                        })
                     },
                     || {
                         gradient_margin
@@ -144,7 +149,7 @@ impl<T: RealField> SpalartAllmaras<T> {
                     &step,
                     [T::ZERO],
                     &mut closure,
-                );
+                )?;
                 model.apply_boundary_conditions(manager, nu_tilde);
                 if steps.is_done() {
                     return Ok(());
@@ -343,5 +348,39 @@ impl<T: RealField> crate::physics::turbulence::TurbulenceModel<T> for SpalartAll
     fn is_valid_for_reynolds(&self, reynolds: T) -> bool {
         // SA model is valid for moderate to high Reynolds numbers
         reynolds > T::from_f64(1e4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::turbulence::scalar_transport::tests::{
+        assert_diffusivity_is_bounded, random_field,
+    };
+
+    #[test]
+    fn step_limit_uses_a_bound_of_the_diffusivity() {
+        let (nx, ny) = (17, 13);
+        let model = SpalartAllmaras::<f64>::new(nx, ny);
+        let velocity: Vec<_> = random_field(1, nx * ny, [-2.0, 1.0])
+            .into_iter()
+            .zip(random_field(2, nx * ny, [-2.0, 1.0]))
+            .map(|(u, v)| Vector2::new(u, -v))
+            .collect();
+        let grid = Grid {
+            x: UniformAxis::try_new(nx, 0.1).expect("valid axis"),
+            y: UniformAxis::try_new(ny, 0.02).expect("valid axis"),
+        };
+        for seed in 10..30 {
+            let nu_tilde = random_field(seed, nx * ny, [-7.0, 0.0]);
+            let mut closure = SaClosure {
+                model: &model,
+                velocity: &velocity,
+                grid: &grid,
+                nu: 1e-4,
+                wall_distance: |_, j: usize| 0.02 * j.min(ny - 1 - j) as f64,
+            };
+            assert_diffusivity_is_bounded(&mut closure, [&nu_tilde], [nx, ny]);
+        }
     }
 }
