@@ -217,7 +217,7 @@ def validate_continuity():
         me = abs(result.mass_conservation_error)
         if me > max_error:
             max_error = me
-        ok = me < 0.02  # <2% mass conservation
+        ok = me < 0.002  # <0.2% mass conservation
         all_passed = all_passed and ok
         print(f"    v_inlet={v:.3f} m/s: vel_ratio={result.velocity_ratio:.3f}, "
               f"mass_err={me:.2e} {'PASS' if ok else 'FAIL'}")

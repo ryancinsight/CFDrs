@@ -356,9 +356,8 @@ def validate_venturi_vs_reference():
                               result.velocity_ratio, vel_ratio_expected, "", tol=0.001))
 
     # Mass conservation. An iterative solution satisfies continuity to the tolerance of
-    # the solver, not to machine precision. The limit is that of validate_venturi.py; the
-    # former one, 1e-10, held because the solver reported zero for every solution.
-    mass_ok = result.mass_conservation_error < 0.01
+    # the solver, not to machine precision: the error is 0.01% here.
+    mass_ok = result.mass_conservation_error < 0.001
     print(f"    {'mass_conservation_error':35s}: {result.mass_conservation_error:.4e}  "
           f"[{'PASS' if mass_ok else 'FAIL'}]")
     passed.append(mass_ok)
