@@ -134,6 +134,8 @@
     friction velocity, and `ΔB` follows Cebeci & Bradshaw between the smooth
     and the fully rough limit `ln(k_s⁺)/κ + B − 8.5`. A height in metres used
     to give a smooth wall, and `k_s⁺ = 200` gave a negative velocity.
+  - `RoughnessType::classify` uses the limits of that law: smooth up to
+    `k_s⁺ = 2.25` instead of 0.1, and fully rough from 90 instead of 10.
   - `calculate_y_plus` and `wall_shear_stress` solve for the friction velocity.
     The former one-step estimate gave wall shear stresses 23 to 34% high in
     the log layer.
@@ -146,6 +148,53 @@
   models, and the anisotropy was twice `b_ij`. Homogeneous shear now reaches the
   published equilibrium. The time step passes the rotation rate, which was zero
   before. `ReynoldsStressModel::c1` no longer affects this model (#734).
+
+- [minor] The RANS models of `cfd-2d` transport their variables. `update` of
+  `KEpsilonModel`, `KOmegaSSTModel` and `SpalartAllmaras` left out `U·∇φ`, so
+  turbulence stayed where it was produced, and used `Γ∇²φ` for the diffusion,
+  which drops `∇Γ·∇φ` and does not conserve `φ`. All three now share one
+  finite-volume kernel with fluxes at the faces, a limited second-order
+  convection scheme and implicit sinks (#818). Values change in every run.
+  - `update` covers the interval `dt` with as many stable sub-steps as it needs,
+    and `k`, `ε`, `ω` and `ν̃` stay positive by construction. It returns an
+    error for a spacing, time step or field that is not finite, and for more
+    than a million sub-steps. `KEpsilonModel::update` has rejected a spacing
+    that is not positive and finite since #837.
+
+- [patch] `SpalartAllmaras` is the model of Spalart & Allmaras (1994) without
+  the trip term, with the limiter of `S̃` from Allmaras, Johnson & Spalart (2012)
+  (#812):
+  - The diffusion uses the mean of `ν + ν̃` at a face. It used the value of the
+    neighbour, which added `|∇ν̃|²/σ` at every resolution.
+  - `S̃` is not negative. Where the vorticity is small, production was a sink and
+    destruction a source.
+  - `ft2` is `1.2 exp(−χ²/2)` for every `χ`; it was zero below `χ = 0.7`. The
+    transport equation contains its two terms. `ν̃` below about `0.6 ν` therefore
+    decays, and a turbulent flow needs an inlet or initial value of `3ν` to `5ν`.
+  - `f_w` tends to 2.005 for large `r`. Its sixth root did not converge, so the
+    destruction was twice too high at `r = 1.5` and `10⁷` times at `r = 3`, and it
+    vanished from `r = 5`.
+
+- [minor] The turbulence coupling of `NavierStokesSolver2D` converges on
+  millimetre channels (#819):
+  - `k` and `ω` advance by the largest stable step of each cell. The fixed step
+    of 1e-3 s exceeded the stability limit there, and the solver diverged.
+  - The model uses the height of every row and the velocities at the cell faces.
+    The walls lie on the faces and not half a cell inside the channel, solid cells
+    are walls with their own wall distance, and each cell has its own viscosity.
+  - The inlet values follow from the inlet velocity (intensity 1%, length scale
+    7% of the height). They belonged to a velocity of 0.1 m/s.
+  - Errors of the turbulence model reach the caller of `solve`, and a solve is
+    converged only when `k` and `ω` are steady as well.
+  - `VenturiSolver2D::enable_high_re_mode` closes the faces of solid cells in the
+    pressure correction. The two corrections of this mode diverged without it, also
+    in laminar flow.
+
+- [patch] The momentum equations of `NavierStokesSolver2D` take the viscosity at
+  the cell face. They used one value for all faces of a control volume and lost
+  `∇μ·∇u`, so a turbulent channel had a nearly parabolic profile. Results change
+  for turbulent flow and for blood models with a variable viscosity. Newtonian
+  laminar results are the same (#818).
 
 ### Added
 
@@ -164,6 +213,11 @@
   `KOmegaSSTModel::eddy_viscosity_at`, `blending_functions_at`,
   `WallTreatment::friction_velocity`, `wall_specific_dissipation`,
   `roughness_function` and `SsgConstants` (#721, #724, #734).
+  `kato_launder_production` is generic over the scalar type; it took `f64`.
+
+- [minor] `SpalartAllmaras::set_boundaries` in `cfd-2d` sets the condition of each
+  side of the grid. The default is a wall on all four sides, as before. `SA_CV3` is
+  the second constant of the `S̃` limiter (#812, #818).
 
 ### Breaking
 
@@ -183,6 +237,10 @@
   `TurbulenceBoundaryManager::apply_k_omega_sst_boundaries` takes the molecular
   viscosity, and `apply_k_epsilon_boundaries` the velocity and the molecular
   viscosity.
+
+- [major] `SpalartAllmaras::update` and `update_with_distance` in `cfd-2d` take
+  `&mut self`. The model keeps its row buffers, so a step no longer allocates
+  (#818).
 
 - [major] `cfd-validation` separates the two Taylor-Green cases by type,
   because only the 2D vortex solves the Navier-Stokes equations for `t > 0`
