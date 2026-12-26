@@ -17,12 +17,17 @@
 //! - Menter, F.R., Kuntz, M. & Langtry, R. (2003). Turbulence,
 //!   Heat and Mass Transfer 4:625-632.
 
-use super::blending::{blend_coefficient, blending_functions_at, cross_diffusion};
+use super::blending::{blend_coefficient, blending_arguments, switch};
 use super::limiter::limit_production;
 use super::wall::wall_specific_dissipation;
 use crate::physics::turbulence::constants::{
     K_MIN, OMEGA_MIN, SST_ALPHA_1, SST_BETA_1, SST_BETA_2, SST_BETA_STAR, SST_GAMMA_1, SST_GAMMA_2,
     SST_SIGMA_K1, SST_SIGMA_K2, SST_SIGMA_OMEGA1, SST_SIGMA_OMEGA2,
+};
+use crate::physics::turbulence::scalar_transport::{
+    Axis, Closure, Coefficients, FaceVelocity, Grid, LocalStep, NodalVelocity, Rows,
+    ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, everywhere, larger,
+    largest_velocity,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use aequitas::systems::si::quantities::KinematicViscosity;
@@ -48,10 +53,7 @@ pub struct KOmegaSSTModel<T: RealField> {
     ny: usize,
     /// Blending function F2 values (flat, `nx * ny`).
     f2: Vec<T>,
-    /// `k` before the step.
-    k_previous: Vec<T>,
-    /// `ω` before the step.
-    omega_previous: Vec<T>,
+    transport: ScalarTransport<T, 2>,
 }
 
 /// `|S|² = 2 S_ij S_ij`.
@@ -65,9 +67,8 @@ fn strain_rate_squared<T: RealField>(gradient: &[[T; 2]; 2]) -> T {
 /// `k/ν_t = max(ω, S F₂/a₁)`, the inverse time scale of the limited viscosity.
 #[inline]
 fn inverse_time_scale<T: RealField>(omega: T, strain_rate_magnitude: T, f2: T) -> T {
-    omega
-        .max_scalar(strain_rate_magnitude * f2 * T::from_f64(1.0 / SST_ALPHA_1))
-        .max_scalar(T::from_f64(OMEGA_MIN))
+    let limited = strain_rate_magnitude * f2 * T::from_f64(1.0 / SST_ALPHA_1);
+    larger(T::from_f64(OMEGA_MIN), larger(limited, omega))
 }
 
 impl<T: RealField> KOmegaSSTModel<T> {
@@ -102,8 +103,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
             nx,
             ny,
             f2: vec![T::ZERO; size],
-            k_previous: vec![T::ZERO; size],
-            omega_previous: vec![T::ZERO; size],
+            transport: ScalarTransport::new(nx),
         })
     }
 
@@ -152,29 +152,269 @@ impl<T: RealField> KOmegaSSTModel<T> {
         )
     }
 
-    /// Apply positivity everywhere, and `k = 0` and Menter's ω on the two walls.
-    fn apply_boundary_conditions(
+    /// One sweep towards the steady solution, with the largest stable step at each node.
+    ///
+    /// The rows `j = 0` and `j = ny − 1` of the grid are walls. The columns `i = 0` and
+    /// `i = nx − 1` keep their values, and so does an interior node inside a wall. Returns
+    /// the larger of the relative changes `Σ|φ' − φ| / Σ|φ'|` of the two fields. It is not
+    /// finite if the fields are not.
+    ///
+    /// # Arguments
+    /// * `k`, `omega`, `velocity` - Fields at the nodes, `j * nx + i`
+    /// * `flow` - Velocity at the faces
+    /// * `nu` - Molecular viscosity at a node index
+    /// * `inverse_wall_distance` - Inverse distance of a node index from the nearest wall,
+    ///   infinite in a wall
+    pub(crate) fn relax<X: Axis<T>, Y: Axis<T>>(
+        &mut self,
+        k: &mut [T],
+        omega: &mut [T],
+        velocity: &[Vector2<T>],
+        flow: &impl FaceVelocity<T>,
+        grid: &Grid<X, Y>,
+        nu: impl Fn(usize) -> T,
+        inverse_wall_distance: impl Fn(usize) -> T,
+    ) -> T {
+        let nx = self.nx;
+        let mut closure = SstClosure {
+            f2: &mut self.f2,
+            velocity,
+            grid,
+            nu: &nu,
+            inverse_wall_distance: |i, j| inverse_wall_distance(j * nx + i),
+        };
+        let change = self.transport.advance(
+            &mut [&mut *k, &mut *omega],
+            grid,
+            flow,
+            &LocalStep,
+            [K_MIN, OMEGA_MIN].map(T::from_f64),
+            &mut closure,
+        );
+        self.apply_boundary_conditions(k, omega, grid, &nu);
+        change
+    }
+
+    /// Limited eddy viscosity `ν_t` at the interior nodes of a row, for `i = 1, 2, …`.
+    ///
+    /// `F₂` is that of the last step.
+    pub(crate) fn eddy_viscosity_row<X: Axis<T>, Y: Axis<T>>(
+        &self,
+        k: &[T],
+        omega: &[T],
+        velocity: &[Vector2<T>],
+        grid: &Grid<X, Y>,
+        j: usize,
+    ) -> impl Iterator<Item = T> {
+        let first = j * self.nx;
+        let velocity = Rows::new(velocity, self.nx, j);
+        (1..self.nx - 1).map(move |i| {
+            let node = first + i;
+            let strain_sq = strain_rate_squared(&velocity.velocity_gradient(grid, (i, j)));
+            let strain_rate = <T as NumericElement>::sqrt(strain_sq);
+            k[node] / inverse_time_scale(omega[node], strain_rate, self.f2[node])
+        })
+    }
+
+    /// Apply positivity to the edge columns, and `k = 0` and Menter's ω to the two walls.
+    /// The kernel keeps the interior positive.
+    fn apply_boundary_conditions<X: Axis<T>, Y: Axis<T>>(
         &self,
         k: &mut [T],
         omega: &mut [T],
-        molecular_viscosity: KinematicViscosity<T>,
-        dy: T,
+        grid: &Grid<X, Y>,
+        nu: &impl Fn(usize) -> T,
     ) {
         let k_min = T::from_f64(K_MIN);
         let omega_min = T::from_f64(OMEGA_MIN);
 
-        for value in k.iter_mut() {
-            *value = value.max_scalar(k_min);
+        for j in 0..self.ny {
+            for node in [j * self.nx, (j + 1) * self.nx - 1] {
+                k[node] = k[node].max_scalar(k_min);
+                omega[node] = omega[node].max_scalar(omega_min);
+            }
         }
-        for value in omega.iter_mut() {
-            *value = value.max_scalar(omega_min);
+        for (row, first_face) in [(0, 0), (self.ny - 1, self.ny.saturating_sub(2))] {
+            let distance = T::ONE / grid.y.face(first_face).inverse_distance;
+            for node in row * self.nx..(row + 1) * self.nx {
+                k[node] = T::ZERO;
+                omega[node] =
+                    wall_specific_dissipation(KinematicViscosity::from_base(nu(node)), distance);
+            }
+        }
+    }
+}
+
+/// Coefficients of the `k` and `ω` equations.
+struct SstClosure<'a, T, X, Y, Nu, D> {
+    /// `F₂` of every node, for the eddy viscosity of the momentum equation.
+    f2: &'a mut [T],
+    velocity: &'a [Vector2<T>],
+    grid: &'a Grid<X, Y>,
+    /// Molecular viscosity at a node index.
+    nu: Nu,
+    /// Inverse distance of node `(i, j)` from the nearest wall. Not finite in a wall.
+    inverse_wall_distance: D,
+}
+
+/// `ν + σ_k ν_t` and `ν + σ_ω ν_t`.
+#[inline]
+fn diffusivities<T: RealField>(nu_t: T, nu: T, f1: T) -> [T; 2] {
+    [
+        nu + nu_t * blend_coefficient(SST_SIGMA_K1, SST_SIGMA_K2, f1),
+        nu + nu_t * blend_coefficient(SST_SIGMA_OMEGA1, SST_SIGMA_OMEGA2, f1),
+    ]
+}
+
+impl<T, X, Y, Nu, D> SstClosure<'_, T, X, Y, Nu, D>
+where
+    T: RealField,
+    X: Axis<T>,
+    Y: Axis<T>,
+    Nu: Fn(usize) -> T,
+    D: Fn(usize, usize) -> T,
+{
+    /// Diffusivities at a node on the edge of the grid.
+    ///
+    /// `F₂` does not depend on the cross-diffusion, whose stencil does not fit there.
+    /// `F₁` and the strain rate are those of the nearest interior node, which is an
+    /// `O(Δx)` change of the diffusivity at one face.
+    #[inline]
+    fn edge(
+        &mut self,
+        (i, j): (usize, usize),
+        [k, omega]: [&[T]; 2],
+        strain_rate: T,
+        f1: T,
+    ) -> [T; 2] {
+        let node = j * self.grid.x.nodes() + i;
+        let nu = (self.nu)(node);
+        let inverse_omega = T::ONE / larger(T::from_f64(OMEGA_MIN), omega[node]);
+        let inverse_distance = (self.inverse_wall_distance)(i, j);
+        let [_, x2] = blending_arguments(k[node], inverse_omega, inverse_distance, nu, T::ZERO);
+        let f2 = switch(x2);
+        self.f2[node] = f2;
+        let nu_t = k[node] / inverse_time_scale(omega[node], strain_rate, f2);
+        diffusivities(nu_t, nu, f1)
+    }
+}
+
+impl<T, X, Y, Nu, D> Closure<T, 2> for SstClosure<'_, T, X, Y, Nu, D>
+where
+    T: RealField,
+    X: Axis<T>,
+    Y: Axis<T>,
+    Nu: Fn(usize) -> T,
+    D: Fn(usize, usize) -> T,
+{
+    /// `ν + k/ω`. The limiter of `ν_t` and `σ_k ≤ 1` lower it, at the cost of the strain
+    /// rate and the blending functions.
+    fn limiting_diffusivity(&mut self, j: usize, [k, omega]: [&[T]; 2], row: &mut Coefficients<T>) {
+        let nx = self.grid.x.nodes();
+        let omega_min = T::from_f64(OMEGA_MIN);
+        let (k, omega) = (&k[j * nx..][..nx], &omega[j * nx..][..nx]);
+        let diffusivity = &mut row.diffusivity[..nx];
+        for i in 0..nx {
+            diffusivity[i] = (self.nu)(j * nx + i) + k[i] / larger(omega_min, omega[i]);
+        }
+    }
+
+    fn evaluate(&mut self, j: usize, fields: [&[T]; 2], rows: &mut [Coefficients<T>; 2]) {
+        let (nx, ny) = (self.grid.x.nodes(), self.grid.y.nodes());
+        let [k_row, omega_row] = rows;
+        if j == 0 || j + 1 == ny {
+            // Next to a wall F₁ = 1, and ν_t ≈ 0.
+            for i in 0..nx {
+                [k_row.diffusivity[i], omega_row.diffusivity[i]] =
+                    self.edge((i, j), fields, T::ZERO, T::ONE);
+            }
+            return;
         }
 
-        let omega_wall = wall_specific_dissipation(molecular_viscosity, dy);
-        for row in [0, self.ny - 1] {
-            let wall = row * self.nx..(row + 1) * self.nx;
-            k[wall.clone()].fill(T::ZERO);
-            omega[wall].fill(omega_wall);
+        let first = j * nx;
+        let omega_min = T::from_f64(OMEGA_MIN);
+        let velocity = Rows::new(self.velocity, nx, j);
+        let [k, omega] = fields.map(|field| Rows::new(field, nx, j));
+        let k_diffusivity = &mut k_row.diffusivity[..nx];
+        let (k_source, k_sink) = (&mut k_row.source[..nx], &mut k_row.sink[..nx]);
+        let omega_diffusivity = &mut omega_row.diffusivity[..nx];
+        let (omega_source, omega_sink) = (&mut omega_row.source[..nx], &mut omega_row.sink[..nx]);
+
+        // Three loops, because the first and the last one compile to vector instructions.
+        // The buffers of the row carry the intermediate values between them.
+        //
+        // 1. Strain rate, cross-diffusion and the arguments of the blending functions
+        let two_sigma_omega2 = T::from_f64(2.0 * SST_SIGMA_OMEGA2);
+        for i in 1..nx - 1 {
+            let strain_sq = strain_rate_squared(&velocity.velocity_gradient(self.grid, (i, j)));
+            let k_gradient = k.gradient(self.grid, (i, j), |&k| k);
+            let omega_gradient = omega.gradient(self.grid, (i, j), |&omega| omega);
+            let inverse_omega = T::ONE / larger(omega_min, omega.here[i]);
+            // Cross-diffusion keeps its sign; only F₁ applies a floor to it.
+            let cross_diffusion = two_sigma_omega2
+                * (k_gradient[0] * omega_gradient[0] + k_gradient[1] * omega_gradient[1])
+                * inverse_omega;
+            let [x1, x2] = blending_arguments(
+                k.here[i],
+                inverse_omega,
+                (self.inverse_wall_distance)(i, j),
+                (self.nu)(first + i),
+                cross_diffusion,
+            );
+            k_source[i] = strain_sq;
+            omega_source[i] = cross_diffusion;
+            k_sink[i] = x1;
+            omega_sink[i] = x2;
+        }
+
+        // 2. Blending functions F₁ and F₂
+        let f2 = &mut self.f2[first..][..nx];
+        for i in 1..nx - 1 {
+            k_sink[i] = switch(k_sink[i]);
+            f2[i] = switch(omega_sink[i]);
+        }
+
+        for (side, next) in [(0, 1), (nx - 1, nx - 2)] {
+            let strain_rate = <T as NumericElement>::sqrt(k_source[next]);
+            [k_diffusivity[side], omega_diffusivity[side]] =
+                self.edge((side, j), fields, strain_rate, k_sink[next]);
+        }
+
+        // 3. Coefficients
+        let f2 = &self.f2[first..][..nx];
+        let beta_star = T::from_f64(SST_BETA_STAR);
+        for i in 1..nx - 1 {
+            let (strain_sq, cross_diffusion, f1) = (k_source[i], omega_source[i], k_sink[i]);
+            let (k, omega) = (k.here[i], larger(omega_min, omega.here[i]));
+            let nu = (self.nu)(first + i);
+            let strain_rate = <T as NumericElement>::sqrt(strain_sq);
+            let k_over_nu_t = inverse_time_scale(omega, strain_rate, f2[i]);
+            let nu_t = k / k_over_nu_t;
+            [k_diffusivity[i], omega_diffusivity[i]] = diffusivities(nu_t, nu, f1);
+
+            // Limited production per unit eddy viscosity, P̃/ν_t. It is finite where k
+            // and ν_t vanish.
+            let production_rate = limit_production(strain_sq, k_over_nu_t, omega, beta_star);
+            k_source[i] = nu_t * production_rate;
+            k_sink[i] = beta_star * omega;
+
+            // The sink βω² is linearised about the present ω, βω² ≈ 2βω·ω' − βω², and a
+            // negative cross-diffusion is a sink proportional to ω'.
+            let beta_omega = blend_coefficient(SST_BETA_1, SST_BETA_2, f1) * omega;
+            let gamma = blend_coefficient(SST_GAMMA_1, SST_GAMMA_2, f1);
+            let cross_diffusion = (T::ONE - f1) * cross_diffusion;
+            omega_source[i] =
+                gamma * production_rate + beta_omega * omega + larger(cross_diffusion, T::ZERO);
+            omega_sink[i] = beta_omega + beta_omega + larger(-cross_diffusion, T::ZERO) / omega;
+        }
+
+        // The model holds the values inside a wall.
+        for i in 1..nx - 1 {
+            if !<T as NumericElement>::is_finite((self.inverse_wall_distance)(i, j)) {
+                let nu = (self.nu)(first + i);
+                k_row.hold(i, k.here[i], nu);
+                omega_row.hold(i, larger(omega_min, omega.here[i]), nu);
+            }
         }
     }
 }
@@ -217,14 +457,15 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
         beta_star * k * omega
     }
 
-    /// One explicit step of
+    /// Advance `k` and `ω` by `dt`.
     ///
     /// ```text
-    /// ∂k/∂t = P̃ − β* k ω + (ν + σ_k ν_t) ∇²k
-    /// ∂ω/∂t = γ P̃/ν_t − β ω² + (ν + σ_ω ν_t) ∇²ω + (1 − F₁) 2σ_ω₂ ∇k·∇ω/ω
+    /// ∂k/∂t + U·∇k = P̃ − β* k ω + ∇·[(ν + σ_k ν_t) ∇k]
+    /// ∂ω/∂t + U·∇ω = γ P̃/ν_t − β ω² + ∇·[(ν + σ_ω ν_t) ∇ω] + (1 − F₁) 2σ_ω₂ ∇k·∇ω/ω
     /// ```
     ///
-    /// with `ν_t = a₁k / max(a₁ω, S F₂)` and `P̃ = min(ν_t S², 10 β* k ω)`.
+    /// with `ν_t = a₁k / max(a₁ω, S F₂)` and `P̃ = min(ν_t S², 10 β* k ω)`. An interval
+    /// longer than the stability limit is divided into equal sub-steps.
     fn update(
         &mut self,
         k: &mut [T],
@@ -235,109 +476,58 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
         dx: T,
         dy: T,
     ) -> Result<()> {
-        let nx = self.nx;
-        let ny = self.ny;
+        let (nx, ny) = (self.nx, self.ny);
+        let grid = Grid {
+            x: UniformAxis::try_new(nx, dx)?,
+            y: UniformAxis::try_new(ny, dy)?,
+        };
+        let flow = NodalVelocity::new(velocity, nx);
+        let viscosity = molecular_viscosity.into_base();
+        let nu = |_| viscosity;
+        // Channel geometry: walls at y = 0 and y = H.
+        let inverse_wall_distance =
+            |_, j: usize| T::ONE / (T::from_f64(j.min(ny - 1 - j) as f64) * dy);
 
-        self.k_previous.copy_from_slice(k);
-        self.omega_previous.copy_from_slice(omega);
-        let k_previous = &self.k_previous;
-        let omega_previous = &self.omega_previous;
-
-        let nu = molecular_viscosity.into_base();
-        let two = T::from_f64(2.0);
-        let inverse_two_dx = T::ONE / (two * dx);
-        let inverse_two_dy = T::ONE / (two * dy);
-        let inverse_dx_sq = T::ONE / (dx * dx);
-        let inverse_dy_sq = T::ONE / (dy * dy);
-        let beta_star = T::from_f64(SST_BETA_STAR);
-        let k_min = T::from_f64(K_MIN);
-        let omega_min = T::from_f64(OMEGA_MIN);
-
-        // Wall distance (channel geometry: walls at y=0 and y=H)
-        let wall_distance = |j: usize| T::from_f64(j.min(ny - 1 - j) as f64) * dy;
-
-        // F₂ on the edge of the grid. It does not depend on the cross-diffusion, whose
-        // stencil does not fit there.
-        for j in 0..ny {
-            let on_wall = j == 0 || j == ny - 1;
-            let step = if on_wall { 1 } else { (nx - 1).max(1) };
-            for i in (0..nx).step_by(step) {
-                let idx = j * nx + i;
-                (_, self.f2[idx]) = blending_functions_at(
-                    k_previous[idx],
-                    omega_previous[idx],
-                    wall_distance(j),
-                    molecular_viscosity,
-                    T::ZERO,
-                );
+        let mut steps = SubSteps::try_new(dt)?;
+        let fastest = largest_velocity(velocity);
+        loop {
+            let mut closure = SstClosure {
+                f2: &mut self.f2,
+                velocity,
+                grid: &grid,
+                nu,
+                inverse_wall_distance,
+            };
+            if nx < 3 || ny < 3 {
+                // Without interior nodes there is nothing to transport.
+                for node in 0..nx * ny {
+                    closure.edge((node % nx, node / nx), [&*k, &*omega], T::ZERO, T::ONE);
+                }
+            }
+            // σ_ω ≤ σ_k ≤ 1 and ν_t ≤ k/ω, so the k equation limits the step.
+            let step = steps.next(
+                |dt| {
+                    let limit = admissible_diffusivity(&grid, fastest, dt) - viscosity;
+                    everywhere([&*k, &*omega], |[k, omega]| k <= limit * omega)
+                },
+                || {
+                    self.transport
+                        .largest_rate([&*k, &*omega], &grid, &flow, &mut closure)
+                },
+            )?;
+            self.transport.advance(
+                &mut [&mut *k, &mut *omega],
+                &grid,
+                &flow,
+                &step,
+                [K_MIN, OMEGA_MIN].map(T::from_f64),
+                &mut closure,
+            );
+            self.apply_boundary_conditions(k, omega, &grid, &nu);
+            if steps.is_done() {
+                return Ok(());
             }
         }
-
-        // Update interior points
-        for j in 1..ny - 1 {
-            let y = wall_distance(j);
-            for i in 1..nx - 1 {
-                let idx = j * nx + i;
-                let k_node = k_previous[idx];
-                let omega_node = omega_previous[idx];
-
-                // Cross-diffusion keeps its sign; only F1 applies a floor to it.
-                let cd_kw = cross_diffusion(k_previous, omega_previous, idx, nx, ny, dx, dy);
-                let (f1, f2) =
-                    blending_functions_at(k_node, omega_node, y, molecular_viscosity, cd_kw);
-                self.f2[idx] = f2;
-
-                let beta = blend_coefficient(SST_BETA_1, SST_BETA_2, f1);
-                let gamma = blend_coefficient(SST_GAMMA_1, SST_GAMMA_2, f1);
-                let sigma_k = blend_coefficient(SST_SIGMA_K1, SST_SIGMA_K2, f1);
-                let sigma_omega = blend_coefficient(SST_SIGMA_OMEGA1, SST_SIGMA_OMEGA2, f1);
-
-                // Velocity gradients (central differences)
-                let du_dx = (velocity[idx + 1][0] - velocity[idx - 1][0]) * inverse_two_dx;
-                let du_dy = (velocity[idx + nx][0] - velocity[idx - nx][0]) * inverse_two_dy;
-                let dv_dx = (velocity[idx + 1][1] - velocity[idx - 1][1]) * inverse_two_dx;
-                let dv_dy = (velocity[idx + nx][1] - velocity[idx - nx][1]) * inverse_two_dy;
-                let strain_sq = strain_rate_squared(&[[du_dx, du_dy], [dv_dx, dv_dy]]);
-
-                let k_over_nu_t =
-                    inverse_time_scale(omega_node, <T as NumericElement>::sqrt(strain_sq), f2);
-                let nu_t = k_node / k_over_nu_t;
-
-                // Limited production per unit eddy viscosity, P̃/ν_t. It is finite
-                // where k and ν_t vanish.
-                let production_rate =
-                    limit_production(strain_sq, k_over_nu_t, omega_node, beta_star);
-                let p_k = nu_t * production_rate;
-
-                // Effective viscosities
-                let nu_eff_k = nu + nu_t * sigma_k;
-                let nu_eff_omega = nu + nu_t * sigma_omega;
-
-                // Diffusion (2nd-order central)
-                let laplacian = |field: &[T]| {
-                    (field[idx + 1] - two * field[idx] + field[idx - 1]) * inverse_dx_sq
-                        + (field[idx + nx] - two * field[idx] + field[idx - nx]) * inverse_dy_sq
-                };
-                let diff_k = nu_eff_k * laplacian(k_previous);
-                let diff_omega = nu_eff_omega * laplacian(omega_previous);
-
-                let cd_term = (T::ONE - f1) * cd_kw;
-
-                // Advance k
-                let k_new = k_node + dt * (p_k - beta_star * k_node * omega_node + diff_k);
-                k[idx] = k_new.max_scalar(k_min);
-
-                // Advance ω
-                let omega_new = omega_node
-                    + dt * (gamma * production_rate - beta * omega_node * omega_node
-                        + diff_omega
-                        + cd_term);
-                omega[idx] = omega_new.max_scalar(omega_min);
-            }
-        }
-
-        self.apply_boundary_conditions(k, omega, molecular_viscosity, dy);
-        Ok(())
     }
 
     fn name(&self) -> &'static str {

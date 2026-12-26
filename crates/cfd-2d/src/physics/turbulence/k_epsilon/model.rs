@@ -9,16 +9,22 @@ use crate::physics::turbulence::boundary_conditions::{
     TurbulenceBoundaryCondition, TurbulenceBoundaryManager,
 };
 use crate::physics::turbulence::constants::{
-    C_MU, C1_EPSILON, C2_EPSILON, EPSILON_MIN, K_MIN, SIGMA_EPSILON, SIGMA_K,
+    C_MU, C1_EPSILON, C2_EPSILON, EPSILON_MIN, K_MIN, REALIZABLE_A0, SIGMA_EPSILON, SIGMA_K,
+};
+use crate::physics::turbulence::scalar_transport::{
+    Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
+    admissible_diffusivity, everywhere, larger, largest_velocity,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::{
     error::{Error, Result},
-    physics::constants::mathematical::numeric::{ONE_HALF, TWO},
+    physics::constants::mathematical::numeric::TWO,
 };
-use eunomia::{NumericElement, RealField};
+#[cfg(test)]
+use eunomia::NumericElement;
+use eunomia::RealField;
 use leto::geometry::Vector2;
 
 /// k-ε turbulence model.
@@ -59,10 +65,9 @@ pub struct KEpsilonModel<T: RealField> {
     /// When `true`, use the Kato-Launder (1993) vorticity-strain production
     /// term P_k = ν_t · S · Ω instead of the standard P_k = ν_t · S².
     pub(crate) use_kato_launder: bool,
-    /// Scratch buffer for k values at previous timestep (avoids per-update allocation).
-    pub(crate) k_scratch: Vec<T>,
-    /// Scratch buffer for epsilon values at previous timestep.
-    pub(crate) eps_scratch: Vec<T>,
+    transport: ScalarTransport<T, 2>,
+    /// `C_μ` at the nodes of a row.
+    c_mu_row: Vec<T>,
     /// Boundary condition of each side, see [`Self::set_boundaries`].
     boundaries: Vec<(String, TurbulenceBoundaryCondition<T>)>,
 }
@@ -93,7 +98,6 @@ impl<T: RealField> KEpsilonModel<T> {
                 "KEpsilonModel::try_new: ny (number of y cells) must be at least 1".to_string(),
             ));
         }
-        let n = nx * ny;
         Ok(Self {
             nx,
             ny,
@@ -104,8 +108,8 @@ impl<T: RealField> KEpsilonModel<T> {
             sigma_epsilon: T::from_f64(SIGMA_EPSILON),
             use_realizable: false,
             use_kato_launder: false,
-            k_scratch: vec![T::ZERO; n],
-            eps_scratch: vec![T::ZERO; n],
+            transport: ScalarTransport::new(nx),
+            c_mu_row: vec![T::ZERO; nx],
             boundaries: ["west", "east", "south", "north"]
                 .map(|side| {
                     let wall_treatment = WallTreatment::new(WallFunction::Standard);
@@ -169,26 +173,9 @@ impl<T: RealField> KEpsilonModel<T> {
     /// For the symmetric part S_ij = ½(∂u_i/∂x_j + ∂u_j/∂x_i), the
     /// Frobenius norm |S| = √(2 S_ij S_ij) is always non-negative and
     /// vanishes if and only if the flow is in rigid-body rotation.
+    #[cfg(test)]
     pub(crate) fn strain_rate(&self, velocity_gradient: &[[T; 2]; 2]) -> T {
-        let mut s_ij = [[T::ZERO; 2]; 2];
-
-        // S_ij = 0.5 * (du_i/dx_j + du_j/dx_i)
-        for i in 0..2 {
-            for j in 0..2 {
-                s_ij[i][j] =
-                    (velocity_gradient[i][j] + velocity_gradient[j][i]) * T::from_f64(ONE_HALF);
-            }
-        }
-
-        // Calculate magnitude: sqrt(2 * S_ij * S_ij)
-        let mut s_squared = T::ZERO;
-        for i in 0..2 {
-            for j in 0..2 {
-                s_squared += s_ij[i][j] * s_ij[i][j];
-            }
-        }
-
-        <T as NumericElement>::sqrt(T::from_f64(TWO) * s_squared)
+        <T as NumericElement>::sqrt(strain_rate_squared(velocity_gradient))
     }
 
     /// Set the boundary condition of each side of the grid.
@@ -201,6 +188,7 @@ impl<T: RealField> KEpsilonModel<T> {
     }
 
     /// Apply the conditions of [`Self::set_boundaries`] on the grid of `manager`.
+    #[cfg(test)]
     pub(crate) fn apply_boundary_conditions(
         &self,
         manager: &TurbulenceBoundaryManager<T>,
@@ -217,6 +205,190 @@ impl<T: RealField> KEpsilonModel<T> {
             &self.boundaries,
         );
     }
+
+    /// Divide `dt` into stable steps, with the closure of one variant of the model.
+    ///
+    /// `production` gives `P_k` from the velocity gradient and `ν_t`.
+    fn integrate<const REALIZABLE: bool>(
+        &mut self,
+        [k, epsilon]: [&mut [T]; 2],
+        velocity: &[Vector2<T>],
+        molecular_viscosity: KinematicViscosity<T>,
+        dt: T,
+        manager: &TurbulenceBoundaryManager<T>,
+        grid: &Grid<UniformAxis<T>, UniformAxis<T>>,
+        production: impl Fn(&[[T; 2]; 2], T) -> T,
+    ) -> Result<()> {
+        let flow = NodalVelocity::new(velocity, self.nx);
+        let nu = molecular_viscosity.into_base();
+        let largest_c_mu = if REALIZABLE {
+            T::from_f64(1.0 / REALIZABLE_A0)
+        } else {
+            self.c_mu
+        };
+        self.c_mu_row.fill(largest_c_mu);
+        let mut closure = KEpsilonClosure::<_, _, _, _, REALIZABLE> {
+            velocity,
+            grid,
+            nu,
+            inverse_sigma: [self.sigma_k, self.sigma_epsilon].map(|sigma| T::ONE / sigma),
+            c1: self.c1_epsilon,
+            c2: self.c2_epsilon,
+            c_mu: &mut self.c_mu_row,
+            production,
+        };
+        let mut steps = SubSteps::try_new(dt)?;
+        let fastest = largest_velocity(velocity);
+        // σ_k ≤ σ_ε, so the k equation limits the step.
+        let scale = largest_c_mu * closure.inverse_sigma[0];
+        loop {
+            let step = steps.next(
+                |dt| {
+                    let limit = admissible_diffusivity(grid, fastest, dt) - nu;
+                    everywhere([&*k, &*epsilon], |[k, epsilon]| {
+                        scale * k * k <= limit * epsilon
+                    })
+                },
+                || {
+                    self.transport
+                        .largest_rate([&*k, &*epsilon], grid, &flow, &mut closure)
+                },
+            )?;
+            self.transport.advance(
+                &mut [&mut *k, &mut *epsilon],
+                grid,
+                &flow,
+                &step,
+                [K_MIN, EPSILON_MIN].map(T::from_f64),
+                &mut closure,
+            );
+            manager.apply_k_epsilon_boundaries(
+                k,
+                epsilon,
+                velocity,
+                molecular_viscosity,
+                &self.boundaries,
+            );
+            if steps.is_done() {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Coefficients of the `k` and `ε` equations.
+struct KEpsilonClosure<'a, T, X, Y, P, const REALIZABLE: bool> {
+    velocity: &'a [Vector2<T>],
+    grid: &'a Grid<X, Y>,
+    nu: T,
+    /// `1/σ_k` and `1/σ_ε`.
+    inverse_sigma: [T; 2],
+    c1: T,
+    c2: T,
+    /// `C_μ` at the nodes of the row. The standard model does not change it.
+    c_mu: &'a mut [T],
+    production: P,
+}
+
+impl<T, X, Y, P, const REALIZABLE: bool> KEpsilonClosure<'_, T, X, Y, P, REALIZABLE>
+where
+    T: RealField,
+    X: Axis<T>,
+    Y: Axis<T>,
+{
+    /// Set the realizable `C_μ` of row `j`. The edges of the grid take the velocity
+    /// gradient of the nearest interior node.
+    #[inline]
+    fn set_c_mu(&mut self, j: usize, [k, epsilon]: [&[T]; 2]) {
+        if REALIZABLE {
+            let (nx, ny) = (self.grid.x.nodes(), self.grid.y.nodes());
+            let interior = j.clamp(1, ny - 2);
+            let velocity = Rows::new(self.velocity, nx, interior);
+            let c_mu = &mut self.c_mu[..nx];
+            for i in 1..nx - 1 {
+                let gradient = velocity.velocity_gradient(self.grid, (i, interior));
+                c_mu[i] = realizable::local_c_mu(&gradient, k[i], epsilon[i]);
+            }
+            c_mu[0] = c_mu[1];
+            c_mu[nx - 1] = c_mu[nx - 2];
+        }
+    }
+}
+
+impl<T, X, Y, P, const REALIZABLE: bool> Closure<T, 2>
+    for KEpsilonClosure<'_, T, X, Y, P, REALIZABLE>
+where
+    T: RealField,
+    X: Axis<T>,
+    Y: Axis<T>,
+    P: Fn(&[[T; 2]; 2], T) -> T,
+{
+    fn evaluate(&mut self, j: usize, [k, epsilon]: [&[T]; 2], rows: &mut [Coefficients<T>; 2]) {
+        let (nx, ny) = (self.grid.x.nodes(), self.grid.y.nodes());
+        let floor = T::from_f64(EPSILON_MIN);
+        let (k, epsilon) = (&k[j * nx..][..nx], &epsilon[j * nx..][..nx]);
+        self.set_c_mu(j, [k, epsilon]);
+        let c_mu = &self.c_mu[..nx];
+
+        // The buffers of the sources hold ν_t and ε/k until the second loop.
+        let [k_row, epsilon_row] = rows;
+        let k_diffusivity = &mut k_row.diffusivity[..nx];
+        let epsilon_diffusivity = &mut epsilon_row.diffusivity[..nx];
+        let (k_source, k_sink) = (&mut k_row.source[..nx], &mut k_row.sink[..nx]);
+        for i in 0..nx {
+            // One division for ν_t = C_μ k²/ε and ε/k
+            let (safe_k, safe_epsilon) = (larger(floor, k[i]), larger(floor, epsilon[i]));
+            let inverse = T::ONE / (safe_k * safe_epsilon);
+            let nu_t = c_mu[i] * k[i] * k[i] * (safe_k * inverse);
+            k_diffusivity[i] = self.nu + nu_t * self.inverse_sigma[0];
+            epsilon_diffusivity[i] = self.nu + nu_t * self.inverse_sigma[1];
+            k_source[i] = nu_t;
+            k_sink[i] = epsilon[i] * (safe_epsilon * inverse);
+        }
+        if j == 0 || j + 1 == ny {
+            return;
+        }
+
+        let velocity = Rows::new(self.velocity, nx, j);
+        let epsilon_source = &mut epsilon_row.source[..nx];
+        let epsilon_sink = &mut epsilon_row.sink[..nx];
+        for i in 1..nx - 1 {
+            // The sinks are ε = (ε/k) k in the k equation, and in the ε equation
+            // C_ε2 ε²/k, linearised about the present ε.
+            let frequency = k_sink[i];
+            let gradient = velocity.velocity_gradient(self.grid, (i, j));
+            let production = (self.production)(&gradient, k_source[i]);
+            let decay = self.c2 * frequency;
+            k_source[i] = production;
+            epsilon_source[i] = self.c1 * frequency * production + decay * epsilon[i];
+            epsilon_sink[i] = decay + decay;
+        }
+    }
+
+    fn limiting_diffusivity(
+        &mut self,
+        j: usize,
+        [k, epsilon]: [&[T]; 2],
+        row: &mut Coefficients<T>,
+    ) {
+        let nx = self.grid.x.nodes();
+        let floor = T::from_f64(EPSILON_MIN);
+        let (k, epsilon) = (&k[j * nx..][..nx], &epsilon[j * nx..][..nx]);
+        self.set_c_mu(j, [k, epsilon]);
+        let (c_mu, diffusivity) = (&self.c_mu[..nx], &mut row.diffusivity[..nx]);
+        for i in 0..nx {
+            let nu_t = c_mu[i] * k[i] * k[i] / larger(floor, epsilon[i]);
+            diffusivity[i] = self.nu + nu_t * self.inverse_sigma[0];
+        }
+    }
+}
+
+/// `|S|² = 2 S_ij S_ij`.
+#[inline]
+fn strain_rate_squared<T: RealField>(gradient: &[[T; 2]; 2]) -> T {
+    let two = T::from_f64(TWO);
+    let shear = gradient[0][1] + gradient[1][0];
+    two * (gradient[0][0] * gradient[0][0] + gradient[1][1] * gradient[1][1]) + shear * shear
 }
 
 impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
@@ -238,16 +410,23 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
         _wall_distance: T,
         _molecular_viscosity: KinematicViscosity<T>,
     ) -> T {
-        // P_k = ν_t · |S|² where strain_rate() returns |S| = sqrt(2·S_ij·S_ij)
+        // P_k = ν_t · |S|² with |S|² = 2·S_ij·S_ij
         // Reference: Launder & Spalding (1974), Eq. (2.5)
-        let strain = self.strain_rate(velocity_gradient);
-        turbulent_viscosity.into_base() * strain * strain
+        turbulent_viscosity.into_base() * strain_rate_squared(velocity_gradient)
     }
 
     fn dissipation_term(&self, _k: T, epsilon: T) -> T {
         epsilon
     }
 
+    /// Advance `k` and `ε` by `dt`.
+    ///
+    /// ```text
+    /// ∂k/∂t + U·∇k = P_k − ε + ∇·[(ν + ν_t/σ_k) ∇k]
+    /// ∂ε/∂t + U·∇ε = (C_ε1 P_k − C_ε2 ε) ε/k + ∇·[(ν + ν_t/σ_ε) ∇ε]
+    /// ```
+    ///
+    /// An interval longer than the stability limit is divided into equal sub-steps.
     fn update(
         &mut self,
         k: &mut [T],
@@ -260,96 +439,28 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
     ) -> Result<()> {
         // A spacing that is not positive and finite leaves the fields as they are.
         let manager = TurbulenceBoundaryManager::try_new(self.nx, self.ny, dx, dy)?;
-        let nu = molecular_viscosity.into_base();
-        let nx = self.nx;
-        let ny = self.ny;
-
-        // Copy previous timestep values into persistent scratch buffers
-        self.k_scratch.copy_from_slice(k);
-        self.eps_scratch.copy_from_slice(epsilon);
-
-        // Hoist scalar conversions out of the inner loop.
-        let two = T::from_f64(TWO);
-        let two_f = T::from_f64(2.0);
-        let k_min = T::from_f64(K_MIN);
-        let eps_min = T::from_f64(EPSILON_MIN);
-
-        let two_dx = two * dx;
-        let two_dy = two * dy;
-        let dx_sq = dx * dx;
-        let dy_sq = dy * dy;
-
-        // Update interior points
-        for j in 1..ny - 1 {
-            for i in 1..nx - 1 {
-                let idx = j * nx + i;
-
-                let k_prev = self.k_scratch[idx];
-                let eps_prev = self.eps_scratch[idx];
-
-                // Calculate velocity gradients
-                let du_dx = (velocity[idx + 1][0] - velocity[idx - 1][0]) / two_dx;
-                let du_dy = (velocity[idx + nx][0] - velocity[idx - nx][0]) / two_dy;
-                let dv_dx = (velocity[idx + 1][1] - velocity[idx - 1][1]) / two_dx;
-                let dv_dy = (velocity[idx + nx][1] - velocity[idx - nx][1]) / two_dy;
-
-                let grad = [[du_dx, du_dy], [dv_dx, dv_dy]];
-
-                // Calculate turbulent viscosity
-                let nu_t = if self.use_realizable {
-                    let c_mu_local = realizable::realizable_c_mu(self, &grad, k_prev, eps_prev);
-                    KinematicViscosity::from_base(
-                        c_mu_local * k_prev * k_prev / eps_prev.max_scalar(eps_min),
-                    )
-                } else {
-                    self.turbulent_viscosity(k_prev, eps_prev, molecular_viscosity)
-                };
-
-                // Production term
-                let p_k = if self.use_kato_launder {
-                    kato_launder::kato_launder_production(&grad, nu_t.into_base())
-                } else {
-                    self.production_term(&grad, nu_t, k_prev, T::ZERO, molecular_viscosity)
-                };
-
-                // Diffusion terms
-                let nu_t = nu_t.into_base();
-                let nu_eff_k = nu + nu_t / self.sigma_k;
-                let nu_eff_eps = nu + nu_t / self.sigma_epsilon;
-
-                // k equation diffusion
-                let diff_k_x =
-                    (self.k_scratch[idx + 1] - two_f * k_prev + self.k_scratch[idx - 1]) / dx_sq;
-                let diff_k_y =
-                    (self.k_scratch[idx + nx] - two_f * k_prev + self.k_scratch[idx - nx]) / dy_sq;
-                let diff_k = nu_eff_k * (diff_k_x + diff_k_y);
-
-                // epsilon equation diffusion
-                let diff_eps_x = (self.eps_scratch[idx + 1] - two_f * eps_prev
-                    + self.eps_scratch[idx - 1])
-                    / dx_sq;
-                let diff_eps_y = (self.eps_scratch[idx + nx] - two_f * eps_prev
-                    + self.eps_scratch[idx - nx])
-                    / dy_sq;
-                let diff_eps = nu_eff_eps * (diff_eps_x + diff_eps_y);
-
-                // Update k with realizability constraints
-                let k_new = k_prev + dt * (p_k - eps_prev + diff_k);
-                k[idx] = k_new.max_scalar(k_min);
-
-                // Update epsilon with realizability constraints
-                let k_denom = k_prev.max_scalar(eps_min);
-                let eps_source = self.c1_epsilon * eps_prev / k_denom * p_k;
-                let eps_sink = self.c2_epsilon * eps_prev * eps_prev / k_denom;
-                let eps_new = eps_prev + dt * (eps_source - eps_sink + diff_eps);
-                epsilon[idx] = eps_new.max_scalar(eps_min);
+        let grid = Grid {
+            x: UniformAxis::try_new(self.nx, dx)?,
+            y: UniformAxis::try_new(self.ny, dy)?,
+        };
+        let boussinesq = |gradient: &[[T; 2]; 2], nu_t: T| nu_t * strain_rate_squared(gradient);
+        let kato_launder = kato_launder::kato_launder_production::<T>;
+        let fields = [k, epsilon];
+        let nu = molecular_viscosity;
+        match (self.use_realizable, self.use_kato_launder) {
+            (false, false) => {
+                self.integrate::<false>(fields, velocity, nu, dt, &manager, &grid, boussinesq)
+            }
+            (false, true) => {
+                self.integrate::<false>(fields, velocity, nu, dt, &manager, &grid, kato_launder)
+            }
+            (true, false) => {
+                self.integrate::<true>(fields, velocity, nu, dt, &manager, &grid, boussinesq)
+            }
+            (true, true) => {
+                self.integrate::<true>(fields, velocity, nu, dt, &manager, &grid, kato_launder)
             }
         }
-
-        // Apply boundary conditions
-        self.apply_boundary_conditions(&manager, k, epsilon, velocity, molecular_viscosity);
-
-        Ok(())
     }
 
     fn name(&self) -> &'static str {
@@ -371,8 +482,6 @@ mod tests {
         let model = KEpsilonModel::<f64>::try_new(8, 12).expect("valid grid must succeed");
         assert_eq!(model.nx, 8);
         assert_eq!(model.ny, 12);
-        assert_eq!(model.k_scratch.len(), 96);
-        assert_eq!(model.eps_scratch.len(), 96);
         assert!(!model.use_realizable);
     }
 

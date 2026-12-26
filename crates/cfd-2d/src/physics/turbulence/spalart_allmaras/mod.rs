@@ -6,20 +6,28 @@
 //! a transport equation for a modified turbulent kinematic viscosity $\tilde{\nu}$.
 //!
 //! **Reference:** Spalart, P. R., & Allmaras, S. R. (1994). "A one-equation turbulence
-//! model for aerodynamic flows." *AIAA Journal*, 32(8), 1598-1605.
+//! model for aerodynamic flows." *La Recherche Aérospatiale*, 1, 5-21.
+//!
+//! This is the 1994 model without the trip term $f_{t1}$, and with the limiter of the
+//! modified vorticity from Allmaras, Johnson & Spalart (2012). The NASA Turbulence
+//! Modeling Resource calls it the standard version, "SA".
 //!
 //! ### Governing Transport Equation
 //!
 //! The SA model solves a single transport equation for the modified turbulent viscosity:
 //!
 //! ```math
-//! \frac{D\tilde{\nu}}{Dt} = C_{b1} \tilde{S} \tilde{\nu} - C_{w1} f_w \left( \frac{\tilde{\nu}}{\tilde{d}} \right)^2 + \frac{1}{\sigma} \left[ \nabla \cdot \left( (\nu + \tilde{\nu}) \nabla \tilde{\nu} \right) + C_{b2} |\nabla \tilde{\nu}|^2 \right]
+//! \frac{D\tilde{\nu}}{Dt} = C_{b1} (1 - f_{t2}) \tilde{S} \tilde{\nu} - \left( C_{w1} f_w - \frac{C_{b1}}{\kappa^2} f_{t2} \right) \left( \frac{\tilde{\nu}}{\tilde{d}} \right)^2 + \frac{1}{\sigma} \left[ \nabla \cdot \left( (\nu + \tilde{\nu}) \nabla \tilde{\nu} \right) + C_{b2} |\nabla \tilde{\nu}|^2 \right]
 //! ```
 //!
 //! where:
 //! - $\tilde{S}$ is the modified vorticity magnitude
 //! - $\tilde{d}$ is the distance to the nearest wall
 //! - $f_w$ is the wall destruction function
+//! - $f_{t2} = C_{t3} \exp(-C_{t4} \chi^2)$ is the laminar suppression function. It is
+//!   negligible for $\chi \gtrsim 3$. Below $\chi \approx 0.6$ the production is
+//!   negative, so a flow turns turbulent only from inlet or initial values of
+//!   $\tilde{\nu} \approx 3\nu$ to $5\nu$.
 //!
 //! ### Turbulent Viscosity Calculation
 //!
@@ -37,10 +45,16 @@
 //!
 //! ### Modified Vorticity Magnitude
 //!
-//! The modified vorticity $\tilde{S}$ includes rotation and strain rate effects:
+//! The modified vorticity $\tilde{S}$ adds a wall term $\bar{S}$ to the vorticity.
+//! $f_{v2}$ is negative for $1 \lesssim \chi \lesssim 18$, and the limiter keeps
+//! $\tilde{S} \geq (1 - C_{v3})\Omega$ there:
 //!
 //! ```math
-//! \tilde{S} = \Omega + \frac{\tilde{\nu}}{\kappa^2 \tilde{d}^2} f_{v2}
+//! \bar{S} = \frac{\tilde{\nu}}{\kappa^2 \tilde{d}^2} f_{v2}, \qquad
+//! \tilde{S} = \begin{cases}
+//!   \Omega + \bar{S} & \bar{S} \geq -C_{v2} \Omega \\
+//!   \Omega + \dfrac{\Omega (C_{v2}^2 \Omega + C_{v3} \bar{S})}{(C_{v3} - 2 C_{v2}) \Omega - \bar{S}} & \text{otherwise}
+//! \end{cases}
 //! ```
 //!
 //! where:
@@ -93,7 +107,8 @@
 //! | $C_{b1}$ | 0.1355 | Production coefficient |
 //! | $C_{b2}$ | 0.622 | Cross-diffusion coefficient |
 //! | $C_{v1}$ | 7.1 | Primary damping coefficient |
-//! | $C_{v2}$ | 0.3 | Secondary damping coefficient |
+//! | $C_{v2}$ | 0.7 | Limiter of $\tilde{S}$ (2012) |
+//! | $C_{v3}$ | 0.9 | Limiter of $\tilde{S}$ (2012) |
 //! | $C_{w1}$ | $\frac{C_{b1}}{\kappa^2} + \frac{1 + C_{b2}}{\sigma}$ | Destruction coefficient |
 //! | $C_{w2}$ | 0.3 | Wall destruction coefficient |
 //! | $C_{w3}$ | 2.0 | Wall destruction coefficient |
@@ -114,7 +129,9 @@
 //!
 //! ### Wall Boundary Conditions
 //!
-//! At solid walls, the modified turbulent viscosity is set to zero:
+//! `SpalartAllmaras::set_boundaries` sets the condition of each side of the grid. A new
+//! model has a wall on all four. At solid walls, the modified turbulent viscosity is set
+//! to zero:
 //!
 //! ```math
 //! \tilde{\nu}|_{wall} = 0
@@ -134,18 +151,18 @@
 //!
 //! ### Discretization
 //!
-//! The transport equation is discretized using finite differences:
+//! The finite-volume kernel shared by the RANS models of this crate evaluates advection
+//! and diffusion at the faces of the control volumes. Diffusion is conservative and
+//! second-order accurate with the face coefficient
+//! $(\nu + \frac{1}{2}(\tilde{\nu}_P + \tilde{\nu}_N))/\sigma$, and advection uses a
+//! limited second-order upwind value. The destruction is linearised and implicit.
 //!
-//! ```math
-//! \frac{\tilde{\nu}^{n+1} - \tilde{\nu}^n}{\Delta t} = P - D + \frac{1}{\sigma} \nabla \cdot [(\nu + \tilde{\nu}) \nabla \tilde{\nu}] + \frac{C_{b2}}{\sigma} |\nabla \tilde{\nu}|^2
-//! ```
+//! ### Stability
 //!
-//! ### Stability Considerations
-//!
-//! 1. **Time step limitation**: $\Delta t \leq \frac{\Delta x^2}{2(\nu + \tilde{\nu})_{max}}$
-//! 2. **Minimum values**: $\tilde{\nu}_{min} = 0$ (enforced at walls)
+//! 1. **Time step**: `update` divides an interval longer than the stability limit
+//!    $\Delta t \sum_f (|u_f| + \Gamma_f/d_f) A_f/V \leq 1$ into sub-steps.
+//! 2. **Positivity**: $\tilde{\nu} \geq 0$ holds by construction within that limit.
 //! 3. **Wall distance calculation**: Accurate $\tilde{d}$ computation is crucial
-//! 4. **Cross-diffusion limiting**: Prevents numerical oscillations
 //!
 //! ## Validation and Accuracy
 //!
@@ -176,7 +193,7 @@
 //! ## Implementation Notes
 //!
 //! This implementation provides:
-//! - Complete SA transport equation with all terms
+//! - The SA transport equation with convection, without the trip term $f_{t1}$
 //! - Accurate wall distance calculation for 2D domains
 //! - Proper boundary condition enforcement
 //! - Numerical stability safeguards
@@ -213,8 +230,8 @@
 //! ## References
 //!
 //! - Spalart, P. R., & Allmaras, S. R. (1992). "A one-equation turbulence model for aerodynamic flows." In *30th Aerospace Sciences Meeting* (p. 439).
-//! - Spalart, P. R., & Allmaras, S. R. (1994). "A one-equation turbulence model for aerodynamic flows." *AIAA Journal*, 32(8), 1598-1605.
-//! - Allmaras, S. R., & Johnson, F. T. (2012). "Modifications and clarifications for the implementation of the Spalart-Allmaras turbulence model." In *7th International Conference on Computational Fluid Dynamics* (p. 189).
+//! - Spalart, P. R., & Allmaras, S. R. (1994). "A one-equation turbulence model for aerodynamic flows." *La Recherche Aérospatiale*, 1, 5-21.
+//! - Allmaras, S. R., Johnson, F. T., & Spalart, P. R. (2012). "Modifications and clarifications for the implementation of the Spalart-Allmaras turbulence model." *7th International Conference on Computational Fluid Dynamics*, ICCFD7-1902.
 //!
 //! # Theorem
 //! The turbulence model must satisfy the realizability conditions for the Reynolds stress tensor.

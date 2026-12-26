@@ -99,8 +99,11 @@ pub const SA_CW2: f64 = 0.3;
 pub const SA_CW3: f64 = 2.0;
 /// Eddy viscosity coefficient (Spalart & Allmaras 1994)
 pub const SA_CV1: f64 = 7.1;
-/// Modified vorticity coefficient (Spalart & Allmaras 1994)
+/// Limiter of the modified vorticity: its smallest value is `(1 − c_v2)Ω` until the
+/// limiter acts (Allmaras, Johnson & Spalart 2012)
 pub const SA_CV2: f64 = 0.7;
+/// Second coefficient of the modified vorticity limiter (Allmaras, Johnson & Spalart 2012)
+pub const SA_CV3: f64 = 0.9;
 /// Trip function coefficient (Spalart & Allmaras 1994)
 pub const SA_CT1: f64 = 1.0;
 /// Trip function coefficient (Spalart & Allmaras 1994)

@@ -37,32 +37,38 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> NavierStokesSolver
             for j in 0..ny {
                 let dy_j = self.grid.dy_at(j);
 
-                // Effective viscosity = molecular + turbulent (rho * nu_t).
-                // For laminar flows nu_t = 0 and this reduces to mu alone.
-                let mu_e = if i < nx {
-                    self.field.mu[(i, j)] + rho * self.field.nu_t[(i, j)]
+                // Each face takes the viscosity at its own position, so that two
+                // neighbouring balances contain the same shear stress. The east and west
+                // faces lie at cell centres and the north and south faces at the corners
+                // of four cells. For laminar flows nu_t = 0.
+                let near = [(i - 1, j), (i, j)];
+                let distance_n = if j + 1 < ny {
+                    self.grid.dy_face(j)
                 } else {
-                    self.field.mu[(nx - 1, j)] + rho * self.field.nu_t[(nx - 1, j)]
+                    dy_j * half
                 };
-                let mu_w = if i > 0 {
-                    self.field.mu[(i - 1, j)] + rho * self.field.nu_t[(i - 1, j)]
+                let mu_n = self.field.viscosity_between(
+                    near,
+                    (j + 1 < ny).then_some([(i - 1, j + 1), (i, j + 1)]),
+                    half * dy_j / distance_n,
+                    rho,
+                );
+                let distance_s = if j > 0 {
+                    self.grid.dy_face(j - 1)
                 } else {
-                    self.field.mu[(0, j)] + rho * self.field.nu_t[(0, j)]
+                    dy_j * half
                 };
-                let mu_face = (mu_e + mu_w) / (one + one);
+                let mu_s = self.field.viscosity_between(
+                    near,
+                    (j > 0).then(|| [(i - 1, j - 1), (i, j - 1)]),
+                    half * dy_j / distance_s,
+                    rho,
+                );
 
-                let d_e = mu_face * dy_j / dx;
-                let d_w = d_e;
-                let d_n = if j + 1 < ny {
-                    mu_face * dx / self.grid.dy_face(j)
-                } else {
-                    mu_face * dx / (dy_j * half)
-                };
-                let d_s = if j > 0 {
-                    mu_face * dx / self.grid.dy_face(j - 1)
-                } else {
-                    mu_face * dx / (dy_j * half)
-                };
+                let d_e = self.field.effective_viscosity((i, j), rho) * dy_j / dx;
+                let d_w = self.field.effective_viscosity((i - 1, j), rho) * dy_j / dx;
+                let d_n = mu_n * dx / distance_n;
+                let d_s = mu_s * dx / distance_s;
 
                 let f_e = if i < nx {
                     rho * (u_old[(i, j)] + u_old[(i + 1, j)]) * half * dy_j

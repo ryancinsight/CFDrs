@@ -190,11 +190,11 @@ impl<T: EunomiaRealField> TurbulenceValidator<T> {
                 (k, vec![], omega, vec![])
             }
             "spalart-allmaras" => {
-                let _model = SpalartAllmaras::new(nx, ny);
+                let mut model = SpalartAllmaras::new(nx, ny);
                 let mut nu_tilde = vec![Self::scalar(1e-4); nx * ny];
 
                 for _ in 0..5 {
-                    _model
+                    model
                         .update(
                             &mut nu_tilde,
                             &vec![Vector2::new(T::ZERO, T::ZERO); nx * ny],

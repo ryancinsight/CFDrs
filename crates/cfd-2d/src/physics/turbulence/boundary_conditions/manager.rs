@@ -91,26 +91,21 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
         Ok(Self { nx, ny, dx, dy })
     }
 
+    /// Distance of cell centre `(i, j)` from the nearest side of the grid.
+    #[inline]
+    pub(crate) fn wall_distance(&self, i: usize, j: usize) -> T {
+        let half = T::from_f64(0.5);
+        let from_side = |index: usize, count: usize, spacing: T| {
+            (T::from_f64(index.min(count - 1 - index) as f64) + half) * spacing
+        };
+        from_side(i, self.nx, self.dx).min_scalar(from_side(j, self.ny, self.dy))
+    }
+
     /// Distance of every cell centre from the nearest side of the grid.
     pub(crate) fn wall_distances(&self) -> Vec<T> {
-        let half = T::from_f64(0.5);
-        let mut distances = Vec::with_capacity(self.nx * self.ny);
-        for j in 0..self.ny {
-            for i in 0..self.nx {
-                let dist_left = (T::from_f64(i as f64) + half) * self.dx;
-                let dist_right = (T::from_f64((self.nx - 1 - i) as f64) + half) * self.dx;
-                let dist_bottom = (T::from_f64(j as f64) + half) * self.dy;
-                let dist_top = (T::from_f64((self.ny - 1 - j) as f64) + half) * self.dy;
-
-                distances.push(
-                    dist_left
-                        .min_scalar(dist_right)
-                        .min_scalar(dist_bottom)
-                        .min_scalar(dist_top),
-                );
-            }
-        }
-        distances
+        (0..self.nx * self.ny)
+            .map(|node| self.wall_distance(node % self.nx, node / self.nx))
+            .collect()
     }
 
     /// The side called `name`, or `None` for an unknown name.

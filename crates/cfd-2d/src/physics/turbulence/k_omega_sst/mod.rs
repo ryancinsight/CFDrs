@@ -30,8 +30,10 @@
 //!
 //! ## Realizability
 //!
-//! The model enforces `k ≥ k_min` and `ω ≥ ω_min` at every time step,
-//! ensuring the Reynolds stress tensor remains positive semi-definite.
+//! `k` and `ω` stay positive by construction: transport is a convex combination of
+//! old values within its stability limit, production is a source, and dissipation and
+//! a negative cross-diffusion are implicit sinks. The floors `k_min` and `ω_min` only
+//! keep ratios such as `k/ω` defined.
 //!
 //! ## References
 //! - Menter, F.R. (1994). AIAA Journal, 32(8), 1598-1605.
@@ -48,5 +50,7 @@ pub use limiter::limit_production;
 pub use model::KOmegaSSTModel;
 pub use wall::wall_specific_dissipation;
 
+#[cfg(test)]
+mod channel_tests;
 #[cfg(test)]
 mod tests;

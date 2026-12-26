@@ -34,6 +34,9 @@ mod momentum;
 mod monitoring;
 mod pressure;
 mod solve;
+mod turbulence;
+#[cfg(test)]
+mod turbulence_tests;
 mod types;
 mod velocity_interpolation;
 pub use types::NavierStokesSolver2D;
