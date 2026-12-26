@@ -2,9 +2,11 @@
 //!
 //! # Sources
 //!
-//! - SST: a NumPy evaluation of the SST-2003 equations as listed by the NASA
-//!   Turbulence Modeling Resource, on the full grid. It uses no code of this crate.
-//! - Homogeneous shear: the 0-D explicit Euler iteration of the same equations.
+//! - SST and k-ε steps: a NumPy evaluation of the finite-volume scheme with the
+//!   monotonized central limiter, and of the SST-2003 equations as listed by the NASA Turbulence
+//!   Modeling Resource, on the full grid. It uses no code of this crate.
+//! - Homogeneous shear: the 0-D iteration of the same equations with the linearised
+//!   implicit sinks of the scheme.
 //! - SSG: table 1 of Speziale & Abid, "Reynolds stress calculations of homogeneous
 //!   turbulent shear flow with bounded energy states", ICASE 92-32, NASA CR-189682
 //!   (1992), for `C_ε1 = 1.44` and `C_ε2 = 1.83`.
@@ -144,43 +146,43 @@ fn sst_step_matches_an_independent_evaluation() {
         (
             1,
             1,
-            0.026_371_485_388_015_56,
-            65.203_241_399_197_41,
+            0.026_247_300_667_204_14,
+            65.178_799_735_933_9,
             0.000_242_869_780_670_884_78,
         ),
         (
             2,
             4,
-            0.034_740_366_915_150_964,
-            57.438_965_497_404,
+            0.034_683_211_171_758_83,
+            57.288_640_655_135_794,
             0.000_454_049_571_879_904_04,
         ),
         (
             4,
             4,
-            0.034_866_129_609_726_04,
-            63.298_805_588_153_83,
+            0.034_891_831_518_554_59,
+            63.260_475_167_387_504,
             0.000_502_402_113_172_869_7,
         ),
         (
             5,
             3,
-            0.035_012_823_403_928_83,
-            64.643_793_621_770_77,
+            0.035_012_108_671_750_37,
+            64.652_566_690_230_32,
             0.000_439_394_608_065_951_6,
         ),
         (
             6,
             7,
-            0.024_495_783_305_892_63,
-            56.286_077_118_078_42,
+            0.024_768_649_809_571_59,
+            56.095_347_847_314_1,
             0.000_435_377_137_047_105_3,
         ),
         (
             3,
             6,
-            0.033_331_844_806_057_33,
-            48.961_436_588_677_095,
+            0.033_485_557_181_305_57,
+            48.737_962_063_209_82,
             0.000_680_384_189_644_405_9,
         ),
     ] {
@@ -204,6 +206,114 @@ fn sst_step_matches_an_independent_evaluation() {
     }
 }
 
+/// One k-ε step on the same velocity field, against the NumPy evaluation.
+#[test]
+fn k_epsilon_step_matches_an_independent_evaluation() {
+    let (nx, ny, dx, dy) = (8, 9, 0.02, 0.01);
+    let mut k = sample(nx, ny, |i, j| {
+        0.02 + 0.015 * (9.0 * i * dx + 25.0 * j * dy).sin()
+    });
+    let mut epsilon = sample(nx, ny, |i, j| {
+        0.05 + 0.03 * (7.0 * i * dx + 19.0 * j * dy).cos()
+    });
+    let velocity = sample(nx, ny, |i, j| {
+        Vector2::new(
+            1.5 * (20.0 * j * dy).sin() + 0.4 * (12.0 * i * dx).cos(),
+            0.3 * (15.0 * i * dx + 8.0 * j * dy).sin(),
+        )
+    });
+    KEpsilonModel::<f64>::new(nx, ny)
+        .update(
+            &mut k,
+            &mut epsilon,
+            &velocity,
+            viscosity(1e-5),
+            1e-3,
+            dx,
+            dy,
+        )
+        .expect("invariant: valid k-ε grid");
+    for (i, j, expected_k, expected_epsilon) in [
+        (1, 1, 0.026_942_884_848_697_588, 0.081_762_149_728_924_1),
+        (3, 4, 0.035_835_107_884_134_18, 0.063_952_884_460_616_28),
+        (6, 7, 0.024_930_855_453_620_834, 0.033_548_457_422_753_176),
+    ] {
+        let idx = j * nx + i;
+        assert_relative_eq!(k[idx], expected_k, epsilon = 1e-15);
+        assert_relative_eq!(epsilon[idx], expected_epsilon, epsilon = 1e-15);
+    }
+}
+
+/// `k = 0.01 + 0.02x` at `ε = 1e-3` has `∇·(ν_t ∇k) = 2 C_μ k (∂k/∂x)²/ε`, which is
+/// 1.44e-3 m²/s³ at `x = 0.5`. `Γ ∇²k` is zero.
+#[test]
+fn k_epsilon_diffusion_keeps_the_gradient_of_the_viscosity() {
+    let (nx, ny, h) = (101, 5, 0.01);
+    let k_at = |i: f64| 0.01 + 0.02 * i * h;
+    let (rate, dt) = (1e-3, 1e-9);
+    let mut k = sample(nx, ny, |i, _| k_at(i));
+    let mut epsilon = vec![rate; nx * ny];
+    let velocity = vec![Vector2::zeros(); nx * ny];
+    KEpsilonModel::<f64>::new(nx, ny)
+        .update(&mut k, &mut epsilon, &velocity, viscosity(1e-6), dt, h, h)
+        .expect("invariant: valid k-ε grid");
+    for i in [20, 50, 80] {
+        let before = k_at(i as f64);
+        let diffusion = (k[2 * nx + i] - before) / dt + rate;
+        let expected = 2.0 * 0.09 * before * 0.02 * 0.02 / rate;
+        assert_relative_eq!(diffusion / expected, 1.0, epsilon = 1e-4);
+    }
+}
+
+/// Turbulence moves with a uniform flow in all three models. The result used to be the
+/// same for `U = 1` and `U = 0`.
+#[test]
+fn turbulence_is_convected() {
+    let (nx, ny, h) = (61, 7, 0.01);
+    let pulse = |x: f64| 1.0 + (-((x - 0.2) / 0.05).powi(2)).exp();
+    let peak = |field: &[f64]| {
+        let row = &field[ny / 2 * nx..(ny / 2 + 1) * nx];
+        let highest = (1..nx - 1).max_by(|&a, &b| row[a].total_cmp(&row[b]));
+        highest.expect("invariant: the row has interior nodes") as f64 * h
+    };
+    for speed in [0.0, 1.0] {
+        let velocity = vec![Vector2::new(speed, 0.0); nx * ny];
+        let time = 0.2;
+        // Decay is negligible during the 0.2 s and the edge values stay in place.
+        let mut k = sample(nx, ny, |i, _| 1e-6 * pulse(i * h));
+        let mut omega = vec![0.1; nx * ny];
+        KOmegaSSTModel::<f64>::new(nx, ny)
+            .update(&mut k, &mut omega, &velocity, viscosity(1e-9), time, h, h)
+            .expect("invariant: valid SST grid");
+        assert_relative_eq!(peak(&k), 0.2 + speed * time, epsilon = 2.5 * h);
+
+        let mut k = sample(nx, ny, |i, _| 1e-6 * pulse(i * h));
+        let mut epsilon = vec![1e-9; nx * ny];
+        let mut model = KEpsilonModel::<f64>::new(nx, ny);
+        model.set_boundaries(Vec::new());
+        model
+            .update(&mut k, &mut epsilon, &velocity, viscosity(1e-9), time, h, h)
+            .expect("invariant: valid k-ε grid");
+        assert_relative_eq!(peak(&k), 0.2 + speed * time, epsilon = 2.5 * h);
+
+        let mut nu_tilde = sample(nx, ny, |i, _| 1e-8 * pulse(i * h));
+        let mut model = SpalartAllmaras::<f64>::new(nx, ny);
+        model.set_boundaries(Vec::new());
+        model
+            .update_with_distance(
+                &mut nu_tilde,
+                &velocity,
+                1e-9,
+                &vec![1e3; nx * ny],
+                h,
+                h,
+                time,
+            )
+            .expect("invariant: valid SA grid");
+        assert_relative_eq!(peak(&nu_tilde), 0.2 + speed * time, epsilon = 2.5 * h);
+    }
+}
+
 /// Uniform shear on a grid wide enough that no boundary reaches the centre in 20
 /// steps. A fluid is given by its dynamic viscosity and density, and the result
 /// depends on their ratio alone.
@@ -217,7 +327,11 @@ fn homogeneous_shear_does_not_depend_on_the_density() {
                nu: f64,
                density: f64| {
         let nu = DynamicViscosity::from_base(nu * density) / MassDensity::from_base(density);
-        let velocity = sample(n, n, |_, j| Vector2::new(shear * j * spacing, 0.0));
+        // The centre is at rest, which keeps the step within the stability limit.
+        let middle = (n / 2) as f64;
+        let velocity = sample(n, n, |_, j| {
+            Vector2::new(shear * (j - middle) * spacing, 0.0)
+        });
         let mut k = vec![start.0; n * n];
         let mut second = vec![start.1; n * n];
         for _ in 0..steps {
@@ -233,12 +347,12 @@ fn homogeneous_shear_does_not_depend_on_the_density() {
             (
                 1e-2,
                 1e-2,
-                (0.010_440_832_210_140_773, 10.947_121_544_902_16),
+                (0.010_440_422_453_438_741, 10.945_661_325_602_583),
             ),
             (
                 1e2,
                 1e-6,
-                (0.011_806_026_875_007_803, 10.664_596_142_042_06),
+                (0.011_804_181_345_738_629, 10.663_418_974_224_683),
             ),
         ] {
             let mut sst = KOmegaSSTModel::new(n, n);
@@ -248,8 +362,8 @@ fn homogeneous_shear_does_not_depend_on_the_density() {
         }
         let mut k_epsilon = KEpsilonModel::new(n, n);
         let (k, epsilon) = run(&mut k_epsilon, (1e-2, 1e-2), 1e-1, 1e-6, density);
-        assert_relative_eq!(k, 0.011_664_056_866_207_572, epsilon = 1e-14);
-        assert_relative_eq!(epsilon, 0.012_355_488_565_844_13, epsilon = 1e-14);
+        assert_relative_eq!(k, 0.011_662_918_005_637_988, epsilon = 1e-14);
+        assert_relative_eq!(epsilon, 0.012_346_368_823_388_323, epsilon = 1e-14);
     }
 }
 
