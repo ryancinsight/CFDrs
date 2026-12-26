@@ -39,6 +39,12 @@ pub fn realizable_c_mu<T: RealField>(
     epsilon: T,
 ) -> T {
     let _ = model; // model fields not needed beyond this point; API future-proofing.
+    local_c_mu(velocity_gradient, k, epsilon)
+}
+
+/// [`realizable_c_mu`] without the model, whose fields it does not use.
+#[inline]
+pub(super) fn local_c_mu<T: RealField>(velocity_gradient: &[[T; 2]; 2], k: T, epsilon: T) -> T {
     let eps_safe = epsilon.max_scalar(T::from_f64(EPSILON_MIN));
     let half = T::from_f64(ONE_HALF);
 

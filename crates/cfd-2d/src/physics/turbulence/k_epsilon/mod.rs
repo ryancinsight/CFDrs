@@ -35,8 +35,10 @@
 //!
 //! The Reynolds stress tensor τ_ij = −ρ u'_i u'_j must be positive
 //! semi-definite for physical consistency. This requires k ≥ 0 and
-//! ε ≥ 0. The implementation enforces these bounds after every update step
-//! via clipping: k = max(k, k_min), ε = max(ε, ε_min).
+//! ε ≥ 0. The time step has both properties by construction: transport is a
+//! convex combination of old values within its stability limit, production is
+//! a source and dissipation is an implicit sink. The floors k_min and ε_min
+//! only keep ratios such as ε/k defined.
 //!
 //! ## Literature References
 //!

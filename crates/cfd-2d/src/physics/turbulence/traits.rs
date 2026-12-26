@@ -83,13 +83,23 @@ pub trait TurbulenceModel<T: RealField> {
     /// Calculate dissipation/destruction term
     fn dissipation_term(&self, k: T, epsilon_or_omega: T) -> T;
 
-    /// Advance the turbulence quantities by one explicit step
+    /// Advance the turbulence quantities by `dt`
+    ///
+    /// The quantities are convected by the velocity, diffused and produced as in the
+    /// transport equations of the model. The step is explicit, and an interval longer
+    /// than its stability limit is divided into sub-steps. For a steady solution on
+    /// thin cells that can be many.
+    ///
+    /// # Errors
+    /// Rejects a spacing that is not positive and finite, a time step that is negative
+    /// or not finite, one of more than a million sub-steps, and fields that are not
+    /// finite.
     ///
     /// # Arguments
     /// * `k`, `epsilon_or_omega` - Fields to advance, `j * nx + i`
     /// * `velocity` - Velocity at the same nodes
     /// * `molecular_viscosity` - Molecular viscosity ν
-    /// * `dt` - Time step
+    /// * `dt` - Time interval
     /// * `dx`, `dy` - Grid spacing
     fn update(
         &mut self,

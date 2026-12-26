@@ -111,10 +111,20 @@ pub fn blending_functions_at<T: RealField>(
     let arg1_squared = arg1 * arg1;
 
     let arg2 = (T::from_f64(2.0) * turbulent_arg).max_scalar(viscous_arg);
-    (
-        <T as FloatElement>::tanh(arg1_squared * arg1_squared),
-        <T as FloatElement>::tanh(arg2 * arg2),
-    )
+    (switch(arg1_squared * arg1_squared), switch(arg2 * arg2))
+}
+
+/// `tanh(x)` for `x ≥ 0`, to an absolute error of round-off.
+///
+/// `1 − tanh(20)` is 8e-18. Below that, one exponential costs less than the library
+/// function, which also keeps the relative error for small `x`.
+#[inline]
+fn switch<T: RealField>(x: T) -> T {
+    if x > T::from_f64(20.0) {
+        return T::ONE;
+    }
+    let exponential = <T as FloatElement>::exp(x + x);
+    (exponential - T::ONE) / (exponential + T::ONE)
 }
 
 /// Compute SST blending functions F1 and F2 for all grid points.
