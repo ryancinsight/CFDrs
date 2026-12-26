@@ -28,6 +28,7 @@ pub mod fluid;
 mod leto_bridge;
 pub mod mesh_utils;
 pub mod mid_node_cache;
+pub(crate) mod postprocess;
 pub mod problem;
 mod problem_validation;
 pub mod projection_solver;

@@ -81,7 +81,7 @@ mod tests {
         let b = vec![0.5f64, 1.5, 2.5, 3.5];
         let mut result = vec![0.0f64; 4];
 
-        ops.add_f64(&a, &b, &mut result).expect("expected value");
+        ops.add(&a, &b, &mut result).expect("expected value");
 
         let expected = [1.5f64, 3.5, 5.5, 7.5];
         for (actual, expected) in result.iter().zip(expected.iter()) {
@@ -98,7 +98,7 @@ mod tests {
         let b = vec![1.0f64, 2.0, 3.0, 4.0];
         let mut result = vec![0.0f64; 4];
 
-        ops.sub_f64(&a, &b, &mut result).expect("expected value");
+        ops.sub(&a, &b, &mut result).expect("expected value");
 
         let expected = [9.0f64, 7.0, 5.0, 3.0];
         for (actual, expected) in result.iter().zip(expected.iter()) {

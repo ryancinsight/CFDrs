@@ -13,7 +13,7 @@
 //! iteration, and concrete f32/f64 operations delegate to `SimdOps` (hermes).
 
 use crate::error::Result;
-use crate::simd::SimdOps;
+use crate::simd::{SimdOps, SimdScalar};
 use eunomia::{NumericElement, RealField};
 use moirai::prelude::ParallelSliceMut;
 use moirai::{Adaptive, reduce_index_with};
@@ -31,17 +31,9 @@ impl VectorizedOps {
         }
     }
 
-    /// Vectorized element-wise addition.
-    ///
-    /// For f32/f64, delegates to hermes SIMD dispatch. For other types,
-    /// uses moirai's data-parallel iteration.
-    pub fn add_vectorized_f32(&self, a: &[f32], b: &[f32], result: &mut [f32]) -> Result<()> {
+    /// Vectorized element-wise addition via hermes SIMD dispatch (`f32`/`f64`).
+    pub fn add_vectorized<T: SimdScalar>(&self, a: &[T], b: &[T], result: &mut [T]) -> Result<()> {
         self.simd_ops.add(a, b, result)
-    }
-
-    /// Vectorized element-wise addition (f64).
-    pub fn add_vectorized_f64(&self, a: &[f64], b: &[f64], result: &mut [f64]) -> Result<()> {
-        self.simd_ops.add_f64(a, b, result)
     }
 
     /// Generic element-wise addition using moirai parallel iteration.
@@ -60,14 +52,9 @@ impl VectorizedOps {
         Ok(())
     }
 
-    /// Vectorized element-wise multiplication (f32).
-    pub fn mul_vectorized_f32(&self, a: &[f32], b: &[f32], result: &mut [f32]) -> Result<()> {
+    /// Vectorized element-wise multiplication via hermes SIMD dispatch (`f32`/`f64`).
+    pub fn mul_vectorized<T: SimdScalar>(&self, a: &[T], b: &[T], result: &mut [T]) -> Result<()> {
         self.simd_ops.mul(a, b, result)
-    }
-
-    /// Vectorized element-wise multiplication (f64).
-    pub fn mul_vectorized_f64(&self, a: &[f64], b: &[f64], result: &mut [f64]) -> Result<()> {
-        self.simd_ops.mul_f64(a, b, result)
     }
 
     /// Generic element-wise multiplication using moirai parallel iteration.
@@ -86,24 +73,14 @@ impl VectorizedOps {
         Ok(())
     }
 
-    /// Vectorized scalar multiplication (f32).
-    pub fn scale_vectorized_f32(
+    /// Vectorized scalar multiplication via hermes SIMD dispatch (`f32`/`f64`).
+    pub fn scale_vectorized<T: SimdScalar>(
         &self,
-        input: &[f32],
-        scalar: f32,
-        result: &mut [f32],
+        input: &[T],
+        scalar: T,
+        result: &mut [T],
     ) -> Result<()> {
         self.simd_ops.scale(input, scalar, result)
-    }
-
-    /// Vectorized scalar multiplication (f64).
-    pub fn scale_vectorized_f64(
-        &self,
-        input: &[f64],
-        scalar: f64,
-        result: &mut [f64],
-    ) -> Result<()> {
-        self.simd_ops.scale_f64(input, scalar, result)
     }
 
     /// Generic scalar multiplication using moirai parallel iteration.
@@ -122,14 +99,9 @@ impl VectorizedOps {
         Ok(())
     }
 
-    /// Compute dot product (f32) via hermes SIMD.
-    pub fn dot_product_f32(&self, a: &[f32], b: &[f32]) -> Result<f32> {
+    /// Compute dot product via hermes SIMD dispatch (`f32`/`f64`).
+    pub fn dot_product<T: SimdScalar>(&self, a: &[T], b: &[T]) -> Result<T> {
         self.simd_ops.dot(a, b)
-    }
-
-    /// Compute dot product (f64) via hermes SIMD.
-    pub fn dot_product_f64(&self, a: &[f64], b: &[f64]) -> Result<f64> {
-        self.simd_ops.dot_f64(a, b)
     }
 
     /// Generic dot product using moirai parallel reduction.

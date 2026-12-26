@@ -37,7 +37,8 @@
 //! **Reference:** Hirn, A. (2013). "Finite element approximation of singular
 //! power-law systems." *Math. Comp.* 82:1247–1268.
 
-use crate::linalg::{Matrix3, matrix3x4_from_columns, symmetric_part, vector3_from_indexed};
+use crate::fem::postprocess;
+use crate::linalg::{matrix3x4_from_columns, vector3_from_indexed};
 use crate::scalar;
 use crate::trifurcation::geometry::TrifurcationGeometry3D;
 use cfd_core::conversion::SafeFromF64;
@@ -486,7 +487,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
 
             for (i, geometry) in shear_geometries.iter().enumerate() {
                 let shear_rate_f64 =
-                    Self::calculate_element_shear_rate_f64(geometry.as_ref(), &updated_solution);
+                    Self::calculate_element_shear_rate(geometry.as_ref(), &updated_solution);
                 let shear_rate = <T as FloatElement>::from_f64(shear_rate_f64);
                 let new_visc_t = fluid.apparent_viscosity(shear_rate);
                 let new_visc = <T as NumericElement>::to_f64(new_visc_t.into_base());
@@ -521,7 +522,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
         let empty_faces: [FaceId; 0] = [];
 
         let q_parent_fem = <T as FloatElement>::from_f64(
-            self.calculate_boundary_flow_on_faces_f64(
+            self.calculate_boundary_flow_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -531,7 +532,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
             )?,
         );
         let q_d1 = <T as FloatElement>::from_f64(
-            self.calculate_boundary_flow_on_faces_f64(
+            self.calculate_boundary_flow_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -541,7 +542,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
             )?,
         );
         let q_d2 = <T as FloatElement>::from_f64(
-            self.calculate_boundary_flow_on_faces_f64(
+            self.calculate_boundary_flow_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -551,7 +552,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
             )?,
         );
         let q_d3 = <T as FloatElement>::from_f64(
-            self.calculate_boundary_flow_on_faces_f64(
+            self.calculate_boundary_flow_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -589,7 +590,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
         let wss = [wss_parent, wss_d1, wss_d2, wss_d3];
 
         let p_inlet_avg = self
-            .average_boundary_pressure_on_faces_f64(
+            .average_boundary_pressure_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -599,7 +600,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
             .map_or(self.config.inlet_pressure, <T as FloatElement>::from_f64);
 
         let p_out0 = self
-            .average_boundary_pressure_on_faces_f64(
+            .average_boundary_pressure_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -608,7 +609,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
             )
             .map_or_else(|| scalar::zero::<T>(), <T as FloatElement>::from_f64);
         let p_out1 = self
-            .average_boundary_pressure_on_faces_f64(
+            .average_boundary_pressure_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -617,7 +618,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
             )
             .map_or_else(|| scalar::zero::<T>(), <T as FloatElement>::from_f64);
         let p_out2 = self
-            .average_boundary_pressure_on_faces_f64(
+            .average_boundary_pressure_on_faces(
                 mesh,
                 &fem_solution,
                 boundary_faces_by_label
@@ -646,7 +647,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
     }
 
     /// Calculate flow rate through a boundary label using u·n integration
-    fn calculate_boundary_flow_on_faces_f64(
+    fn calculate_boundary_flow_on_faces(
         &self,
         mesh: &cfd_mesh::IndexedMesh<f64>,
         solution: &crate::fem::StokesFlowSolution<f64>,
@@ -654,55 +655,24 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
         label: &str,
     ) -> Result<f64> {
         let reference_normal = self.boundary_reference_normal(label);
-        let mut total_q = 0.0_f64;
-        for &fid in face_ids {
-            let face = mesh.faces.get(fid);
-            if face.vertices.len() >= 3 {
-                let v0 = vector3_from_indexed(&mesh.vertices.get(face.vertices[0]).position.coords);
-                let v1 = vector3_from_indexed(&mesh.vertices.get(face.vertices[1]).position.coords);
-                let v2 = vector3_from_indexed(&mesh.vertices.get(face.vertices[2]).position.coords);
-                let n_vec = (v1 - v0).cross(v2 - v0);
-                let area = n_vec.norm() * 0.5_f64;
-                if area <= 0.0_f64 {
-                    continue;
-                }
-                let mut face_normal = n_vec.normalize();
-                if let Some(ref_n) = reference_normal
-                    && face_normal.dot(ref_n) < 0.0_f64
-                {
-                    face_normal = -face_normal;
-                }
-                let mut u_avg = leto::Vector3::zeros();
-                for &v_idx in &face.vertices {
-                    u_avg += solution.get_velocity(v_idx.as_usize());
-                }
-                u_avg /= face.vertices.len() as f64;
-                total_q += u_avg.dot(face_normal) * area;
-            }
-        }
-        Ok(total_q.abs())
+        Ok(postprocess::integrate_boundary_flow_on_faces(
+            mesh,
+            solution,
+            face_ids.iter().copied(),
+            reference_normal,
+        ))
     }
 
-    fn average_boundary_pressure_on_faces_f64(
+    fn average_boundary_pressure_on_faces<S>(
         &self,
-        mesh: &cfd_mesh::IndexedMesh<f64>,
-        solution: &crate::fem::StokesFlowSolution<f64>,
+        mesh: &cfd_mesh::IndexedMesh<S>,
+        solution: &crate::fem::StokesFlowSolution<S>,
         face_ids: &[FaceId],
-    ) -> Option<f64> {
-        let mut sum = 0.0_f64;
-        let mut cnt: usize = 0;
-        for &fid in face_ids {
-            let face = mesh.faces.get(fid);
-            for &vi in &face.vertices {
-                let vi_u = vi.as_usize();
-                if vi_u < solution.n_corner_nodes {
-                    sum += solution.get_pressure(vi_u);
-                    cnt += 1;
-                }
-            }
-        }
-
-        (cnt > 0).then(|| sum / cnt as f64)
+    ) -> Option<S>
+    where
+        S: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy,
+    {
+        postprocess::average_boundary_pressure_on_faces(mesh, solution, face_ids)
     }
 
     fn boundary_reference_normal(&self, label: &str) -> Option<leto::Vector3<f64>> {
@@ -806,29 +776,17 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeF
             .collect()
     }
 
-    fn calculate_element_shear_rate_f64(
+    fn calculate_element_shear_rate(
         geometry: Option<&ElementShearGeometry>,
         solution: &crate::fem::StokesFlowSolution<f64>,
     ) -> f64 {
         let Some(geometry) = geometry else {
             return 0.0_f64;
         };
-        let mut l: Matrix3<f64> = Matrix3::zeros();
-        for (&idx, gradient) in geometry.indices.iter().zip(&geometry.gradients) {
-            let u = solution.get_velocity(idx);
-            for row in 0..3 {
-                for col in 0..3 {
-                    l[(row, col)] += gradient[col] * u[row];
-                }
-            }
-        }
-        let epsilon = symmetric_part(&l);
-        let mut inner_prod = 0.0_f64;
-        for i in 0..3 {
-            for j in 0..3 {
-                inner_prod += epsilon[(i, j)] * epsilon[(i, j)];
-            }
-        }
-        (2.0_f64 * inner_prod).sqrt()
+        postprocess::element_shear_rate_from_gradients(
+            &geometry.indices,
+            &geometry.gradients,
+            solution,
+        )
     }
 }

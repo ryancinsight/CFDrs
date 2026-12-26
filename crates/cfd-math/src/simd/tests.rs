@@ -84,7 +84,7 @@ fn test_simd_dot_f64() {
     let a = vec![1.0f64, 2.0, 3.0, 4.0];
     let b = vec![4.0f64, 3.0, 2.0, 1.0];
 
-    let dot = simd.dot_f64(&a, &b).expect("expected value");
+    let dot = simd.dot(&a, &b).expect("expected value");
 
     assert_relative_eq!(dot, 20.0, epsilon = 1e-12);
 }
@@ -94,7 +94,7 @@ fn test_simd_sum_f32() {
     let simd = SimdOps::new();
     let input = vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
 
-    let sum = simd.sum_f32(&input).expect("expected value");
+    let sum = simd.sum(&input).expect("expected value");
 
     assert_relative_eq!(sum, 45.0, epsilon = 1e-6);
 }
@@ -104,7 +104,7 @@ fn test_simd_max_f32() {
     let simd = SimdOps::new();
     let input = vec![3.0f32, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0];
 
-    let max = simd.max_f32(&input).expect("expected value");
+    let max = simd.max(&input).expect("expected value");
 
     assert_relative_eq!(max, 9.0, epsilon = 1e-6);
 }
@@ -287,21 +287,21 @@ fn differential_elementwise_f64_bit_exact() {
         let scalar = rng.next_f64();
 
         let mut out = vec![0.0f64; len];
-        simd.add_f64(&a, &b, &mut out).expect("add ok");
+        simd.add(&a, &b, &mut out).expect("add ok");
         assert_eq!(out, ref_add(&a, &b), "add mismatch at len {len}");
 
-        simd.sub_f64(&a, &b, &mut out).expect("sub ok");
+        simd.sub(&a, &b, &mut out).expect("sub ok");
         assert_eq!(out, ref_sub(&a, &b), "sub mismatch at len {len}");
 
-        simd.mul_f64(&a, &b, &mut out).expect("mul ok");
+        simd.mul(&a, &b, &mut out).expect("mul ok");
         assert_eq!(out, ref_mul(&a, &b), "mul mismatch at len {len}");
 
         let b_safe: Vec<f64> = b.iter().map(|&v| v + 2.0).collect();
-        simd.div_f64(&a, &b_safe, &mut out).expect("div ok");
+        simd.div(&a, &b_safe, &mut out).expect("div ok");
         let expected: Vec<f64> = a.iter().zip(b_safe.iter()).map(|(&x, &y)| x / y).collect();
         assert_eq!(out, expected, "div mismatch at len {len}");
 
-        simd.scale_f64(&a, scalar, &mut out).expect("scale ok");
+        simd.scale(&a, scalar, &mut out).expect("scale ok");
         assert_eq!(out, ref_scale(&a, scalar), "scale mismatch at len {len}");
     }
 }
@@ -345,7 +345,7 @@ fn differential_fma_f64_matches_scalar_reference() {
         let c = rng.fill_f64(len);
         let mut out = vec![0.0f64; len];
 
-        simd.fma_f64(&a, &b, &c, &mut out).expect("fma ok");
+        simd.fma(&a, &b, &c, &mut out).expect("fma ok");
 
         for i in 0..len {
             let expected = a[i].mul_add(b[i], c[i]);
@@ -400,7 +400,7 @@ fn differential_dot_f64_accumulation_order() {
         let a: Vec<f64> = (0..len).map(|_| rng.next_f64() * 0.5 + 1.0).collect();
         let b: Vec<f64> = (0..len).map(|_| rng.next_f64() * 0.5 + 1.0).collect();
 
-        let got = simd.dot_f64(&a, &b).expect("dot ok");
+        let got = simd.dot(&a, &b).expect("dot ok");
         let sequential: f64 = a.iter().zip(b.iter()).map(|(&x, &y)| x * y).sum();
 
         let tol = 1e-12 * sequential.abs().max(1.0);
@@ -419,7 +419,7 @@ fn differential_sum_and_max() {
     for &len in SWEEP {
         // f32 sum against an exact f64 oracle (positive inputs).
         let input: Vec<f32> = (0..len).map(|_| rng.next_f32() * 0.5 + 1.0).collect();
-        let sum = simd.sum_f32(&input).expect("sum ok");
+        let sum = simd.sum(&input).expect("sum ok");
         let oracle: f64 = input.iter().map(|&v| f64::from(v)).sum();
         assert!(
             (f64::from(sum) - oracle).abs() <= 1e-3 * oracle.abs().max(1.0),
@@ -427,7 +427,7 @@ fn differential_sum_and_max() {
         );
 
         if len > 0 {
-            let max = simd.max_f32(&input).expect("max ok");
+            let max = simd.max(&input).expect("max ok");
             assert_eq!(max, input.iter().copied().fold(f32::MIN, f32::max));
         }
 

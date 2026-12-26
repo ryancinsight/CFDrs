@@ -2,10 +2,24 @@
 //!
 //! Delegates all architecture detection and dispatch to hermes, which handles
 //! AVX2/SSE4.2/NEON/Scalar fallback internally via its `SimdOps` sealed trait.
-//! This eliminates the prior x86/arm/SWAR duplication.
+//! A local sealed [`SimdScalar`] trait unifies `f32` and `f64` dispatch with
+//! zero-cost monomorphization, eliminating duplicated type-suffixed methods.
 
 use crate::error::Result;
+use eunomia::NumericElement;
 use hermes_simd::dispatch::SimdOps as HermesOps;
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for f32 {}
+    impl Sealed for f64 {}
+}
+
+/// Floating-point scalar supported by [`SimdOps`] (sealed to `f32` and `f64`).
+pub trait SimdScalar: sealed::Sealed + HermesOps + NumericElement + Copy {}
+
+impl SimdScalar for f32 {}
+impl SimdScalar for f64 {}
 
 /// SIMD operations dispatcher backed by hermes-simd.
 ///
@@ -20,34 +34,34 @@ impl SimdOps {
         Self
     }
 
-    // ── f32 operations ──────────────────────────────────────────────────
+    // ── Generic floating-point operations (f32 / f64) ───────────────────
 
     /// Element-wise addition: `result[i] = a[i] + b[i]`.
     #[inline]
-    pub fn add(&self, a: &[f32], b: &[f32], result: &mut [f32]) -> Result<()> {
+    pub fn add<T: SimdScalar>(&self, a: &[T], b: &[T], result: &mut [T]) -> Result<()> {
         validate_same_len(a.len(), b.len(), result.len())?;
-        f32::elementwise_add(a, b, result).map_err(simd_err)
+        T::elementwise_add(a, b, result).map_err(simd_err)
     }
 
     /// Element-wise subtraction: `result[i] = a[i] - b[i]`.
     #[inline]
-    pub fn sub(&self, a: &[f32], b: &[f32], result: &mut [f32]) -> Result<()> {
+    pub fn sub<T: SimdScalar>(&self, a: &[T], b: &[T], result: &mut [T]) -> Result<()> {
         validate_same_len(a.len(), b.len(), result.len())?;
-        f32::elementwise_sub(a, b, result).map_err(simd_err)
+        T::elementwise_sub(a, b, result).map_err(simd_err)
     }
 
     /// Element-wise multiplication: `result[i] = a[i] * b[i]`.
     #[inline]
-    pub fn mul(&self, a: &[f32], b: &[f32], result: &mut [f32]) -> Result<()> {
+    pub fn mul<T: SimdScalar>(&self, a: &[T], b: &[T], result: &mut [T]) -> Result<()> {
         validate_same_len(a.len(), b.len(), result.len())?;
-        f32::elementwise_mul(a, b, result).map_err(simd_err)
+        T::elementwise_mul(a, b, result).map_err(simd_err)
     }
 
     /// Element-wise division: `result[i] = a[i] / b[i]`.
     #[inline]
-    pub fn div(&self, a: &[f32], b: &[f32], result: &mut [f32]) -> Result<()> {
+    pub fn div<T: SimdScalar>(&self, a: &[T], b: &[T], result: &mut [T]) -> Result<()> {
         validate_same_len(a.len(), b.len(), result.len())?;
-        f32::elementwise_div(a, b, result).map_err(simd_err)
+        T::elementwise_div(a, b, result).map_err(simd_err)
     }
 
     /// Fused multiply-add: `result[i] = a[i] * b[i] + c[i]`.
@@ -55,13 +69,13 @@ impl SimdOps {
     /// Delegates to hermes' fused AXPY kernel (`axpy_mul` with unit alpha,
     /// after seeding `result` with `c`): masked FMADD on supporting hardware,
     /// no temporaries, and no memory touched beyond the live tail. The unit
-    /// alpha is exact, so single-rounding semantics match `f32::mul_add`.
+    /// alpha is exact, so single-rounding semantics match `mul_add`.
     #[inline]
-    pub fn fma(&self, a: &[f32], b: &[f32], c: &[f32], result: &mut [f32]) -> Result<()> {
+    pub fn fma<T: SimdScalar>(&self, a: &[T], b: &[T], c: &[T], result: &mut [T]) -> Result<()> {
         validate_same_len(a.len(), b.len(), c.len())?;
         validate_same_len(a.len(), result.len(), result.len())?;
         result.copy_from_slice(c);
-        f32::axpy_mul(1.0, a, b, result).map_err(simd_err)
+        T::axpy_mul(T::ONE, a, b, result).map_err(simd_err)
     }
 
     /// Scalar multiplication: `result[i] = input[i] * scalar`.
@@ -69,18 +83,18 @@ impl SimdOps {
     /// Copies `input` into `result`, then applies hermes' in-place scale
     /// kernel (broadcast-splat multiply with masked tail handling).
     #[inline]
-    pub fn scale(&self, input: &[f32], scalar: f32, result: &mut [f32]) -> Result<()> {
+    pub fn scale<T: SimdScalar>(&self, input: &[T], scalar: T, result: &mut [T]) -> Result<()> {
         validate_same_len(input.len(), result.len(), result.len())?;
         result.copy_from_slice(input);
-        f32::scale(result, scalar);
+        T::scale(result, scalar);
         Ok(())
     }
 
     /// Dot product: `sum(a[i] * b[i])`.
     #[inline]
-    pub fn dot(&self, a: &[f32], b: &[f32]) -> Result<f32> {
+    pub fn dot<T: SimdScalar>(&self, a: &[T], b: &[T]) -> Result<T> {
         validate_len_match(a.len(), b.len())?;
-        f32::dot(a, b).map_err(simd_err)
+        T::dot(a, b).map_err(simd_err)
     }
 
     /// In-place scalar multiplication: `data[i] *= scalar`.
@@ -89,90 +103,30 @@ impl SimdOps {
     /// with masked tail handling), so stencil kernels can rescale a row
     /// buffer in place without a third buffer.
     #[inline]
-    pub fn scale_in_place(&self, data: &mut [f32], scalar: f32) -> Result<()> {
-        f32::scale(data, scalar);
+    pub fn scale_in_place<T: SimdScalar>(&self, data: &mut [T], scalar: T) -> Result<()> {
+        T::scale(data, scalar);
         Ok(())
     }
 
     /// Maximum absolute value of the slice (∞-norm accumulator);
     /// `0.0` for empty input, matching the convergence-monitor contract.
     #[inline]
-    pub fn abs_max(&self, input: &[f32]) -> Result<f32> {
-        Ok(f32::abs_max(input))
-    }
-
-    // ── f64 operations ──────────────────────────────────────────────────
-
-    /// Element-wise addition (f64): `result[i] = a[i] + b[i]`.
-    #[inline]
-    pub fn add_f64(&self, a: &[f64], b: &[f64], result: &mut [f64]) -> Result<()> {
-        validate_same_len(a.len(), b.len(), result.len())?;
-        f64::elementwise_add(a, b, result).map_err(simd_err)
-    }
-
-    /// Element-wise subtraction (f64): `result[i] = a[i] - b[i]`.
-    #[inline]
-    pub fn sub_f64(&self, a: &[f64], b: &[f64], result: &mut [f64]) -> Result<()> {
-        validate_same_len(a.len(), b.len(), result.len())?;
-        f64::elementwise_sub(a, b, result).map_err(simd_err)
-    }
-
-    /// Element-wise multiplication (f64): `result[i] = a[i] * b[i]`.
-    #[inline]
-    pub fn mul_f64(&self, a: &[f64], b: &[f64], result: &mut [f64]) -> Result<()> {
-        validate_same_len(a.len(), b.len(), result.len())?;
-        f64::elementwise_mul(a, b, result).map_err(simd_err)
-    }
-
-    /// Element-wise division (f64): `result[i] = a[i] / b[i]`.
-    #[inline]
-    pub fn div_f64(&self, a: &[f64], b: &[f64], result: &mut [f64]) -> Result<()> {
-        validate_same_len(a.len(), b.len(), result.len())?;
-        f64::elementwise_div(a, b, result).map_err(simd_err)
-    }
-
-    /// Fused multiply-add (f64): `result[i] = a[i] * b[i] + c[i]`.
-    ///
-    /// Delegates to hermes' fused AXPY kernel (`axpy_mul` with unit alpha,
-    /// after seeding `result` with `c`) — see [`SimdOps::fma`].
-    #[inline]
-    pub fn fma_f64(&self, a: &[f64], b: &[f64], c: &[f64], result: &mut [f64]) -> Result<()> {
-        validate_same_len(a.len(), b.len(), c.len())?;
-        validate_same_len(a.len(), result.len(), result.len())?;
-        result.copy_from_slice(c);
-        f64::axpy_mul(1.0, a, b, result).map_err(simd_err)
-    }
-
-    /// Scalar multiplication (f64): `result[i] = input[i] * scalar`.
-    ///
-    /// Delegates to hermes' in-place scale kernel — see [`SimdOps::scale`].
-    #[inline]
-    pub fn scale_f64(&self, input: &[f64], scalar: f64, result: &mut [f64]) -> Result<()> {
-        validate_same_len(input.len(), result.len(), result.len())?;
-        result.copy_from_slice(input);
-        f64::scale(result, scalar);
-        Ok(())
-    }
-
-    /// Dot product (f64): `sum(a[i] * b[i])`.
-    #[inline]
-    pub fn dot_f64(&self, a: &[f64], b: &[f64]) -> Result<f64> {
-        validate_len_match(a.len(), b.len())?;
-        f64::dot(a, b).map_err(simd_err)
+    pub fn abs_max<T: SimdScalar>(&self, input: &[T]) -> Result<T> {
+        Ok(T::abs_max(input))
     }
 
     // ── Reductions ──────────────────────────────────────────────────────
 
-    /// Sum of all elements (f32).
+    /// Sum of all elements.
     #[inline]
-    pub fn sum_f32(&self, input: &[f32]) -> Result<f32> {
-        Ok(<f32 as HermesOps>::sum(input))
+    pub fn sum<T: SimdScalar>(&self, input: &[T]) -> Result<T> {
+        Ok(<T as HermesOps>::sum(input))
     }
 
-    /// Maximum element (f32).
+    /// Maximum element.
     #[inline]
-    pub fn max_f32(&self, input: &[f32]) -> Result<f32> {
-        Ok(<f32 as HermesOps>::max(input))
+    pub fn max<T: SimdScalar>(&self, input: &[T]) -> Result<T> {
+        Ok(<T as HermesOps>::max(input))
     }
 
     // ── Integer operations (scalar fallback) ────────────────────────────
