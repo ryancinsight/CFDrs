@@ -12,25 +12,24 @@
 ## What This Example Demonstrates
 
 A single end-to-end runner that solves the benchmarks of the default suite of
-`cfd-validation`, compares each one with its reference and reports which of them passed:
+`cfd-validation`, compares each one with its reference and reports which of them passed. At
+present the suite has one benchmark, the lid-driven cavity at Re = 100. It is solved with
+the vorticity and the stream function, and compared with the centreline velocities of Ghia
+et al. (1982).
 
-| Benchmark | Solver | Reference |
-|---|---|---|
-| LidDrivenCavity | vorticity and stream function | centreline velocities of Ghia et al. (1982), Re = 100 |
-| BackwardFacingStep | SIMPLE on a staggered grid | reattachment length of Armaly et al. (1983), Re = 100 |
-
-Then it lists the benchmarks that are not in the suite, because no solver gives a correct
-solution for them yet:
+Then the example lists the benchmarks that are not in the suite, because no solver gives a
+correct solution for them yet:
 
 | Benchmark | Report | Why |
 |---|---|---|
+| BackwardFacingStep | failed | the convection of the SIMPLE solver is wrong (#661): the converged reattachment length is 30% too short |
 | FlowOverCylinder | not validated | the 2D immersed boundary method (#707) and the convection of the SIMPLE solver (#661) are wrong |
 | BifurcationFlow, TrifurcationFlow | not validated | the outlets of the 2D solver close with refinement (#650) |
 | VenturiFlow | not validated | the convection of the SIMPLE solver is wrong (#661) |
 | SerpentineFlow | not validated | the channel of the 2D solver is open at every bend (#700) |
-| BifurcationFlow3D | not validated | the solver finds no flow in the daughters and reports the configured pressure (#749) |
+| BifurcationFlow3D | not validated | the mesh of the solver does not label the outlets, so it finds no flow in the daughters; it also reports the configured pressure (#749) |
 | SerpentineFlow3D | not validated | the solver reports the configured pressure (#749) |
-| VenturiFlow3D | failed | the solver delivers 26% less flow than configured on this mesh |
+| VenturiFlow3D | failed | the solver prescribes no velocity at the rim of the inlet, and 26% of the configured flow is missing on this mesh |
 
 ## Key Code Snippet
 
@@ -55,7 +54,10 @@ A benchmark passes if its solution is converged and agrees with the reference:
   velocity on both centrelines. The convection of the solver is first order, so
   Re = 400 and 1000 need much finer grids than Re = 100.
 - **Backward-facing step**: the reattachment length is within 30% of the measured one,
-  which is 2.84 ± 0.13 step heights.
+  which is 2.84 ± 0.13 step heights. This limit is too wide, and the solution is still at
+  its edge: on 33 to 128 cells the converged length is 29% to 35% too short. With the
+  default tolerance of `1e-6` the iteration stops early, at 22%, and the benchmark passes.
+  The example uses `1e-8`.
 - **3D venturi**: the flow rate is the configured one and conserved, both within 1%. The
   peak velocity in the throat is one to two times the mean velocity from continuity. The
   pressure drop is that of a developed flow plus the acceleration, within the uncertainty

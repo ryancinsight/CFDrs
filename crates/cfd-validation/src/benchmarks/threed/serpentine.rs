@@ -1,8 +1,8 @@
 //! 3D Serpentine flow benchmark with Dean vortex validation
 //!
 //! Runs `SerpentineSolver3D`. Its solution is not validated: the solver reports the
-//! configured pressure drop as that of the solution, and computes the Dean number from the
-//! configuration (#749).
+//! configured pressure drop as that of the solution (#749), and computes the Dean number from
+//! the configuration.
 
 use super::super::{Benchmark, BenchmarkConfig, BenchmarkResult, not_implemented};
 use crate::geometry::threed::Serpentine3D;

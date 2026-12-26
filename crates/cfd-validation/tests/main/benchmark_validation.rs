@@ -441,7 +441,8 @@ fn test_benchmark_run_integration() {
     );
 }
 
-/// The benchmarks without a correct solution, with the issue that blocks each one.
+/// The benchmarks without a correct solution, with what each error must name: the issue, or
+/// the fault if no issue covers it.
 fn blocked_benchmarks() -> Vec<(Box<dyn Benchmark<f64>>, &'static str)> {
     let bifurcation = Bifurcation3D::symmetric(100e-6, 80e-6, 500e-6, 500e-6, 0.5);
     let serpentine = Serpentine3D::new(100e-6, 50e-6, 400e-6, 2);
@@ -459,26 +460,26 @@ fn blocked_benchmarks() -> Vec<(Box<dyn Benchmark<f64>>, &'static str)> {
                 bifurcation,
                 CassonBlood::normal_blood(),
             )),
-            "#749",
+            "no flow in the daughters",
         ),
         (Box::new(SerpentineFlow3D::new(serpentine)), "#749"),
     ]
 }
 
 /// The five stubs do not run, and the two 3D solvers do. None of the seven has a verdict, and
-/// each error names the issue.
+/// each error names the blocker.
 #[test]
 fn blocked_benchmarks_are_not_validated() {
-    let (benchmarks, issues): (Vec<_>, Vec<_>) = blocked_benchmarks().into_iter().unzip();
+    let (benchmarks, blockers): (Vec<_>, Vec<_>) = blocked_benchmarks().into_iter().unzip();
     let report = BenchmarkRunner::validate_suite(&benchmarks, &BenchmarkConfig::default());
     assert_eq!(
         report.summary,
         "0 of 7 benchmarks passed, 0 failed, 7 not validated"
     );
-    for (outcome, issue) in report.outcomes.iter().zip(issues) {
+    for (outcome, blocker) in report.outcomes.iter().zip(blockers) {
         assert_eq!(outcome.verdict, Verdict::NotValidated, "{}", outcome.name);
         let error = outcome.error.as_deref().expect("a reason");
-        assert!(error.contains(issue), "{error}");
+        assert!(error.contains(blocker), "{error}");
         assert_eq!(outcome.result.is_some(), outcome.name.starts_with("3D"));
     }
 }
@@ -513,9 +514,13 @@ fn blocked_benchmarks_accept_no_result() {
 fn default_suite_has_no_blocked_benchmark() {
     let suite = BenchmarkRunner::default_suite::<f64>();
     let names: Vec<_> = suite.iter().map(|benchmark| benchmark.name()).collect();
-    assert_eq!(names, ["Lid-Driven Cavity", "Backward Facing Step"]);
-    let venturi = VenturiFlow3D::new(Venturi3D::new(5e-3, 2e-3, 10e-3, 10e-3, 5e-3, 10e-3, 10e-3));
-    assert!(!names.contains(&Benchmark::<f64>::name(&venturi)));
+    assert_eq!(names, ["Lid-Driven Cavity"]);
+    // These have a verdict, but their converged solution is wrong.
+    let step = BackwardFacingStep::<f64>::new(1.0, 2.0, 3.0, 7.0, 1.0);
+    let geometry = Venturi3D::new(5e-3, 2e-3, 10e-3, 10e-3, 5e-3, 10e-3, 10e-3);
+    let venturi = VenturiFlow3D::<f64>::new(geometry);
+    assert!(!names.contains(&step.name()));
+    assert!(!names.contains(&venturi.name()));
     for (benchmark, _) in &blocked_benchmarks() {
         assert!(!names.contains(&benchmark.name()));
     }

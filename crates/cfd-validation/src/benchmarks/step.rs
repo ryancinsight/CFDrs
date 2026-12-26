@@ -10,6 +10,16 @@ use cfd_core::error::{Error, Result};
 use eunomia::{FloatElement, RealField};
 
 /// Backward-facing-step benchmark geometry.
+///
+/// The converged solution does not agree with the reference: its reattachment length is 29% to
+/// 35% too short, because the SIMPLE solver counts the convection across the stream twice
+/// (#661). The benchmark is not in
+/// [`BenchmarkRunner::default_suite`](super::BenchmarkRunner::default_suite) for this reason.
+///
+/// The limit of [`validate`](Benchmark::validate) is 30%, and the measurement has an
+/// uncertainty of 5%. When #661 is solved, the limit has to be about 5%, with a tolerance of
+/// the iteration that is tight enough for a converged length. `1e-6` is not: on 64 cells the
+/// iteration stops at 2.21 step heights, and converges to 1.97.
 pub struct BackwardFacingStep<T: RealField + Copy> {
     /// Height of the upstream solid step.
     pub step_height: T,

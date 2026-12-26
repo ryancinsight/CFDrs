@@ -1,6 +1,6 @@
 //! Benchmark runner and validation reporting
 
-use super::{BackwardFacingStep, Benchmark, BenchmarkConfig, BenchmarkResult, LidDrivenCavity};
+use super::{Benchmark, BenchmarkConfig, BenchmarkResult, LidDrivenCavity};
 use cfd_core::CfdScalar;
 use cfd_core::error::{Error, Result};
 use eunomia::{FloatElement, RealField};
@@ -10,24 +10,14 @@ use serde::{Deserialize, Serialize};
 pub struct BenchmarkRunner;
 
 impl BenchmarkRunner {
-    /// The benchmarks that solve their flow and agree with a reference, for a Reynolds number
-    /// of 100: the lid-driven cavity against Ghia et al. (1982) and the backward-facing step
-    /// against Armaly et al. (1983).
+    /// The benchmarks whose converged solution agrees with a reference. At present the suite
+    /// has one, the lid-driven cavity for a Reynolds number of 100, against Ghia et al. (1982).
     ///
-    /// The [module](super) lists the others, and why they have no verdict.
+    /// The [module](super) lists the others, and what is wrong with them.
     #[must_use]
     pub fn default_suite<T: CfdScalar + Copy + FloatElement>() -> Vec<Box<dyn Benchmark<T>>> {
-        let value = <T as FloatElement>::from_f64;
-        vec![
-            Box::new(LidDrivenCavity::new(T::ONE, T::ONE, value(100.0))),
-            Box::new(BackwardFacingStep::new(
-                T::ONE,
-                value(2.0),
-                value(3.0),
-                value(7.0),
-                T::ONE,
-            )),
-        ]
+        let reynolds = <T as FloatElement>::from_f64(100.0);
+        vec![Box::new(LidDrivenCavity::new(T::ONE, T::ONE, reynolds))]
     }
 
     /// Run a single benchmark

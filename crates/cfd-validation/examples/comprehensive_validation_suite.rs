@@ -7,9 +7,9 @@
 
 use cfd_core::physics::fluid::blood::CassonBlood;
 use cfd_validation::benchmarks::{
-    Benchmark, BenchmarkConfig, BenchmarkRunner, BifurcationFlow, BifurcationFlow3D,
-    FlowOverCylinder, SerpentineFlow, SerpentineFlow3D, TrifurcationFlow, ValidationReport,
-    VenturiFlow, VenturiFlow3D, Verdict,
+    BackwardFacingStep, Benchmark, BenchmarkConfig, BenchmarkRunner, BifurcationFlow,
+    BifurcationFlow3D, FlowOverCylinder, SerpentineFlow, SerpentineFlow3D, TrifurcationFlow,
+    ValidationReport, VenturiFlow, VenturiFlow3D, Verdict,
 };
 use cfd_validation::geometry::threed::{Bifurcation3D, Serpentine3D, Venturi3D};
 
@@ -21,15 +21,22 @@ fn main() {
         "Default suite",
         &BenchmarkRunner::validate_suite(&BenchmarkRunner::default_suite(), &config),
     );
+    // The step passes with the default tolerance, because its iteration stops early (#661).
+    let converged = BenchmarkConfig {
+        tolerance: 1e-8,
+        max_iterations: 5000,
+        ..config
+    };
     print_report(
         "Outside the suite",
-        &BenchmarkRunner::validate_suite(&other_benchmarks(), &config),
+        &BenchmarkRunner::validate_suite(&other_benchmarks(), &converged),
     );
 }
 
 /// The benchmarks that have no correct solution yet. The 3D lengths are in metres.
 fn other_benchmarks() -> Vec<Box<dyn Benchmark<f64>>> {
     vec![
+        Box::new(BackwardFacingStep::new(1.0, 2.0, 3.0, 7.0, 1.0)),
         Box::new(FlowOverCylinder::new(0.1, (2.2, 0.41), 1.0)),
         Box::new(BifurcationFlow::new(10.0, 50.0, 0.5)),
         Box::new(TrifurcationFlow::new(10.0, 50.0, 0.5)),

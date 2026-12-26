@@ -1,7 +1,12 @@
 //! 3D Y-Bifurcation Flow benchmark with blood rheology
 //!
-//! Runs `BifurcationSolver3D`. Its solution is not validated: the solver finds no flow in the
-//! daughters, and reports the configured inlet pressure as that of the solution (#749).
+//! Runs `BifurcationSolver3D`. Its solution is not validated, for two reasons:
+//!
+//! * The flow in the daughters is always zero. The solver integrates it over the faces that
+//!   its mesh labels `outlet_0` and `outlet_1`, and the mesh has no labels. The solver also
+//!   prescribes the inlet velocity along `x`, while the parent lies along `z`. No issue covers
+//!   this fault.
+//! * The solver reports the configured inlet pressure as that of the solution (#749).
 //!
 //! # Reference
 //!
@@ -20,14 +25,14 @@ use cfd_core::physics::fluid::blood::CassonBlood;
 use eunomia::FloatElement;
 
 /// Why the solution of this flow cannot be validated yet
-const BLOCKER: &str = "the 3D bifurcation solver finds no flow in the daughters and reports the configured inlet pressure as that of the solution (#749)";
+const BLOCKER: &str = "the 3D bifurcation solver finds no flow in the daughters, because its mesh does not label their outlets, and it reports the configured inlet pressure as that of the solution (#749)";
 
 /// 3D Bifurcation Flow benchmark
 ///
 /// [`run`](Benchmark::run) solves the flow with `BifurcationSolver3D`, but
-/// [`validate`](Benchmark::validate) returns an error (#749): the flow in the daughters is
-/// always zero, because the solver looks for outlets that its mesh does not mark, and the
-/// pressure drop contains the configured inlet pressure.
+/// [`validate`](Benchmark::validate) returns an error: the flow in the daughters is always
+/// zero, because the solver looks for outlets that its mesh does not label. The pressure drop
+/// contains the configured inlet pressure (#749).
 pub struct BifurcationFlow3D<T: CfdScalar + cfd_mesh::domain::core::Scalar> {
     /// The 3D bifurcation geometry (cfd-validation representation)
     pub geometry: Bifurcation3D<T>,
@@ -48,7 +53,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar> Benchmark<T> for Bifurcation
     }
 
     fn description(&self) -> &'static str {
-        "3D Y-Bifurcation flow with non-Newtonian blood rheology (Casson). Not validated (#749)."
+        "3D Y-Bifurcation flow with non-Newtonian blood rheology (Casson). Not validated: no flow in the daughters."
     }
 
     /// Solve the flow at a rate of `1e-10 m³/s` on a coarse mesh. `config` has no effect.

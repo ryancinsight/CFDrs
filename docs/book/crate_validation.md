@@ -10,7 +10,7 @@ Together they confirm solver accuracy, convergence order, and haemodynamic physi
 
 | Example | Validates |
 |---------|-----------|
-| `comprehensive_validation_suite` | Lid-driven cavity and backward-facing step against published data; lists the benchmarks without a verdict |
+| `comprehensive_validation_suite` | Lid-driven cavity against published data; lists the benchmarks without a correct solution |
 | `richardson_convergence` | Grid convergence of the lid-driven cavity via Richardson extrapolation |
 | `blood_poiseuille_2d` | 2D Poiseuille blood-flow against Hagen-Poiseuille analytical solution |
 

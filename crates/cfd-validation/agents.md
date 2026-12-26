@@ -63,16 +63,16 @@ src/
     mod.rs                  Benchmark trait, configuration and result
     cavity.rs               Lid-driven cavity against Ghia et al. (1982), and their tables
     vorticity_stream.rs     The same cavity with a history of checkpoints
-    step.rs                 Backward-facing step: Armaly et al. (1983) reattachment length
-    runner.rs               Default suite, and the report with a verdict for each benchmark
+    step.rs                 Backward-facing step: Armaly et al. (1983) reattachment length; 30% too short (#661)
+    runner.rs               Default suite (the cavity), and the report with a verdict for each benchmark
     cylinder.rs             Schäfer & Turek (1996) reference; no solution (#661, #707)
     bifurcation.rs          2D Y-bifurcation; no solution (#650)
     trifurcation.rs         2D 1-to-3 branching; no solution (#650)
     venturi.rs              2D venturi, continuity and Bernoulli reference; no solution (#661)
     serpentine.rs           2D serpentine; no solution (#700)
     threed/
-      venturi.rs            Flow rate, continuity and 1D pressure drop; fails at present
-      bifurcation.rs        Solves, but has no verdict (#749)
+      venturi.rs            Flow rate, continuity and 1D pressure drop; the solver lacks 26% of the flow
+      bifurcation.rs        Solves, but finds no flow in the daughters; no verdict (also #749)
       serpentine.rs         Solves, but has no verdict (#749)
       taylor_green.rs, forced_turbulence.rs, nufft_coupling.rs
 
