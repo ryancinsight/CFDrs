@@ -201,6 +201,30 @@
     a Reynolds number of 6000 was as low as half of that at the inlet. With
     `converged = false` the throat values of `VenturiFlowSolution` are not usable.
 
+- [patch] `LidDrivenCavity::run` in `cfd-validation` solves the flow (#690). It returned the
+  field at rest with a made-up residual of `1/(iteration + 1)`, and `validate` accepted
+  every result. The vorticity and stream function solver of `cfd-2d` marches to the steady
+  state. `resolution`, `tolerance`, `max_iterations` and `time_step` have an effect, and a
+  configuration for another Reynolds number is an error. `validate` compares both
+  centrelines with the tables of Ghia et al. and admits a root mean square deviation of 2%
+  of the lid velocity. At Re = 100 it is 1.1% (`u`) and 0.6% (`v`) on 33 × 33 nodes. An
+  iteration is one unit of time `L/U`.
+
+- [patch] `VorticityStreamCavityBenchmark` reports the residual of its checkpoints, which was
+  always zero, and `validate` compares a steady flow with Ghia's tables. It accepted every
+  finite result. A lid velocity or a size other than 1 changed the Reynolds number.
+
+- [patch] `VenturiFlow3D::validate` in `cfd-validation` compares the solution with
+  continuity and with the pressure drop of a one-dimensional model (#690). It asked for a
+  positive velocity in the throat.
+
+- [patch] `SerpentineValidator3D::validate_flow` in `cfd-3d` admits a deviation of the Dean
+  number of 5%. It accepted every positive one (#690).
+
+- [patch] `TrifurcationSolver2D` in `cfd-python` solves the flow for the given flow rate and
+  rheology. It ignored both and returned a fluid at rest. `TrifurcationResult2D` has the new
+  properties `q_parent` and `q_out`.
+
 - [patch] `u_throat_mean`, `u_inlet` and `p_outlet` of `VenturiFlowSolution` weight the
   rows with their heights. They were plain means over the rows, which is wrong on a
   stretched grid: the mean throat velocity was 4% too high on 16 rows whose heights
@@ -307,6 +331,25 @@
   - `initialize_reynolds_stresses` leaves the fields `epsilon_xx`, `epsilon_xy` and
     `epsilon_yy` empty. After `enable_dissipation_tensor` each step sets them to
     `(2/3) ε δ_ij`.
+
+- [major] `cfd-validation` has no benchmark without a solution of the flow (#690). These did
+  not compute what they validated, and there is no solver for them yet that would:
+  - `FlowOverCylinder` reported a drag coefficient of 1.
+  - `BifurcationFlow`, `TrifurcationFlow`, `VenturiFlow` and `SerpentineFlow` had no inflow
+    and no viscosity, and validated a fluid at rest. `cfd_2d::solvers` has solvers for
+    these geometries, and the cross-fidelity tests compare them with `cfd-1d`.
+  - `BifurcationFlow3D` accepted a solution without flow in the daughters, because it
+    compared a mass error in m³/s with 0.02. `SerpentineFlow3D` reported the configured
+    pressures and a Dean number from the configuration (#749).
+
+- [major] `CfdScalingAnalysis` in `cfd-validation` is removed (#690). It repeated a serial
+  run and labelled the times as those of 1 to 16 threads. `ScalingAnalysis` evaluates times
+  that the caller measured.
+
+- [major] `ValidationReport` of `cfd_validation::benchmarks` holds a `BenchmarkOutcome` for
+  each benchmark: whether it passed, its result, and why it could not run. `all_passed`
+  was true for every report with a result. `BenchmarkRunner::validate_suite` replaces
+  `generate_report`.
 
 - [major] `cfd-validation` separates the two Taylor-Green cases by type,
   because only the 2D vortex solves the Navier-Stokes equations for `t > 0`
