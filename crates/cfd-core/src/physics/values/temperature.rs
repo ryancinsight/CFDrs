@@ -1,15 +1,11 @@
 //! Temperature value object
 
 use crate::error::Result;
+use aequitas::systems::si::quantities::ThermodynamicTemperature;
+use aequitas::systems::si::units::{DegreeCelsius, DegreeFahrenheit, Rankine};
 use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 use std::fmt;
-
-// Temperature conversion constants
-use crate::physics::constants::physics::thermo::CELSIUS_TO_KELVIN as KELVIN_TO_CELSIUS_OFFSET;
-const FAHRENHEIT_SCALE_FACTOR: f64 = 9.0 / 5.0;
-const FAHRENHEIT_OFFSET: f64 = 32.0;
-const RANKINE_TO_KELVIN_FACTOR: f64 = 5.0 / 9.0;
 
 /// Temperature value with unit conversions
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -39,8 +35,12 @@ impl<T: FloatElement + Copy> Temperature<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_celsius(value: T) -> Result<Self> {
-        let offset = <T as FloatElement>::from_f64(KELVIN_TO_CELSIUS_OFFSET);
-        let kelvin = value + offset;
+        let kelvin = <T as FloatElement>::from_f64(
+            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(
+                <T as NumericElement>::to_f64(value),
+            )
+            .into_base(),
+        );
         if kelvin < <T as NumericElement>::ZERO {
             return Err(crate::error::Error::InvalidConfiguration(
                 "Temperature below absolute zero".into(),
@@ -55,12 +55,12 @@ impl<T: FloatElement + Copy> Temperature<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_fahrenheit(value: T) -> Result<Self> {
-        let scale = <T as FloatElement>::from_f64(FAHRENHEIT_SCALE_FACTOR);
-        let f_offset = <T as FloatElement>::from_f64(FAHRENHEIT_OFFSET);
-        let k_offset = <T as FloatElement>::from_f64(KELVIN_TO_CELSIUS_OFFSET);
-
-        let celsius = (value - f_offset) / scale;
-        let kelvin = celsius + k_offset;
+        let kelvin = <T as FloatElement>::from_f64(
+            ThermodynamicTemperature::from_affine_unit::<DegreeFahrenheit>(
+                <T as NumericElement>::to_f64(value),
+            )
+            .into_base(),
+        );
 
         if kelvin < <T as NumericElement>::ZERO {
             return Err(crate::error::Error::InvalidConfiguration(
@@ -77,25 +77,33 @@ impl<T: FloatElement + Copy> Temperature<T> {
 
     /// Get temperature in Celsius
     pub fn celsius(&self) -> T {
-        self.kelvin - <T as FloatElement>::from_f64(KELVIN_TO_CELSIUS_OFFSET)
+        <T as FloatElement>::from_f64(
+            ThermodynamicTemperature::from_base(<T as NumericElement>::to_f64(self.kelvin))
+                .in_affine_unit::<DegreeCelsius>(),
+        )
     }
 
     /// Get temperature in Fahrenheit
     pub fn fahrenheit(&self) -> T {
-        let scale = <T as FloatElement>::from_f64(FAHRENHEIT_SCALE_FACTOR);
-        let f_offset = <T as FloatElement>::from_f64(FAHRENHEIT_OFFSET);
-        self.celsius() * scale + f_offset
+        <T as FloatElement>::from_f64(
+            ThermodynamicTemperature::from_base(<T as NumericElement>::to_f64(self.kelvin))
+                .in_affine_unit::<DegreeFahrenheit>(),
+        )
     }
 
     /// Get temperature in Rankine
     pub fn rankine(&self) -> T {
-        let factor = <T as FloatElement>::from_f64(RANKINE_TO_KELVIN_FACTOR);
-        self.kelvin / factor
+        <T as FloatElement>::from_f64(
+            ThermodynamicTemperature::from_base(<T as NumericElement>::to_f64(self.kelvin))
+                .in_unit::<Rankine>(),
+        )
     }
 
     /// Check if temperature is at standard conditions (20°C)
     pub fn is_standard(&self) -> bool {
-        let standard = <T as FloatElement>::from_f64(293.15); // 20°C in Kelvin
+        let standard = <T as FloatElement>::from_f64(
+            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(20.0).into_base(),
+        );
         let tolerance = <T as FloatElement>::from_f64(0.1);
         <T as NumericElement>::abs(self.kelvin - standard) < tolerance
     }

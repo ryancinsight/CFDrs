@@ -69,7 +69,7 @@ impl<T: CfdScalar> SerpentineModel<T> {
         let density = state.density.into_base();
 
         let dh = <T as FloatElement>::from_f64(self.cross_section.hydraulic_diameter());
-        let area = <T as FloatElement>::from_f64(self.cross_section.area());
+        let area = <T as FloatElement>::from_f64(self.cross_section.area().into_base());
 
         let velocity = if let Some(v) = conditions.velocity.map(aequitas::Quantity::into_base) {
             v
