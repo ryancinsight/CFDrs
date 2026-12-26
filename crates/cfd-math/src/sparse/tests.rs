@@ -479,3 +479,64 @@ fn test_spmv_entry_points_agree_for_dense_block() {
         assert_relative_eq!(y_fallible[i], y_scalar[i], epsilon = 1e-10);
     }
 }
+
+#[test]
+fn test_builder_reset_and_build_reuse_preserves_capacity_and_updates_dims() {
+    let mut builder = SparseMatrixBuilder::new(0, 0);
+    builder.reset(4, 4);
+    for i in 0..4 {
+        builder.add_entry(i, i, 2.0_f64).expect("add entry");
+    }
+    let cap_before = builder.entries_capacity();
+    assert!(cap_before >= 4);
+
+    let m1 = builder.build_reuse().expect("build_reuse 4x4");
+    assert_eq!(m1.nrows(), 4);
+    assert_eq!(m1.ncols(), 4);
+    assert!(builder.is_empty());
+    assert_eq!(builder.entries_capacity(), cap_before);
+
+    // Resizing to a smaller matrix must update dimensions and retain capacity.
+    builder.reset(2, 3);
+    builder.add_entry(1, 2, 5.0_f64).expect("add entry");
+    let m2 = builder.build_reuse().expect("build_reuse 2x3");
+    assert_eq!(m2.nrows(), 2);
+    assert_eq!(m2.ncols(), 3);
+    assert_eq!(m2.col_indices(), &[2]);
+    assert_eq!(m2.values(), &[5.0_f64]);
+    assert!(builder.is_empty());
+    assert_eq!(builder.entries_capacity(), cap_before);
+}
+
+#[test]
+fn test_builder_build_reuse_coalesces_duplicates_dirichlet_and_recovers_from_error() {
+    let mut builder = SparseMatrixBuilder::new(3, 3);
+    // Duplicate entries on row 1, unsorted insertion order, and entries on Dirichlet row 0.
+    builder.add_entry(1, 2, 1.5_f64).expect("add entry");
+    builder.add_entry(0, 1, 9.0_f64).expect("add entry");
+    builder.add_entry(1, 2, 2.5_f64).expect("add entry");
+    builder.add_entry(2, 0, -3.0_f64).expect("add entry");
+    builder.set_dirichlet_row(0, 7.0_f64, 42.0_f64);
+
+    let m = builder.build_reuse().expect("build_reuse with duplicates");
+    assert_eq!(m.row_ptr(), &[0, 1, 2, 3]);
+    assert_eq!(m.col_indices(), &[0, 2, 0]);
+    assert_eq!(m.values(), &[7.0_f64, 4.0_f64, -3.0_f64]);
+    assert!(builder.is_empty());
+
+    // Error from out-of-bounds Dirichlet row must still clear builder state.
+    let cap_before = builder.entries_capacity();
+    builder.reset(2, 2);
+    builder.add_entry(0, 0, 1.0_f64).expect("add entry");
+    builder.set_dirichlet_row(5, 1.0_f64, 0.0_f64);
+    assert!(builder.build_reuse().is_err());
+    assert!(builder.is_empty());
+    assert_eq!(builder.entries_capacity(), cap_before);
+
+    // Subsequent valid reuse must succeed with clean state.
+    builder.reset(2, 2);
+    builder.add_entry(1, 1, 9.0_f64).expect("add entry");
+    let m2 = builder.build_reuse().expect("build_reuse after error");
+    assert_eq!(m2.col_indices(), &[1]);
+    assert_eq!(m2.values(), &[9.0_f64]);
+}

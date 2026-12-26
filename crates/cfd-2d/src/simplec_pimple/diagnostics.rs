@@ -120,36 +120,40 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
         dt: Option<T>,
     ) -> T {
         let raw_res = if let Some(ref rhie_chow) = self.rhie_chow {
-            let mut vfc = self._vel_field_cache.borrow_mut();
-            if vfc.as_ref().is_none_or(|v| {
-                let (nx, ny) = v.dimensions();
-                nx != self.grid.nx || ny != self.grid.ny
-            }) {
-                *vfc = Some(crate::fields::Field2D::new(
-                    self.grid.nx,
-                    self.grid.ny,
-                    Vector2::zeros(),
-                ));
-            }
-            let velocity_field = vfc.as_mut().expect("expected value");
+            self.cache
+                .enter(|cache| {
+                    let vfc = &mut cache.vel_field;
+                    if vfc.as_ref().is_none_or(|v| {
+                        let (nx, ny) = v.dimensions();
+                        nx != self.grid.nx || ny != self.grid.ny
+                    }) {
+                        *vfc = Some(crate::fields::Field2D::new(
+                            self.grid.nx,
+                            self.grid.ny,
+                            Vector2::zeros(),
+                        ));
+                    }
+                    let velocity_field = vfc.as_mut().expect("expected value");
 
-            let mut cvc = self._cons_vel_cache.borrow_mut();
-            if cvc
-                .as_ref()
-                .is_none_or(|v| v.rows() != self.grid.nx || v.cols() != self.grid.ny)
-            {
-                *cvc = Some(Array2D::new(self.grid.nx, self.grid.ny, Vector2::zeros()));
-            }
-            let consistent_velocity = cvc.as_mut().expect("expected value");
+                    let cvc = &mut cache.cons_vel;
+                    if cvc
+                        .as_ref()
+                        .is_none_or(|v| v.rows() != self.grid.nx || v.cols() != self.grid.ny)
+                    {
+                        *cvc = Some(Array2D::new(self.grid.nx, self.grid.ny, Vector2::zeros()));
+                    }
+                    let consistent_velocity = cvc.as_mut().expect("expected value");
 
-            self.interpolate_consistent_velocity(
-                rhie_chow,
-                fields,
-                dt,
-                velocity_field,
-                consistent_velocity,
-            );
-            self.calculate_continuity_residual_from_faces(consistent_velocity, fields)
+                    self.interpolate_consistent_velocity(
+                        rhie_chow,
+                        fields,
+                        dt,
+                        velocity_field,
+                        consistent_velocity,
+                    );
+                    self.calculate_continuity_residual_from_faces(consistent_velocity, fields)
+                })
+                .expect("SimplecPimpleSolver cache must not be re-entered")
         } else {
             self.calculate_continuity_residual(fields)
         };

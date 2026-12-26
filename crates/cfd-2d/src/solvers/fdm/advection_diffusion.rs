@@ -29,7 +29,7 @@ use crate::scalar;
 /// Advection-diffusion equation solver
 pub struct AdvectionDiffusionSolver<T: CfdScalar + EunomiaRealField + Copy> {
     config: FdmConfig<T>,
-    matrix_builder: core::cell::RefCell<Option<SparseMatrixBuilder<T>>>,
+    matrix_builder: melinoe::reentrant::GuardedCell<SparseMatrixBuilder<T>>,
 }
 
 impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> AdvectionDiffusionSolver<T> {
@@ -80,7 +80,7 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> AdvectionDiffusionSo
         }
         Ok(Self {
             config,
-            matrix_builder: core::cell::RefCell::new(None),
+            matrix_builder: melinoe::reentrant::GuardedCell::new(SparseMatrixBuilder::new(0, 0)),
         })
     }
 
@@ -95,14 +95,66 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> AdvectionDiffusionSo
         boundary_values: &HashMap<(usize, usize), T>,
     ) -> Result<HashMap<(usize, usize), T>> {
         let n = grid.nx() * grid.ny();
-        let mut matrix_builder = self
-            .matrix_builder
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(|| SparseMatrixBuilder::new(n, n));
         let zero: T = scalar::zero();
-        let one: T = scalar::one();
         let mut rhs = Array1::from_elem([n], zero);
+
+        let matrix = match self.matrix_builder.enter(|matrix_builder| {
+            self.assemble_steady_matrix(
+                matrix_builder,
+                &mut rhs,
+                grid,
+                n,
+                velocity_x,
+                velocity_y,
+                diffusivity,
+                source,
+                boundary_values,
+            )
+        }) {
+            Ok(result) => result?,
+            Err(_reentered) => {
+                let mut local_builder = SparseMatrixBuilder::new(n, n);
+                self.assemble_steady_matrix(
+                    &mut local_builder,
+                    &mut rhs,
+                    grid,
+                    n,
+                    velocity_x,
+                    velocity_y,
+                    diffusivity,
+                    source,
+                    boundary_values,
+                )?
+            }
+        };
+
+        // Solve the linear system
+        let solution = solve_gauss_seidel(&matrix, &rhs, &self.config, "AdvectionDiffusion")?;
+
+        // Convert solution back to grid coordinates
+        let mut result = HashMap::new();
+        for (linear_idx, (i, j)) in grid.iter().enumerate() {
+            result.insert((i, j), solution[linear_idx]);
+        }
+
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble_steady_matrix(
+        &self,
+        matrix_builder: &mut SparseMatrixBuilder<T>,
+        rhs: &mut Array1<T>,
+        grid: &StructuredGrid2D<T>,
+        n: usize,
+        velocity_x: &HashMap<(usize, usize), T>,
+        velocity_y: &HashMap<(usize, usize), T>,
+        diffusivity: T,
+        source: &HashMap<(usize, usize), T>,
+        boundary_values: &HashMap<(usize, usize), T>,
+    ) -> Result<cfd_math::SparseMatrix<T>> {
+        matrix_builder.reset(n, n);
+        let one: T = scalar::one();
 
         // Build system matrix and RHS vector
         for (linear_idx, (i, j)) in grid.iter().enumerate() {
@@ -113,8 +165,8 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> AdvectionDiffusionSo
             } else {
                 // Interior point: discretize advection-diffusion operator
                 self.add_advection_diffusion_stencil(
-                    &mut matrix_builder,
-                    &mut rhs,
+                    matrix_builder,
+                    rhs,
                     grid,
                     i,
                     j,
@@ -127,18 +179,7 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> AdvectionDiffusionSo
             }
         }
 
-        // Solve the linear system
-        let matrix = matrix_builder.build()?;
-        *self.matrix_builder.borrow_mut() = Some(SparseMatrixBuilder::new(n, n));
-        let solution = solve_gauss_seidel(&matrix, &rhs, &self.config, "AdvectionDiffusion")?;
-
-        // Convert solution back to grid coordinates
-        let mut result = HashMap::new();
-        for (linear_idx, (i, j)) in grid.iter().enumerate() {
-            result.insert((i, j), solution[linear_idx]);
-        }
-
-        Ok(result)
+        matrix_builder.build_reuse()
     }
 
     /// Add advection-diffusion stencil for interior points
@@ -288,5 +329,65 @@ mod tests {
         let mut config = FdmConfig::<f64>::default();
         config.base.convergence.tolerance = f64::NAN;
         let _ = AdvectionDiffusionSolver::new(config);
+    }
+
+    /// **Reuse**: a single solver handles repeated solves and changing grid
+    /// sizes through the cached `GuardedCell<SparseMatrixBuilder>`.
+    #[test]
+    fn advection_diffusion_reuses_builder_across_grid_sizes() {
+        let solver = AdvectionDiffusionSolver::<f64>::new(FdmConfig::<f64>::default());
+        let empty = HashMap::new();
+
+        for (nx, ny) in [(4, 4), (6, 5), (3, 3)] {
+            let grid = StructuredGrid2D::new(nx, ny, 0.0, 1.0, 0.0, 1.0).expect("valid grid");
+            let mut bcs = HashMap::new();
+            for i in 0..nx {
+                bcs.insert((i, 0), 1.0);
+                bcs.insert((i, ny - 1), 1.0);
+            }
+            for j in 0..ny {
+                bcs.insert((0, j), 1.0);
+                bcs.insert((nx - 1, j), 1.0);
+            }
+            let sol = solver
+                .solve_steady(&grid, &empty, &empty, 1.0, &empty, &bcs)
+                .expect("solve_steady succeeds");
+            assert_eq!(sol.len(), nx * ny);
+            for &val in sol.values() {
+                assert!(
+                    (val - 1.0).abs() < 1e-4,
+                    "constant Dirichlet field expected, got {val} on {nx}x{ny}"
+                );
+            }
+        }
+    }
+
+    /// **Re-entry**: when `matrix_builder` is already active on this thread,
+    /// `solve_steady` falls back to a local builder and succeeds.
+    #[test]
+    fn advection_diffusion_handles_reentered_builder_fallback() {
+        let solver = AdvectionDiffusionSolver::<f64>::new(FdmConfig::<f64>::default());
+        let grid = StructuredGrid2D::new(4, 4, 0.0, 1.0, 0.0, 1.0).expect("valid grid");
+        let empty = HashMap::new();
+        let mut bcs = HashMap::new();
+        for i in 0..4 {
+            bcs.insert((i, 0), 3.0);
+            bcs.insert((i, 3), 3.0);
+        }
+        for j in 0..4 {
+            bcs.insert((0, j), 3.0);
+            bcs.insert((3, j), 3.0);
+        }
+
+        let sol = solver
+            .matrix_builder
+            .enter(|_| solver.solve_steady(&grid, &empty, &empty, 1.0, &empty, &bcs))
+            .expect("outer enter succeeds")
+            .expect("re-entrant solve_steady succeeds via local builder");
+        assert_eq!(sol.len(), 16);
+        for &val in sol.values() {
+            assert!((val - 3.0).abs() < 1e-4, "expected 3.0, got {val}");
+        }
+        assert!(!solver.matrix_builder.is_active());
     }
 }

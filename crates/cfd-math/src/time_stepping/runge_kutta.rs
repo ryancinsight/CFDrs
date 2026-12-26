@@ -51,7 +51,6 @@ use super::traits::{
 use cfd_core::error::Result;
 use eunomia::FloatElement;
 use eunomia::RealField;
-use std::cell::RefCell;
 
 /// Classical 4th-order Runge-Kutta method
 ///
@@ -82,13 +81,13 @@ use std::cell::RefCell;
 /// ```
 pub struct RungeKutta4<T: RealField + Copy> {
     /// Scratch buffer for intermediate calculations to avoid allocation
-    scratch: RefCell<TimeState<T>>,
+    scratch: melinoe::reentrant::GuardedCell<TimeState<T>>,
 }
 
 impl<T: RealField + Copy> Default for RungeKutta4<T> {
     fn default() -> Self {
         Self {
-            scratch: RefCell::new(state_zeros(0)),
+            scratch: melinoe::reentrant::GuardedCell::new(state_zeros(0)),
         }
     }
 }
@@ -108,48 +107,51 @@ impl<T: RealField + Copy + FloatElement> TimeStepper<T> for RungeKutta4<T> {
         let n = state_len(u);
 
         // Reuse scratch buffer for intermediate states to avoid allocation
-        let mut scratch = self.scratch.borrow_mut();
-        if state_len(&scratch) != n {
-            *scratch = state_zeros(n);
-        }
+        self.scratch
+            .enter(|scratch| {
+                if state_len(scratch) != n {
+                    *scratch = state_zeros(n);
+                }
 
-        // k1 = f(t, u)
-        let k1 = f(t, u)?;
+                // k1 = f(t, u)
+                let k1 = f(t, u)?;
 
-        let dt_half = dt / <T as FloatElement>::from_f64(2.0);
-        let t2 = t + dt_half;
+                let dt_half = dt / <T as FloatElement>::from_f64(2.0);
+                let t2 = t + dt_half;
 
-        // k2 = f(t + dt/2, u + dt/2 * k1)
-        scratch.assign(u);
-        add_scaled_in_place(&mut scratch, &k1, dt_half, "RK4 k2 stage")?;
-        let k2 = f(t2, &scratch)?;
+                // k2 = f(t + dt/2, u + dt/2 * k1)
+                scratch.assign(u);
+                add_scaled_in_place(scratch, &k1, dt_half, "RK4 k2 stage")?;
+                let k2 = f(t2, scratch)?;
 
-        // k3 = f(t + dt/2, u + dt/2 * k2)
-        scratch.assign(u);
-        add_scaled_in_place(&mut scratch, &k2, dt_half, "RK4 k3 stage")?;
-        let k3 = f(t2, &scratch)?;
+                // k3 = f(t + dt/2, u + dt/2 * k2)
+                scratch.assign(u);
+                add_scaled_in_place(scratch, &k2, dt_half, "RK4 k3 stage")?;
+                let k3 = f(t2, scratch)?;
 
-        // k4 = f(t + dt, u + dt * k3)
-        let t4 = t + dt;
-        scratch.assign(u);
-        add_scaled_in_place(&mut scratch, &k3, dt, "RK4 k4 stage")?;
-        let k4 = f(t4, &scratch)?;
+                // k4 = f(t + dt, u + dt * k3)
+                let t4 = t + dt;
+                scratch.assign(u);
+                add_scaled_in_place(scratch, &k3, dt, "RK4 k4 stage")?;
+                let k4 = f(t4, scratch)?;
 
-        // u_new = u + dt/6 * (k1 + 2*k2 + 2*k3 + k4)
-        // We allocate u_new because the API requires returning an owned state.
-        // However, we avoid intermediate temporary vectors in the summation.
-        let mut u_new = state_zeros(n);
-        u_new.assign(u);
+                // u_new = u + dt/6 * (k1 + 2*k2 + 2*k3 + k4)
+                // We allocate u_new because the API requires returning an owned state.
+                // However, we avoid intermediate temporary vectors in the summation.
+                let mut u_new = state_zeros(n);
+                u_new.assign(u);
 
-        let coeff = dt / <T as FloatElement>::from_f64(6.0);
-        let coeff_2 = coeff * <T as FloatElement>::from_f64(2.0);
+                let coeff = dt / <T as FloatElement>::from_f64(6.0);
+                let coeff_2 = coeff * <T as FloatElement>::from_f64(2.0);
 
-        add_scaled_in_place(&mut u_new, &k1, coeff, "RK4 final k1 accumulation")?;
-        add_scaled_in_place(&mut u_new, &k2, coeff_2, "RK4 final k2 accumulation")?;
-        add_scaled_in_place(&mut u_new, &k3, coeff_2, "RK4 final k3 accumulation")?;
-        add_scaled_in_place(&mut u_new, &k4, coeff, "RK4 final k4 accumulation")?;
+                add_scaled_in_place(&mut u_new, &k1, coeff, "RK4 final k1 accumulation")?;
+                add_scaled_in_place(&mut u_new, &k2, coeff_2, "RK4 final k2 accumulation")?;
+                add_scaled_in_place(&mut u_new, &k3, coeff_2, "RK4 final k3 accumulation")?;
+                add_scaled_in_place(&mut u_new, &k4, coeff, "RK4 final k4 accumulation")?;
 
-        Ok(u_new)
+                Ok(u_new)
+            })
+            .expect("RungeKutta4 scratch buffer must not be re-entered")
     }
 
     fn order(&self) -> usize {
