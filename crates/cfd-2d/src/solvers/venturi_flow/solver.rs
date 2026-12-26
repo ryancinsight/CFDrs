@@ -292,23 +292,20 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
             converged: solve_result.converged,
             iterations: solve_result.iterations,
             final_residual: solve_result.residual,
+            mass_conservation_error: self.mass_conservation_error(),
         })
     }
 
-    /// Difference between the volume fluxes through the outlet and the inlet of the last
-    /// solution, divided by that through the inlet.
-    ///
-    /// It compares fluxes and not mean velocities, because the open heights of the first
-    /// and the last column can differ.
-    pub fn mass_conservation_error(&self) -> T {
+    /// See [`VenturiFlowSolution::mass_conservation_error`].
+    fn mass_conservation_error(&self) -> T {
         let (nx, u) = (self.solver.grid.nx, &self.solver.field.u);
         let [inlet, outlet] = [(0, 0), (nx - 1, nx)]
             .map(|(column, face)| self.section_integral(column, |j| u[(face, j)])[0]);
-        let abs = <T as NumericElement>::abs;
-        if abs(inlet) > scalar::zero() {
-            abs(outlet - inlet) / abs(inlet)
+        let difference = <T as NumericElement>::abs(outlet - inlet);
+        if difference > scalar::zero() {
+            difference / <T as NumericElement>::abs(inlet)
         } else {
-            abs(outlet)
+            difference
         }
     }
 
@@ -499,7 +496,7 @@ mod tests {
             .sum();
         assert_relative_eq!(solution.u_throat_mean * open / inlet, 1.0, epsilon = 1e-4);
         assert_relative_eq!(solution.u_inlet / velocity, 1.0, epsilon = 1e-4);
-        assert!(venturi.mass_conservation_error() < 1e-4);
+        assert!(solution.mass_conservation_error < 1e-4);
 
         let largest = field.nu_t.iter().fold(0.0_f64, |a, &b| a.max(b));
         assert!(
@@ -538,9 +535,22 @@ mod tests {
             1.0,
             epsilon = 1e-12
         );
-        let error = venturi.mass_conservation_error();
+        let error = solution.mass_conservation_error;
         assert_relative_eq!(error, (outlet - inlet).abs() / inlet, epsilon = 1e-12);
         assert!(error > 1e-3, "error {error}");
+    }
+
+    /// Without flow through the inlet the ratio is zero for a fluid at rest, and infinite if
+    /// some fluid leaves.
+    #[test]
+    fn mass_conservation_error_is_defined_without_inflow() {
+        let geometry = VenturiGeometry::<f64>::new(2e-3, 1e-3, 2e-3, 2e-3, 2e-3, 3e-3, 1e-3);
+        let blood = BloodModel::Newtonian(3.5e-3);
+        let mut venturi = VenturiSolver2D::new(geometry, blood, 1060.0, 9, 8);
+        let solution = venturi.solve(0.0).expect("a fluid at rest");
+        assert_eq!(solution.mass_conservation_error, 0.0);
+        venturi.solver.field.u[(9, 4)] = 1e-9;
+        assert_eq!(venturi.mass_conservation_error(), f64::INFINITY);
     }
 
     #[test]

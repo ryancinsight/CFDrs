@@ -159,9 +159,12 @@
     and `k`, `ε`, `ω` and `ν̃` stay positive by construction. It returns an
     error for a spacing, time step or field that is not finite, and for more
     than a million sub-steps. `KEpsilonModel::update` has rejected a spacing
-    that is not positive and finite since #837. An infinite `ε`, `ω` or stress and
-    `k = NaN` in the Reynolds stress model are errors as well, and so is a value that
-    overflows during a step, which extreme states reach in single precision.
+    that is not positive and finite since #837. The checks cover every node, also a
+    velocity at a corner or an infinite `ε`, `ω` or stress, which no flux shows, and the
+    fields are unchanged after such an error. A boundary condition that gives a value
+    that is not finite is an error, for example an inlet of k-ε with a length scale of
+    zero, and so is a value that overflows during a step, which extreme states reach in
+    single precision.
   - The search for a stable sub-step evaluates the diffusivity alone, and the
     closures of SST, realizable k-ε and Spalart-Allmaras compile to vector
     instructions. An SST step takes 0.6 of the former time.
@@ -206,9 +209,8 @@
   cross-fidelity report in `cfd-validation`. Results on uniform grids are the same.
   - `u_outlet` is the mean velocity at the outlet. It was a copy of `u_inlet`, so
     `VenturiResult2D.mass_conservation_error` in `cfd-python` was always zero. It is now
-    the difference between the volume fluxes through the outlet and the inlet, from the
-    new `VenturiSolver2D::mass_conservation_error`. `energy_dissipation` changes with
-    `u_outlet`.
+    the relative difference between the volume fluxes through the outlet and the inlet.
+    `energy_dissipation` changes with `u_outlet`.
 
 - [patch] The momentum equations of `NavierStokesSolver2D` take the viscosity at
   the cell face. They used one value for all faces of a control volume and lost
@@ -259,8 +261,9 @@
   side of the grid. The default is a wall on all four sides, as before. `SA_CV3` is
   the second constant of the `S̃` limiter (#812, #818).
 
-- [minor] `VenturiSolver2D::mass_conservation_error` in `cfd-2d`: the relative
-  difference between the volume fluxes through the outlet and the inlet.
+- [major] `VenturiFlowSolution` in `cfd-2d` has the new field `mass_conservation_error`,
+  the difference between the volume fluxes through the outlet and the inlet, divided by
+  the flux through the inlet. A literal of the structure needs it.
 
 - [minor] `ReynoldsStressTensor::zz`, `production::production_tensor` and
   `diffusion::turbulent_diffusivity` in the `reynolds_stress` module of `cfd-2d`

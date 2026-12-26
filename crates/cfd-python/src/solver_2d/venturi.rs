@@ -133,7 +133,7 @@ impl PyVenturiSolver2D {
             cp_throat: sol.cp_throat,
             pressure_recovery: sol.cp_recovery,
             velocity_ratio: sol.u_throat / sol.u_inlet.max(1e-30),
-            mass_conservation_error: solver.mass_conservation_error(),
+            mass_conservation_error: sol.mass_conservation_error,
         })
     }
 }
@@ -153,7 +153,8 @@ pub struct PyVenturiResult2D {
     /// Throat-to-inlet velocity ratio (dimensionless).
     pub velocity_ratio: f64,
     #[pyo3(get)]
-    /// Relative inlet/outlet mass-conservation residual (dimensionless).
+    /// Difference between the fluxes through the outlet and the inlet, divided by the flux
+    /// through the inlet (dimensionless).
     pub mass_conservation_error: f64,
 }
 

@@ -35,6 +35,13 @@ pub struct VenturiFlowSolution<T: CfdScalar + Copy> {
     pub iterations: usize,
     /// Final continuity residual reported by the iterative solver.
     pub final_residual: T,
+    /// Difference between the volume fluxes through the outlet and the inlet, divided by
+    /// the flux through the inlet (zero for the analytical Bernoulli path).
+    ///
+    /// It compares fluxes and not mean velocities, because the open heights of the first
+    /// and the last column can differ. Without flow through the inlet it is zero if no
+    /// fluid leaves, and infinite otherwise.
+    pub mass_conservation_error: T,
 }
 
 impl<T: CfdScalar + Copy + FloatElement> VenturiFlowSolution<T> {
@@ -67,6 +74,7 @@ impl<T: CfdScalar + Copy + FloatElement> VenturiFlowSolution<T> {
             converged: true,
             iterations: 0,
             final_residual: scalar::zero::<T>(),
+            mass_conservation_error: scalar::zero::<T>(),
         }
     }
 
