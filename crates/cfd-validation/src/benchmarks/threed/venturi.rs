@@ -20,7 +20,8 @@ use eunomia::NumericElement;
 /// [`BenchmarkRunner::default_suite`](crate::benchmarks::BenchmarkRunner::default_suite).
 /// `VenturiSolver3D` prescribes a uniform velocity at the inlet and none at its rim. The flow
 /// rate is short of the configured one by the share of the outer ring of cells: 26% with 6
-/// cells across the tube, and 15% with 10.
+/// cells across the tube, and 15% with 10. No issue covers this fault. #739 is about the
+/// classification of the same nodes.
 pub struct VenturiFlow3D<T: CfdScalar + cfd_mesh::domain::core::Scalar> {
     /// The 3D venturi geometry
     pub geometry: Venturi3D<T>,
@@ -60,9 +61,10 @@ fn developed_pressure_gradient(blood: &CarreauYasudaBlood<f64>, flow: f64, diame
     let stress = |rate: f64| blood.apparent_viscosity(rate) * rate;
     let flow_at = |wall_rate: f64| {
         let step = wall_rate / INTERVALS as f64;
+        let wall_stress = stress(wall_rate);
         let integral: f64 = (0..INTERVALS)
             .map(|interval| {
-                let ratio = stress((interval as f64 + 0.5) * step) / stress(wall_rate);
+                let ratio = stress((interval as f64 + 0.5) * step) / wall_stress;
                 ratio.powi(3) * step
             })
             .sum();
