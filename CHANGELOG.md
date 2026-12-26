@@ -226,15 +226,18 @@
   - `BifurcationFlow`, `TrifurcationFlow` (#650), `VenturiFlow` (#661) and `SerpentineFlow`
     (#700) had no inflow and no viscosity, and `validate` accepted a fluid at rest. `run` and
     `validate` return the error.
-  - `BifurcationFlow3D::validate` accepted a solution without flow in the daughters, and
-    `SerpentineFlow3D::validate` every solution (#749). `run` works as before.
+  - `BifurcationFlow3D::validate` accepted a solution without flow in the daughters. The
+    solver finds none, because its mesh does not label their outlets.
+    `SerpentineFlow3D::validate` accepted every solution. Both solvers report the configured
+    pressure as that of the solution (#749). `run` works as before.
 
 - [patch] `SerpentineValidator3D::validate_flow` in `cfd-3d` admits a deviation of the Dean
   number of 5%. It accepted every positive one (#690).
 
 - [patch] `TrifurcationSolver2D` in `cfd-python` solves the flow for the given flow rate and
-  rheology. It ignored both and returned a fluid at rest. `TrifurcationResult2D` has the new
-  properties `q_parent` and `q_out`.
+  rheology. It ignored both and returned a fluid at rest. Values that describe no channel,
+  and a grid without a row of cells in the parent, are a `RuntimeError`.
+  `TrifurcationResult2D` has the new properties `q_parent` and `q_out`.
 
 - [patch] `u_throat_mean`, `u_inlet` and `p_outlet` of `VenturiFlowSolution` weight the
   rows with their heights. They were plain means over the rows, which is wrong on a
@@ -370,8 +373,10 @@
 - [major] `ValidationReport` of `cfd_validation::benchmarks` holds a `BenchmarkOutcome` for
   each benchmark: whether it passed, failed or was not validated, its result, and the error.
   `all_passed` was true for every report with a result. `BenchmarkRunner::validate_suite`
-  replaces `generate_report`, and `BenchmarkRunner::default_suite` has the benchmarks that
-  agree with their reference.
+  replaces `generate_report`. The new `BenchmarkRunner::default_suite` has the benchmarks
+  whose converged solution agrees with the reference, at present the lid-driven cavity.
+  `BackwardFacingStep` is not in it: its converged reattachment length is 29% to 35% too
+  short (#661).
 
 - [major] `cfd-validation` separates the two Taylor-Green cases by type,
   because only the 2D vortex solves the Navier-Stokes equations for `t > 0`
