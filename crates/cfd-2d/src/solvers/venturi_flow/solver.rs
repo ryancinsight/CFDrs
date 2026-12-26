@@ -540,6 +540,24 @@ mod tests {
         assert!(error > 1e-3, "error {error}");
     }
 
+    /// Slow flows in a micro-channel. The residual had the unit kg/(m·s), so these solves
+    /// stopped after 1, 2 and 72 iterations, without flow in the throat or with 10% more flow
+    /// at the outlet than at the inlet.
+    #[test]
+    fn slow_flows_converge_to_the_flow_of_the_inlet() {
+        for velocity in [1e-3, 1e-2, 1e-1] {
+            let geometry = VenturiGeometry::<f64>::new(2e-4, 1e-4, 2e-4, 1e-4, 2e-4, 2e-4, 1e-4);
+            let blood = BloodModel::Newtonian(3.5e-3);
+            let mut venturi = VenturiSolver2D::new(geometry, blood, 1060.0, 100, 50);
+            let solution = venturi
+                .solve(velocity)
+                .expect("the solver must not diverge");
+            assert!(solution.converged, "residual {}", solution.final_residual);
+            assert!(solution.mass_conservation_error < 0.01);
+            assert_relative_eq!(solution.u_throat_mean / velocity, 2.0, epsilon = 0.02);
+        }
+    }
+
     /// Without flow through the inlet the ratio is zero for a fluid at rest, and infinite if
     /// some fluid leaves.
     #[test]
