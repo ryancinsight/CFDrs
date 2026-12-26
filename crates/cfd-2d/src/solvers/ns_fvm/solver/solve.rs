@@ -2,6 +2,7 @@ use crate::scalar;
 use crate::solvers::ns_fvm::boundary::{BloodModel, BoundaryCondition};
 use crate::solvers::ns_fvm::config::SolveResult;
 use crate::solvers::ns_fvm::solver::NavierStokesSolver2D;
+use crate::solvers::ns_fvm::solver::monitoring::MAX_FLOW_ERROR;
 use crate::solvers::ns_fvm::solver::types::InletProfile;
 use cfd_core::CfdScalar;
 use cfd_core::error::Error;
@@ -9,6 +10,26 @@ use eunomia::{FloatElement, NumericElement};
 
 impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
     /// Drive the SIMPLE loop to steady state.
+    ///
+    /// # Convergence
+    ///
+    /// The solution is converged if both conditions hold:
+    /// - The residual is below [`SIMPLEConfig::tolerance`]. It is the root mean square of the
+    ///   mass imbalance of the cells, divided by the mass flow through the inlet, or the
+    ///   relative change of `k` and `ω` in the last iteration if that is larger. Without
+    ///   inflow the imbalance keeps its unit, kg/(m·s).
+    /// - The mass flow through every section, from inlet to outlet, differs from the inflow
+    ///   by at most 1%.
+    ///
+    /// The residual of a cell shrinks with the grid spacing. On `N` fluid cells the residual
+    /// `r` admits an error of the flow of about `N r`: 0.4% for `r = 1e-6` on 100 × 40 cells,
+    /// and more than the bound of 1% on more than 10⁴ cells.
+    ///
+    /// The residual of the momentum equations is not tested. Continuity can hold while the
+    /// pressure still changes, most of all at low Reynolds numbers on fine grids. A pressure
+    /// drop needs a comparison of two tolerances.
+    ///
+    /// [`SIMPLEConfig::tolerance`]: crate::solvers::ns_fvm::SIMPLEConfig::tolerance
     pub fn solve(&mut self, u_inlet: T) -> Result<SolveResult<T>, Error> {
         self.validate_grid_for_solve()?;
         self.inlet_profile = InletProfile::Uniform;
@@ -46,6 +67,7 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
 
         let mut last_residual: T = <T as FloatElement>::from_f64(1e10);
         let zero: T = scalar::zero();
+        let max_flow_error = <T as FloatElement>::from_f64(MAX_FLOW_ERROR);
 
         let bc_inlet =
             BoundaryCondition::velocity_inlet(leto::geometry::Vector3::new(u_inlet, zero, zero));
@@ -86,10 +108,8 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
                     .update_viscosity(&self.grid, &self.blood, self.config.alpha_mu);
             }
 
-            let (res_cont, res_cont_l1, res_max) = self.compute_residuals_inner();
-            last_residual = res_cont
-                .max_scalar(res_cont_l1)
-                .max_scalar(turbulence_change);
+            let continuity = self.continuity_error().relative();
+            last_residual = continuity.rms.max_scalar(turbulence_change);
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let mut max_u: T = scalar::zero();
@@ -122,9 +142,10 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
 
                 tracing::debug!(
                     iteration,
-                    cont = <T as NumericElement>::to_f64(res_cont),
-                    cont_l1 = <T as NumericElement>::to_f64(res_cont_l1),
-                    max_pointwise = <T as NumericElement>::to_f64(res_max),
+                    cont = <T as NumericElement>::to_f64(continuity.rms),
+                    cont_l1 = <T as NumericElement>::to_f64(continuity.mean),
+                    max_pointwise = <T as NumericElement>::to_f64(continuity.largest),
+                    flow_error = <T as NumericElement>::to_f64(continuity.flow),
                     max_u = <T as NumericElement>::to_f64(max_u),
                     max_v = <T as NumericElement>::to_f64(max_v),
                     max_p = <T as NumericElement>::to_f64(max_p),
@@ -144,15 +165,15 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
             // high-Re or highly branched cases can settle before being judged.
             if iteration > 50 {
                 let growth_limit: T = <T as FloatElement>::from_f64(1e6);
-                if res_max > growth_limit {
+                if continuity.largest > growth_limit {
                     return Err(Error::Solver(format!(
                         "SIMPLE solver diverged: max pointwise residual {} exceeds limit",
-                        <T as NumericElement>::to_f64(res_max)
+                        <T as NumericElement>::to_f64(continuity.largest)
                     )));
                 }
             }
 
-            if last_residual < self.config.tolerance {
+            if last_residual < self.config.tolerance && continuity.flow <= max_flow_error {
                 if newtonian_blood {
                     self.field.update_shear_rate(&self.grid);
                 }

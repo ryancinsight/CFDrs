@@ -21,7 +21,12 @@ use serde::{Deserialize, Serialize};
 pub struct SIMPLEConfig<T: RealField + Copy> {
     /// Maximum number of outer SIMPLE iterations
     pub max_iterations: usize,
-    /// Convergence tolerance on velocity residuals (L∞ norm)
+    /// Tolerance of the dimensionless residual.
+    ///
+    /// The residual is that of continuity: the root mean square of the mass imbalance of
+    /// the cells, divided by the mass flow through the inlet. With a turbulence model it is
+    /// at least the relative change of the turbulence variables in one iteration. The
+    /// residual of the momentum equations is not part of it.
     pub tolerance: T,
     /// Under-relaxation factor for u- and v-momentum equations (0 < α_u ≤ 1)
     pub alpha_u: T,
@@ -115,9 +120,10 @@ impl<T: RealField + Copy> SIMPLEConfig<T> {
 pub struct SolveResult<T> {
     /// Number of outer SIMPLE iterations performed
     pub iterations: usize,
-    /// Final velocity residual (L∞ norm of momentum imbalance)
+    /// Final residual, see [`SIMPLEConfig::tolerance`]
     pub residual: T,
-    /// Whether the solve converged within `SIMPLEConfig::tolerance`
+    /// Whether the residual fell below [`SIMPLEConfig::tolerance`] and the solution met the
+    /// other conditions of the solver
     pub converged: bool,
 }
 

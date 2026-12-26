@@ -33,7 +33,7 @@ pub struct VenturiFlowSolution<T: CfdScalar + Copy> {
     pub converged: bool,
     /// SIMPLE iterations consumed (0 for the analytical Bernoulli path).
     pub iterations: usize,
-    /// Final continuity residual reported by the iterative solver.
+    /// Final residual of the iterative solver, relative to the mass flow through the inlet.
     pub final_residual: T,
     /// Difference between the volume fluxes through the outlet and the inlet, divided by
     /// the flux through the inlet (zero for the analytical Bernoulli path).
