@@ -2,12 +2,11 @@
 //! Parallel scaling analysis for CFD operations
 //!
 //! Analyzes weak and strong scaling behavior, parallel efficiency,
-//! and identifies scaling bottlenecks in CFD algorithms.
+//! and identifies scaling bottlenecks in CFD algorithms. The caller measures the execution
+//! times.
 
-use crate::benchmarks::{Benchmark, BenchmarkConfig, LidDrivenCavity};
 use cfd_core::error::{Error, Result};
 use std::collections::HashMap;
-use std::time::Instant;
 
 /// Scaling analysis result
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -400,149 +399,6 @@ impl Default for ScalingAnalysis {
     }
 }
 
-/// CFD-specific scaling analysis
-pub struct CfdScalingAnalysis {
-    analyzer: ScalingAnalysis,
-}
-
-impl CfdScalingAnalysis {
-    /// Create a new CFD scaling analysis with default configuration
-    ///
-    /// Initializes scaling analysis capabilities optimized for CFD workloads,
-    /// including appropriate thresholds for parallel efficiency assessment,
-    /// communication overhead evaluation, and scalability metrics calculation.
-    /// Configured with CFD-appropriate scaling evaluation parameters for
-    /// Navier-Stokes solvers, turbulence models, and multi-physics simulations.
-    pub fn new() -> Self {
-        Self {
-            analyzer: ScalingAnalysis::new(),
-        }
-    }
-
-    /// Analyze CFD solver scaling behavior using real benchmark data
-    pub fn analyze_cfd_solver_scaling(&self) -> Result<ScalingResult> {
-        let mut timing_data = Vec::new();
-
-        // Use lid-driven cavity benchmark for scaling analysis
-        let cavity = LidDrivenCavity::new(1.0_f64, 1.0_f64, 100.0_f64);
-
-        // Test strong scaling: fixed problem size (64x64 grid) with varying thread counts
-        let base_config = BenchmarkConfig {
-            resolution: 64,
-            tolerance: 1e-6,
-            max_iterations: 1000,
-            reynolds_number: 100.0,
-            time_step: None,
-            parallel: false, // We'll control parallelism manually
-        };
-
-        for &num_threads in &[1, 2, 4, 8, 16] {
-            // Parallel work inside `cavity.run()` schedules on moirai's shared
-            // executor; per-thread-count pools are not constructed here (the
-            // previous scoped guard did not cover `cavity.run` either).
-
-            // Measure actual execution time
-            let start = Instant::now();
-            let result = cavity.run(&base_config)?;
-            let exec_time = start.elapsed().as_secs_f64();
-
-            timing_data.push((num_threads, exec_time));
-
-            // Store timing metadata for analysis
-            tracing::info!(
-                "Thread count: {}, Time: {:.4}s, Iterations: {}",
-                num_threads,
-                exec_time,
-                result
-                    .metadata
-                    .get("iterations")
-                    .unwrap_or(&"N/A".to_string())
-            );
-        }
-
-        self.analyzer.analyze_strong_scaling(4096, &timing_data) // 64x64 = 4096 cells
-    }
-
-    /// Analyze CFD grid scaling behavior using real measurements
-    pub fn analyze_grid_scaling(&self) -> Result<ScalingResult> {
-        let mut scaling_data = Vec::new();
-
-        // Use lid-driven cavity for weak scaling analysis
-        let cavity = LidDrivenCavity::new(1.0_f64, 1.0_f64, 100.0_f64);
-
-        for &num_threads in &[1, 2, 4, 8] {
-            // Parallel work inside `cavity.run()` schedules on moirai's shared
-            // executor; per-thread-count pools are not constructed here (the
-            // previous scoped guard did not cover `cavity.run` either).
-
-            // Weak scaling: problem size scales with thread count
-            let resolution = 32 * num_threads; // Base 32x32 per thread
-            let problem_size = resolution * resolution;
-
-            let config = BenchmarkConfig {
-                resolution,
-                tolerance: 1e-6,
-                max_iterations: 1000,
-                reynolds_number: 100.0,
-                time_step: None,
-                parallel: false,
-            };
-
-            // Measure execution time and communication patterns
-            let start = Instant::now();
-            let _result = cavity.run(&config)?;
-            let exec_time = start.elapsed().as_secs_f64();
-
-            // Model communication overhead from measured timing patterns
-            let base_time_per_cell = exec_time / problem_size as f64;
-            let comm_overhead = if num_threads > 1 {
-                // Estimate communication overhead from timing breakdown
-                let serial_estimate = base_time_per_cell * problem_size as f64;
-                let measured_parallel = exec_time;
-                let ideal_parallel = serial_estimate / num_threads as f64;
-                measured_parallel.max(ideal_parallel) - ideal_parallel
-            } else {
-                0.0
-            };
-
-            scaling_data.push((num_threads, problem_size, exec_time));
-
-            tracing::info!(
-                "Threads: {num_threads}, Grid: {resolution}x{resolution}, Cells: {problem_size}, Time: {exec_time:.4}s, Comm overhead: {comm_overhead:.4}s"
-            );
-        }
-
-        self.analyzer.analyze_weak_scaling(&scaling_data)
-    }
-
-    /// Run comprehensive CFD scaling analysis
-    pub fn run_scaling_suite(&self) -> Result<Vec<(String, ScalingResult)>> {
-        tracing::info!("Running CFD Scaling Analysis Suite...");
-
-        let mut results = Vec::new();
-
-        // Solver scaling
-        match self.analyze_cfd_solver_scaling() {
-            Ok(result) => results.push(("CFD_Solver_Scaling".to_string(), result)),
-            Err(e) => tracing::warn!("Warning: CFD solver scaling analysis failed: {e}"),
-        }
-
-        // Grid scaling
-        match self.analyze_grid_scaling() {
-            Ok(result) => results.push(("CFD_Grid_Scaling".to_string(), result)),
-            Err(e) => tracing::warn!("Warning: CFD grid scaling analysis failed: {e}"),
-        }
-
-        Ok(results)
-    }
-}
-
-impl Default for CfdScalingAnalysis {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl std::fmt::Display for ScalingResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "Scaling Analysis Results")?;
@@ -627,19 +483,6 @@ mod tests {
 
         assert_eq!(result.scaling_type, ScalingType::Weak);
         assert!(result.metrics.avg_parallel_efficiency > 0.8); // Should be reasonably efficient
-    }
-
-    #[test]
-    fn test_cfd_scaling_analysis() {
-        let cfd_analyzer = CfdScalingAnalysis::new();
-        let results = cfd_analyzer.run_scaling_suite().expect("expected value");
-
-        assert!(!results.is_empty());
-        for (name, result) in results {
-            println!("{name}:\n{result}");
-            assert!(result.metrics.avg_parallel_efficiency >= 0.0);
-            assert!(result.metrics.avg_parallel_efficiency <= 15.0);
-        }
     }
 
     #[test]
