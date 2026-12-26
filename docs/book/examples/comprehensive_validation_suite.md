@@ -11,32 +11,38 @@
 
 ## What This Example Demonstrates
 
-A single end-to-end runner that solves 2D and 3D benchmarks of `cfd-validation`,
-compares each one with its reference and reports which of them passed.
+A single end-to-end runner that solves the benchmarks of the default suite of
+`cfd-validation`, compares each one with its reference and reports which of them passed:
 
-| Benchmark | Dimension | Solver | Reference |
-|---|---|---|---|
-| LidDrivenCavity | 2D | vorticity and stream function | centreline velocities of Ghia et al. (1982), Re = 100 |
-| BackwardFacingStep | 2D | SIMPLE on a staggered grid | reattachment length of Armaly et al. (1983), Re = 100 |
-| VenturiFlow3D | 3D | finite elements, Carreau-Yasuda blood | continuity and a one-dimensional pressure drop |
+| Benchmark | Solver | Reference |
+|---|---|---|
+| LidDrivenCavity | vorticity and stream function | centreline velocities of Ghia et al. (1982), Re = 100 |
+| BackwardFacingStep | SIMPLE on a staggered grid | reattachment length of Armaly et al. (1983), Re = 100 |
+
+Then it lists the benchmarks that are not in the suite, because no solver gives a correct
+solution for them yet:
+
+| Benchmark | Report | Why |
+|---|---|---|
+| FlowOverCylinder | not validated | the 2D immersed boundary method (#707) and the convection of the SIMPLE solver (#661) are wrong |
+| BifurcationFlow, TrifurcationFlow | not validated | the outlets of the 2D solver close with refinement (#650) |
+| VenturiFlow | not validated | the convection of the SIMPLE solver is wrong (#661) |
+| SerpentineFlow | not validated | the channel of the 2D solver is open at every bend (#700) |
+| BifurcationFlow3D | not validated | the solver finds no flow in the daughters and reports the configured pressure (#749) |
+| SerpentineFlow3D | not validated | the solver reports the configured pressure (#749) |
+| VenturiFlow3D | failed | the solver delivers 26% less flow than configured on this mesh |
 
 ## Key Code Snippet
 
 ```rust,ignore
-use cfd_validation::benchmarks::{
-    BackwardFacingStep, Benchmark, BenchmarkConfig, BenchmarkRunner, LidDrivenCavity,
-};
+use cfd_validation::benchmarks::{BenchmarkConfig, BenchmarkRunner};
 
-let benchmarks: Vec<Box<dyn Benchmark<f64>>> = vec![
-    Box::new(LidDrivenCavity::new(1.0, 1.0, 100.0)),
-    Box::new(BackwardFacingStep::new(1.0, 2.0, 3.0, 7.0, 1.0)),
-    // ... VenturiFlow3D ...
-];
-let report = BenchmarkRunner::validate_suite(&benchmarks, &BenchmarkConfig::default());
+let suite = BenchmarkRunner::default_suite::<f64>();
+let report = BenchmarkRunner::validate_suite(&suite, &BenchmarkConfig::default());
 
 for outcome in &report.outcomes {
-    let verdict = if outcome.passed { "PASSED" } else { "FAILED" };
-    println!("- {:<30} [{verdict}]", outcome.name);
+    // Passed, Failed or NotValidated
+    println!("- {:<30} [{:?}]", outcome.name, outcome.verdict);
 }
 println!("{}", report.summary);
 ```
@@ -48,12 +54,15 @@ A benchmark passes if its solution is converged and agrees with the reference:
 - **Cavity**: the root mean square deviation from Ghia's tables is at most 2% of the lid
   velocity on both centrelines. The convection of the solver is first order, so
   Re = 400 and 1000 need much finer grids than Re = 100.
-- **Backward-facing step**: the reattachment length is within 30% of the measured one.
-- **Venturi**: the outflow differs from the inflow by at most 10%, the peak velocity in
-  the throat is one to two times the mean velocity from continuity, and the pressure drop
-  is within 30% of that of Hagen and Poiseuille plus the acceleration. The mesh is coarse.
+- **Backward-facing step**: the reattachment length is within 30% of the measured one,
+  which is 2.84 ± 0.13 step heights.
+- **3D venturi**: the flow rate is the configured one and conserved, both within 1%. The
+  peak velocity in the throat is one to two times the mean velocity from continuity. The
+  pressure drop is that of a developed flow plus the acceleration, within the uncertainty
+  of this model, which is 9% here.
 
-A benchmark that cannot run or has no reference counts as failed, with the reason.
+A benchmark that is not implemented or has no reference is not validated. It is neither
+passed nor failed, and a report that contains one is not a success.
 
 ## Book Chapter
 
