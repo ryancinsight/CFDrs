@@ -1,14 +1,11 @@
-use crate::physics::turbulence::TurbulenceModel;
 use crate::scalar;
 use crate::solvers::ns_fvm::boundary::{BloodModel, BoundaryCondition};
 use crate::solvers::ns_fvm::config::SolveResult;
 use crate::solvers::ns_fvm::solver::NavierStokesSolver2D;
 use crate::solvers::ns_fvm::solver::types::InletProfile;
-use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::CfdScalar;
 use cfd_core::error::Error;
 use eunomia::{FloatElement, NumericElement};
-use leto::geometry::Vector2;
 
 impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
     /// Drive the SIMPLE loop to steady state.
@@ -55,6 +52,9 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
         let bc_outlet = BoundaryCondition::pressure_outlet(zero);
         let bc_wall_noslip = BoundaryCondition::wall_no_slip();
         let newtonian_blood = matches!(&self.blood, BloodModel::Newtonian(_));
+        if let Some(turbulence) = &mut self.turbulence {
+            turbulence.prepare(&self.grid, &self.field, u_inlet)?;
+        }
 
         for iteration in 0..self.config.max_iterations {
             self.solve_u_momentum(&bc_inlet, &bc_outlet, u_inlet)?;
@@ -73,56 +73,11 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
             // interferes with the pressure field while the flow is still
             // establishing (Versteeg & Malalasekera 2007, §11.9).
 
-            // Turbulence model update: solve k and omega transport equations
-            // and compute nu_t.  Only runs when turbulence is enabled and
-            // at the specified update interval.
-            if let Some(ref mut turb) = self.turbulence
-                && iteration % turb.update_interval == 0
-                && iteration > 10
-            {
-                // Build velocity vector from staggered u,v fields.
-                let nx = self.grid.nx;
-                let ny = self.grid.ny;
-                let zero: T = scalar::zero();
-                let mut velocity = vec![Vector2::new(zero, zero); nx * ny];
-                let half: T = <T as FloatElement>::from_f64(0.5);
-                for i in 0..nx {
-                    for j in 0..ny {
-                        let u_cc = (self.field.u[(i, j)] + self.field.u[(i + 1, j)]) * half;
-                        let v_cc = (self.field.v[(i, j)] + self.field.v[(i, j + 1)]) * half;
-                        velocity[j * nx + i] = Vector2::new(u_cc, v_cc);
-                    }
-                }
-                let mu_mol = self.field.mu[(0, 0)]; // reference molecular viscosity
-                let dt_pseudo: T = <T as FloatElement>::from_f64(1e-3);
-                let _ = turb.model.update(
-                    &mut turb.k,
-                    &mut turb.omega,
-                    &velocity,
-                    KinematicViscosity::from_base(mu_mol / self.density),
-                    dt_pseudo,
-                    self.grid.dx,
-                    self.grid.dy_at(0),
-                );
-                // Update nu_t field from k, omega and the strain-rate limiter.
-                for i in 0..nx {
-                    for j in 0..ny {
-                        let nu_t = turb
-                            .model
-                            .eddy_viscosity_at(
-                                &turb.k,
-                                &turb.omega,
-                                &velocity,
-                                i,
-                                j,
-                                self.grid.dx,
-                                self.grid.dy_at(0),
-                            )
-                            .into_base();
-                        self.field.nu_t[(i, j)] = if nu_t > zero { nu_t } else { zero };
-                    }
-                }
-            }
+            // One sweep of the k and omega transport equations, and nu_t from them.
+            let turbulence_change = match &mut self.turbulence {
+                Some(turbulence) => turbulence.update(&self.grid, &mut self.field, self.density)?,
+                None => zero,
+            };
 
             // Update viscosity with under-relaxation (alpha_mu) to prevent
             // oscillation in non-Newtonian SIMPLE iterations.
@@ -132,7 +87,9 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
             }
 
             let (res_cont, res_cont_l1, res_max) = self.compute_residuals_inner();
-            last_residual = res_cont.max_scalar(res_cont_l1);
+            last_residual = res_cont
+                .max_scalar(res_cont_l1)
+                .max_scalar(turbulence_change);
 
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let mut max_u: T = scalar::zero();
@@ -171,6 +128,7 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
                     max_u = <T as NumericElement>::to_f64(max_u),
                     max_v = <T as NumericElement>::to_f64(max_v),
                     max_p = <T as NumericElement>::to_f64(max_p),
+                    turbulence_change = <T as NumericElement>::to_f64(turbulence_change),
                     "SIMPLE residuals"
                 );
             }

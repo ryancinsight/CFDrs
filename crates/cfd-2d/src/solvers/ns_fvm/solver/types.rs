@@ -4,6 +4,7 @@ use crate::solvers::ns_fvm::boundary::BloodModel;
 use crate::solvers::ns_fvm::config::SIMPLEConfig;
 use crate::solvers::ns_fvm::field::FlowField2D;
 use crate::solvers::ns_fvm::grid::StaggeredGrid2D;
+use crate::solvers::ns_fvm::solver::turbulence::TurbulenceCoupling;
 use cfd_core::CfdScalar;
 use eunomia::FloatElement;
 
@@ -93,18 +94,6 @@ pub struct NavierStokesSolver2D<T: CfdScalar + Copy + FloatElement> {
     pub(super) turbulence: Option<TurbulenceCoupling<T>>,
 }
 
-/// Turbulence model coupling state for the SIMPLE solver.
-pub(super) struct TurbulenceCoupling<T: CfdScalar + Copy> {
-    /// k-omega SST model.
-    pub(super) model: crate::physics::turbulence::k_omega_sst::KOmegaSSTModel<T>,
-    /// Turbulent kinetic energy at cell centers \[nx]\[ny].
-    pub(super) k: Vec<T>,
-    /// Specific dissipation rate at cell centers \[nx]\[ny].
-    pub(super) omega: Vec<T>,
-    /// Update interval (every N SIMPLE iterations).
-    pub(super) update_interval: usize,
-}
-
 impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
     /// Create a new solver.
     ///
@@ -168,25 +157,21 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
 
     /// Enable k-omega SST turbulence modeling for high-Re flows.
     ///
-    /// When enabled, the solver computes turbulent viscosity nu_t at
-    /// each iteration and adds it to the molecular viscosity in the
-    /// momentum equation.  This is needed for venturi throat flows
-    /// at Re > 2000 where the laminar assumption breaks down.
+    /// Each iteration of the solver then advances `k` and `ω` by one sweep and adds the
+    /// eddy viscosity `ν_t` to the molecular viscosity in the momentum equation. The
+    /// solve is converged when the turbulence fields are as well. This is needed for
+    /// venturi throat flows at Re > 2000 where the laminar assumption breaks down.
+    ///
+    /// The model integrates to the wall and has no wall functions, so the first cell
+    /// centre should be at `y⁺ ≈ 1`. The inlet has a turbulence intensity of 1% and a
+    /// length scale of 7% of the channel height.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the grid geometry is invalid.
     pub fn enable_turbulence(&mut self) {
-        let nx = self.grid.nx;
-        let ny = self.grid.ny;
-        let size = nx * ny;
-        // Initial k and omega from free-stream turbulence intensity ~1%.
-        let u_ref: T = <T as FloatElement>::from_f64(0.1);
-        let ti: T = <T as FloatElement>::from_f64(0.01);
-        let k_init = <T as FloatElement>::from_f64(1.5) * (u_ref * ti) * (u_ref * ti);
-        let omega_init = k_init / <T as FloatElement>::from_f64(0.001);
-        self.turbulence = Some(TurbulenceCoupling {
-            model: crate::physics::turbulence::k_omega_sst::KOmegaSSTModel::new(nx, ny),
-            k: vec![k_init; size],
-            omega: vec![omega_init; size],
-            update_interval: 5,
-        });
+        let coupling = TurbulenceCoupling::try_new(&self.grid);
+        self.turbulence = Some(coupling.expect("invalid SIMPLE grid"));
     }
 
     /// Initialise viscosity field from the blood model's apparent viscosity at
