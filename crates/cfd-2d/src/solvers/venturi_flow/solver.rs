@@ -221,17 +221,10 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         let nx = self.solver.grid.nx;
         let ny = self.solver.grid.ny;
 
-        // Average inlet velocity from the first internal u-faces — zero-alloc fold.
-        let (u_sum_in, count_inlet) = (0..ny)
-            .filter(|&j| self.solver.field.mask[(0, j)])
-            .fold((scalar::zero::<T>(), 0usize), |(s, n), j| {
-                (s + self.solver.field.u[(1, j)], n + 1)
-            });
-        let u_inlet_sim = if count_inlet > 0 {
-            u_sum_in / scalar::from_usize::<T>(count_inlet)
-        } else {
-            scalar::zero::<T>()
-        };
+        // Average inlet velocity from the first internal u-faces
+        let u_inlet_sim = self
+            .section_mean(0, |j| self.solver.field.u[(1, j)])
+            .unwrap_or_else(scalar::zero);
 
         // Area-averaged throat velocity: find the column at the throat midpoint
         // and evaluate throat metrics only on that section.
@@ -258,17 +251,10 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         }
         let (u_throat, p_throat, u_throat_mean) = self.sample_throat_section(i_throat, ny)?;
 
-        // Average outlet pressure from the last fluid column — zero-alloc fold.
-        let (p_sum_out, count_outlet) = (0..ny)
-            .filter(|&j| self.solver.field.mask[(nx - 1, j)])
-            .fold((scalar::zero::<T>(), 0usize), |(s, n), j| {
-                (s + self.solver.field.p[(nx - 1, j)], n + 1)
-            });
-        let p_outlet = if count_outlet > 0 {
-            p_sum_out / scalar::from_usize::<T>(count_outlet)
-        } else {
-            scalar::zero::<T>()
-        };
+        // Average outlet pressure from the last fluid column
+        let p_outlet = self
+            .section_mean(nx - 1, |j| self.solver.field.p[(nx - 1, j)])
+            .unwrap_or_else(scalar::zero);
 
         let p_inlet = self.solver.field.p[(0, ny / 2)]; // Reference inlet pressure
 
@@ -302,33 +288,34 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         })
     }
 
-    fn sample_throat_section(&self, i_throat: usize, ny: usize) -> CfdResult<(T, T, T)> {
-        let mut count_throat = 0usize;
-        let mut u_sum_throat = scalar::zero::<T>();
-        let mut u_peak_throat = scalar::zero::<T>();
-        let mut p_at_peak_throat = scalar::zero::<T>();
-
-        for j in 0..ny {
-            if !self.solver.field.mask[(i_throat, j)] {
-                continue;
-            }
-
-            let u = self.solver.field.u[(i_throat, j)];
-            if count_throat == 0 || u > u_peak_throat {
-                u_peak_throat = u;
-                p_at_peak_throat = self.solver.field.p[(i_throat, j)];
-            }
-            u_sum_throat += u;
-            count_throat += 1;
+    /// Mean of `value(j)` over the fluid cells of column `i`, weighted with the heights of
+    /// the rows. Nothing if the column has no fluid cell.
+    fn section_mean(&self, i: usize, value: impl Fn(usize) -> T) -> Option<T> {
+        let (grid, field) = (&self.solver.grid, &self.solver.field);
+        let (mut sum, mut height) = (scalar::zero::<T>(), scalar::zero::<T>());
+        for j in (0..grid.ny).filter(|&j| field.mask[(i, j)]) {
+            sum += value(j) * grid.dy_at(j);
+            height += grid.dy_at(j);
         }
+        (height > scalar::zero()).then(|| sum / height)
+    }
 
-        if count_throat == 0 {
+    fn sample_throat_section(&self, i_throat: usize, ny: usize) -> CfdResult<(T, T, T)> {
+        let u = |j: usize| self.solver.field.u[(i_throat, j)];
+        let Some(u_throat_mean) = self.section_mean(i_throat, u) else {
             return Err(Error::InvalidConfiguration(
                 "Venturi throat midpoint column contains no fluid cells; refine ny or explicitly opt into stretched clustering before sampling throat metrics".to_string(),
             ));
-        }
+        };
 
-        let u_throat_mean = u_sum_throat / scalar::from_usize::<T>(count_throat);
+        let mut peak: Option<(T, T)> = None;
+        for j in (0..ny).filter(|&j| self.solver.field.mask[(i_throat, j)]) {
+            if peak.is_none_or(|(u_peak, _)| u(j) > u_peak) {
+                peak = Some((u(j), self.solver.field.p[(i_throat, j)]));
+            }
+        }
+        let (u_peak_throat, p_at_peak_throat) =
+            peak.expect("invariant: the section contains a fluid cell");
         Ok((u_peak_throat, p_at_peak_throat, u_throat_mean))
     }
 }
@@ -474,6 +461,14 @@ mod tests {
         for column in [throat, grid.nx] {
             assert_relative_eq!(flux(column) / inlet, 1.0, epsilon = 1e-4);
         }
+        // The means of the solution are the fluxes over the open height. The rows differ in
+        // height by a factor of 3.
+        let open: f64 = (0..grid.ny)
+            .filter(|&j| field.mask[(throat, j)])
+            .map(|j| grid.dy_at(j))
+            .sum();
+        assert_relative_eq!(solution.u_throat_mean * open / inlet, 1.0, epsilon = 1e-4);
+        assert_relative_eq!(solution.u_inlet / velocity, 1.0, epsilon = 1e-4);
 
         let largest = field.nu_t.iter().fold(0.0_f64, |a, &b| a.max(b));
         assert!(
