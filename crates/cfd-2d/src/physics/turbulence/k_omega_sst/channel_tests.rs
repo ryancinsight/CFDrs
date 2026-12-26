@@ -105,7 +105,7 @@ fn channel_profile_matches_an_independent_solution_and_the_log_law() {
             &NoConvection,
             &grid,
             kinematic,
-            wall_distance,
+            |node| 1.0 / wall_distance(node),
         );
         for j in 1..ny - 1 {
             for side in [j * nx, j * nx + 2] {

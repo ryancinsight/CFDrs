@@ -74,12 +74,14 @@ pub fn turbulent_diffusivity<T: RealField>(
     epsilon: T,
     stress: [T; 3],
 ) -> [T; 3] {
-    if k > T::ZERO && epsilon > T::ZERO {
-        let scale = coefficient * k / epsilon;
-        stress.map(|stress| scale * stress)
+    let quotient = coefficient * k / epsilon;
+    // A value that is not a number stays one.
+    let scale = if k <= T::ZERO || epsilon <= T::ZERO {
+        T::ZERO
     } else {
-        [T::ZERO; 3]
-    }
+        quotient
+    };
+    stress.map(|stress| scale * stress)
 }
 
 #[cfg(test)]

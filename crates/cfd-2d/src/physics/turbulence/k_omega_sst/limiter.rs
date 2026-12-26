@@ -23,6 +23,7 @@
 //!   Experience with the SST Turbulence Model", *Turbulence, Heat and Mass
 //!   Transfer* 4:625-632.
 
+use crate::physics::turbulence::scalar_transport::smaller;
 use eunomia::RealField;
 
 /// Production limit as a multiple of the dissipation rate.
@@ -40,5 +41,5 @@ pub(super) const PRODUCTION_LIMIT: f64 = 10.0;
 #[inline]
 #[must_use]
 pub fn limit_production<T: RealField>(p_k: T, k: T, omega: T, beta_star: T) -> T {
-    p_k.min_scalar(T::from_f64(PRODUCTION_LIMIT) * beta_star * k * omega)
+    smaller(p_k, T::from_f64(PRODUCTION_LIMIT) * beta_star * k * omega)
 }

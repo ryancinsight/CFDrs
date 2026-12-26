@@ -160,6 +160,9 @@
     error for a spacing, time step or field that is not finite, and for more
     than a million sub-steps. `KEpsilonModel::update` has rejected a spacing
     that is not positive and finite since #837.
+  - The search for a stable sub-step evaluates the diffusivity alone, and the
+    closures of SST, realizable k-ε and Spalart-Allmaras compile to vector
+    instructions. An SST step takes 0.6 of the former time.
 
 - [patch] `SpalartAllmaras` is the model of Spalart & Allmaras (1994) without
   the trip term, with the limiter of `S̃` from Allmaras, Johnson & Spalart (2012)
@@ -187,8 +190,11 @@
   - Errors of the turbulence model reach the caller of `solve`, and a solve is
     converged only when `k` and `ω` are steady as well.
   - `VenturiSolver2D::enable_high_re_mode` closes the faces of solid cells in the
-    pressure correction. The two corrections of this mode diverged without it, also
-    in laminar flow.
+    pressure correction. The mode diverged without it, also in laminar flow. It
+    converges on coarse grids now, but not in general: on 48 × 32 cells the residual
+    stalls between 5e-5 and 9e-2, and the flux through the outlet of a Casson fluid at
+    a Reynolds number of 6000 was as low as half of that at the inlet. With
+    `converged = false` the throat values of `VenturiFlowSolution` are not usable.
 
 - [patch] The momentum equations of `NavierStokesSolver2D` take the viscosity at
   the cell face. They used one value for all faces of a control volume and lost

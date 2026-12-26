@@ -26,7 +26,7 @@ use super::super::tensor::ReynoldsStressTensor;
 use crate::physics::turbulence::constants::{C1_EPSILON, C2_EPSILON, EPSILON_MIN, K_MIN};
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, FaceVelocity, Grid, Rows, ScalarTransport, SubSteps, UniformAxis,
-    largest, rate_bound,
+    admissible_diffusivity, everywhere, larger, largest, smaller,
 };
 use cfd_core::error::{Error, Result};
 use eunomia::{NumericElement, RealField};
@@ -230,10 +230,12 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             velocity,
             grid,
         };
-        let count = self.nx * self.ny;
-        let [across, along] = largest(count, |node| {
-            velocity.map(|component| <T as NumericElement>::abs(component[node]))
-        });
+        let fastest = |component: &[T]| {
+            let [fastest] = largest(component, |&value| [<T as NumericElement>::abs(value)]);
+            fastest
+        };
+        // The first axis of the kernel is y.
+        let fastest = [fastest(velocity[1]), fastest(velocity[0])];
         let floor = [
             T::ZERO,
             <T as NumericElement>::MIN_VALUE,
@@ -242,28 +244,24 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             Self::c(EPSILON_MIN),
         ];
 
+        let (half, scale) = (Self::c(0.5), Self::c(3.0 * STRESS_TRANSPORT));
         let mut steps = SubSteps::try_new(dt)?;
         project_onto_schwarz_interval(fields);
         loop {
-            // C_ε < C_s, so the stresses limit the step. The off-diagonal diffusivity is
-            // at most the geometric mean of the diagonal ones, and its part of the
-            // transport rate at most twice theirs.
-            let [xx, _, yy, zz, epsilon] = &*fields;
-            let diffusivity = largest(count, |node| {
-                let stress = [xx[node], T::ZERO, yy[node]];
-                let k = Self::c(0.5) * (xx[node] + yy[node] + zz[node]);
-                let [xx, _, yy] =
-                    turbulent_diffusivity(Self::c(STRESS_TRANSPORT), k, epsilon[node], stress);
-                [yy, xx].map(|diffusivity| Self::c(3.0) * diffusivity)
-            });
-            let step = steps.next(rate_bound(grid, [along, across], diffusivity), || {
-                transport.largest_rate::<0, _, _, _>(
-                    fields.each_ref().map(|field| &**field),
-                    grid,
-                    &flow,
-                    &mut closure,
-                )
-            })?;
+            // The off-diagonal diffusivity is at most the geometric mean of the diagonal
+            // ones, and its part of the transport rate at most twice theirs.
+            let [xx, xy, yy, zz, epsilon] = fields.each_ref().map(|field| &**field);
+            let step = steps.next(
+                |dt| {
+                    let limit = admissible_diffusivity(grid, fastest, dt);
+                    everywhere([xx, xy, yy, zz, epsilon], |[xx, xy, yy, zz, epsilon]| {
+                        let k = half * (xx + yy + zz);
+                        (scale * k * larger(xx, yy) <= limit * epsilon)
+                            & <T as NumericElement>::is_finite(xy)
+                    })
+                },
+                || transport.largest_rate([xx, xy, yy, zz, epsilon], grid, &flow, &mut closure),
+            )?;
             transport.advance(fields, grid, &flow, &step, floor, &mut closure);
 
             for field in fields.iter_mut() {
@@ -373,7 +371,8 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
 fn project_onto_schwarz_interval<T: RealField>([xx, xy, yy, _, _]: &mut [&mut [T]; 5]) {
     for ((xy, &xx), &yy) in xy.iter_mut().zip(xx.iter()).zip(yy.iter()) {
         let bound = <T as NumericElement>::sqrt(xx * yy);
-        *xy = xy.max_scalar(-bound).min_scalar(bound);
+        // A value that is not a number stays one.
+        *xy = smaller(bound, larger(-bound, *xy));
     }
 }
 
@@ -387,28 +386,48 @@ struct StressClosure<'a, T: RealField + Copy, X, Y> {
 impl<T: RealField + Copy, X: Axis<T>, Y: Axis<T>> Closure<T, 5> for StressClosure<'_, T, X, Y> {
     const TENSOR: bool = true;
 
+    /// Diffusivity of the stresses. That of `ε` is lower because `C_ε < C_s`.
+    fn limiting_diffusivity(&mut self, i: usize, fields: [&[T]; 5], row: &mut Coefficients<T>) {
+        let ny = self.grid.x.nodes();
+        let (half, coefficient) = (T::from_f64(0.5), T::from_f64(STRESS_TRANSPORT));
+        let [xx, xy, yy, zz, epsilon] = fields.map(|field| &field[i * ny..][..ny]);
+        // The rows of the kernel run along y.
+        let along = &mut row.diffusivity[..ny];
+        let across = &mut row.diffusivity_across[..ny];
+        let cross = &mut row.diffusivity_cross[..ny];
+        for j in 0..ny {
+            [across[j], cross[j], along[j]] = turbulent_diffusivity(
+                coefficient,
+                half * (xx[j] + yy[j] + zz[j]),
+                epsilon[j],
+                [xx[j], xy[j], yy[j]],
+            );
+        }
+    }
+
     fn evaluate(&mut self, i: usize, fields: [&[T]; 5], rows: &mut [Coefficients<T>; 5]) {
         let (ny, nx) = (self.grid.x.nodes(), self.grid.y.nodes());
         let half = T::from_f64(0.5);
         let [xx, xy, yy, zz, epsilon] = fields.map(|field| &field[i * ny..][..ny]);
         let energy = |j: usize| half * (xx[j] + yy[j] + zz[j]);
 
-        for (n, row) in rows.iter_mut().enumerate() {
-            let coefficient = T::from_f64(if n == 4 {
-                DISSIPATION_TRANSPORT
+        // The four stresses have the same diffusivity, and ε has a fixed share of it.
+        let (first, others) = rows.split_first_mut().expect("invariant: five scalars");
+        self.limiting_diffusivity(i, fields, first);
+        for (n, row) in others.iter_mut().enumerate() {
+            let share = T::from_f64(if n == 3 {
+                DISSIPATION_TRANSPORT / STRESS_TRANSPORT
             } else {
-                STRESS_TRANSPORT
+                1.0
             });
-            let along = &mut row.diffusivity[..ny];
-            let across = &mut row.diffusivity_across[..ny];
-            let cross = &mut row.diffusivity_cross[..ny];
-            for j in 0..ny {
-                [across[j], cross[j], along[j]] = turbulent_diffusivity(
-                    coefficient,
-                    energy(j),
-                    epsilon[j],
-                    [xx[j], xy[j], yy[j]],
-                );
+            for (component, of_stress) in [
+                (&mut row.diffusivity, &first.diffusivity),
+                (&mut row.diffusivity_across, &first.diffusivity_across),
+                (&mut row.diffusivity_cross, &first.diffusivity_cross),
+            ] {
+                for (component, &of_stress) in component.iter_mut().zip(of_stress) {
+                    *component = share * of_stress;
+                }
             }
         }
         if i == 0 || i + 1 == nx {

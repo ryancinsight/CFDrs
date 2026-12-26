@@ -8,7 +8,7 @@ use super::{
 use crate::physics::turbulence::boundary_conditions::{
     TurbulenceBoundaryCondition, TurbulenceBoundaryManager,
 };
-use crate::physics::turbulence::scalar_transport::ScalarTransport;
+use crate::physics::turbulence::scalar_transport::{ScalarTransport, larger, smaller};
 use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
 use cfd_core::error::{Error, Result};
 use eunomia::{FloatElement, NumericElement, RealField};
@@ -201,13 +201,17 @@ impl<T: RealField> SpalartAllmaras<T> {
         let distance = wall_distance.max_scalar(T::from_f64(EPSILON_MIN));
         let s_bar = nu_tilde * fv2 / (self.kappa_sq * distance * distance);
 
-        if s_bar >= -self.cv2 * vorticity {
-            vorticity + s_bar
-        } else {
-            let numerator = self.cv2 * self.cv2 * vorticity + self.cv3 * s_bar;
-            let denominator = (self.cv3 - self.cv2 - self.cv2) * vorticity - s_bar;
-            vorticity + vorticity * numerator / denominator
-        }
+        // Both branches are evaluated, which lets a loop over nodes use vector
+        // instructions. The quotient is not used where its denominator can vanish.
+        let numerator = self.cv2 * self.cv2 * vorticity + self.cv3 * s_bar;
+        let denominator = (self.cv3 - self.cv2 - self.cv2) * vorticity - s_bar;
+        let limited = vorticity * numerator / denominator;
+        vorticity
+            + if s_bar >= -self.cv2 * vorticity {
+                s_bar
+            } else {
+                limited
+            }
     }
 
     /// Calculate production term
@@ -227,8 +231,9 @@ impl<T: RealField> SpalartAllmaras<T> {
         let denominator = s_tilde * self.kappa_sq * wall_distance * wall_distance;
         // S̃ = 0 without vorticity, where r is at its limit.
         let limit = T::from_f64(R_LIMIT);
+        let ratio = nu_tilde / denominator;
         let r = if nu_tilde < limit * denominator {
-            nu_tilde / denominator
+            ratio
         } else {
             limit
         };
@@ -242,11 +247,7 @@ impl<T: RealField> SpalartAllmaras<T> {
         // With q = min(g/Cw3, Cw3/g) this is
         // fw = min(g, Cw3) (1 + Cw3⁻⁶)^(1/6) (1 + q⁶)^(-1/6),
         // where the last root has an argument between 1 and 2.
-        let (small, large) = if g < self.cw3 {
-            (g, self.cw3)
-        } else {
-            (self.cw3, g)
-        };
+        let (small, large) = (smaller(g, self.cw3), larger(self.cw3, g));
         let argument = T::ONE + sixth_power(small / large);
         small * self.fw_scale * inverse_sixth_root(argument)
     }
