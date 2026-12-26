@@ -212,6 +212,22 @@
     the relative difference between the volume fluxes through the outlet and the inlet.
     `energy_dissipation` changes with `u_outlet`.
 
+- [patch] `NavierStokesSolver2D` divides the mass imbalance by the mass flow through the
+  inlet before it compares it with `SIMPLEConfig::tolerance` (#674). It compared a value
+  in kg/(m·s), so slow flows counted as converged before they were solved: a venturi of
+  200 µm width stopped after one iteration at 1 mm/s, with no flow in the throat. A
+  converged solution now also has the flow of the inlet in every section, within 1% on
+  every grid.
+  - This applies to the venturi, bifurcation, n-furcation, cross-junction, serpentine and
+    backward-step solvers and to channel networks. `residual` and `final_residual` have no
+    unit now. Without inflow the residual is the imbalance, as before.
+  - Slow flows take more iterations: bifurcations at 5 mm/s take 2.5 to 4.4 times as many, and
+    their flow error falls from 2 to 10% to at most 0.1%. An inflow of more than
+    1 kg/(m·s) can take fewer.
+  - `SIMPLEConfig::tolerance` was documented as a tolerance on the velocity residual. The
+    residual of the momentum equations is not tested, and the pressure can still change
+    after continuity has converged.
+
 - [patch] The momentum equations of `NavierStokesSolver2D` take the viscosity at
   the cell face. They used one value for all faces of a control volume and lost
   `∇μ·∇u`, so a turbulent channel had a nearly parabolic profile. Results change
@@ -261,15 +277,15 @@
   side of the grid. The default is a wall on all four sides, as before. `SA_CV3` is
   the second constant of the `S̃` limiter (#812, #818).
 
-- [major] `VenturiFlowSolution` in `cfd-2d` has the new field `mass_conservation_error`,
-  the difference between the volume fluxes through the outlet and the inlet, divided by
-  the flux through the inlet. A literal of the structure needs it.
-
 - [minor] `ReynoldsStressTensor::zz`, `production::production_tensor` and
   `diffusion::turbulent_diffusivity` in the `reynolds_stress` module of `cfd-2d`
   (#751, #820).
 
 ### Breaking
+
+- [major] `VenturiFlowSolution` in `cfd-2d` has the new field `mass_conservation_error`,
+  the difference between the volume fluxes through the outlet and the inlet, divided by
+  the flux through the inlet. A literal of the structure needs it.
 
 - [major] Every viscosity in the `cfd-2d` trait `TurbulenceModel` is an Aequitas
   `KinematicViscosity`, and the density argument is gone from
