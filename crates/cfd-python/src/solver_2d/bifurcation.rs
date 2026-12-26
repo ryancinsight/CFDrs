@@ -3,12 +3,15 @@
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
+use cfd_2d::solvers::ns_fvm::{BloodModel, SIMPLEConfig};
 use cfd_core::physics::fluid::blood::{CarreauYasudaBlood, CassonBlood};
-use cfd_validation::benchmarks::{Benchmark, BenchmarkConfig, TrifurcationFlow};
 
 // ── Trifurcation Solver ──────────────────────────────────────────────────────
 
-/// 2D Trifurcation flow solver
+/// 2D flow solver for a parent channel with three daughter branches.
+///
+/// The daughters are 1.5 times as long as the parent. Their width follows Murray's law,
+/// `w_p^3 = 3 w_d^3`, and the outer ones enclose `angle` with the parent.
 #[pyclass(name = "TrifurcationSolver2D", skip_from_py_object)]
 pub struct PyTrifurcationSolver2D {
     #[pyo3(get)]
@@ -18,7 +21,7 @@ pub struct PyTrifurcationSolver2D {
     /// Channel length in metres.
     pub length: f64,
     #[pyo3(get)]
-    /// Branch angle in radians.
+    /// Angle between the parent and an outer daughter in radians.
     pub angle: f64,
     #[pyo3(get)]
     /// Grid cell count along the channel.
@@ -38,23 +41,65 @@ impl PyTrifurcationSolver2D {
         }
     }
 
-    /// Solve 2D trifurcation simulation
-    fn solve(&self, _flow_rate: f64, _blood_type: &str) -> PyResult<PyTrifurcationResult2D> {
-        let bench = TrifurcationFlow::new(self.width, self.length, self.angle);
-        let config = BenchmarkConfig {
-            resolution: self.nx,
-            max_iterations: 100,
-            ..Default::default()
-        };
+    /// Solve the flow with the Navier-Stokes solver on a masked Cartesian grid.
+    ///
+    /// `flow_rate` is the flow through the parent per unit depth in m²/s. `blood_type` is
+    /// "casson", "carreau_yasuda" or anything else for a Newtonian fluid.
+    fn solve(&self, flow_rate: f64, blood_type: &str) -> PyResult<PyTrifurcationResult2D> {
+        use cfd_2d::solvers::n_furcation_flow::{NFurcationGeometry, NFurcationSolver2D};
 
-        let result = bench
-            .run(&config)
-            .map_err(|e| PyRuntimeError::new_err(format!("Benchmark error: {e}")))?;
+        let geometry = NFurcationGeometry::new_symmetric(
+            self.width,
+            self.length,
+            self.width / 3.0_f64.cbrt(),
+            1.5 * self.length,
+            3,
+            2.0 * self.angle,
+        );
+        let [x_min, x_max, y_min, y_max] = geometry.bounding_box();
+        let ny = (self.nx as f64 * (y_max - y_min) / (x_max - x_min)).ceil() as usize;
+        let density = cfd_core::physics::fluid::blood::constants::BLOOD_DENSITY.into_base();
+        let mut solver = NFurcationSolver2D::new(
+            geometry,
+            blood_model(blood_type),
+            density,
+            self.nx,
+            ny,
+            branching_config(),
+        );
 
+        let start = std::time::Instant::now();
+        let solution = solver
+            .solve(flow_rate / self.width)
+            .map_err(|e| PyRuntimeError::new_err(format!("Trifurcation solver error: {e}")))?;
         Ok(PyTrifurcationResult2D {
-            execution_time: result.execution_time,
-            mass_conservation_error: result.convergence.last().copied().unwrap_or(0.0),
+            execution_time: start.elapsed().as_secs_f64(),
+            q_parent: solution.q_parent,
+            q_out: solution.q_total_out,
+            mass_conservation_error: solution.mass_balance_error,
         })
+    }
+}
+
+/// Rheology called `blood_type`
+fn blood_model(blood_type: &str) -> BloodModel<f64> {
+    match blood_type {
+        "casson" => BloodModel::Casson(CassonBlood::normal_blood()),
+        "carreau_yasuda" => BloodModel::CarreauYasuda(CarreauYasudaBlood::normal_blood()),
+        _ => BloodModel::Newtonian(
+            cfd_core::physics::fluid::blood::constants::INFINITE_SHEAR_VISCOSITY.into_base(),
+        ),
+    }
+}
+
+/// Settings of the Navier-Stokes solver for branching channels
+fn branching_config() -> SIMPLEConfig<f64> {
+    SIMPLEConfig {
+        max_iterations: 5000,
+        tolerance: 1e-5,
+        alpha_u: 0.5,
+        alpha_p: 0.2,
+        ..SIMPLEConfig::default()
     }
 }
 
@@ -66,7 +111,14 @@ pub struct PyTrifurcationResult2D {
     /// Wall-clock solve time in seconds.
     pub execution_time: f64,
     #[pyo3(get)]
-    /// Relative mass-conservation residual (dimensionless).
+    /// Flow through the parent per unit depth in m²/s.
+    pub q_parent: f64,
+    #[pyo3(get)]
+    /// Flow out of the daughters per unit depth in m²/s.
+    pub q_out: f64,
+    #[pyo3(get)]
+    /// Difference between the flows into the parent and out of the daughters, divided by the
+    /// flow into the parent.
     pub mass_conservation_error: f64,
 }
 
@@ -147,7 +199,6 @@ impl PyBifurcationSolver2D {
     /// Solve 2D bifurcation flow.
     fn solve(&self, inlet_velocity: f64, blood_type: &str) -> PyResult<PyBifurcationResult2D> {
         use cfd_2d::solvers::bifurcation_flow::{BifurcationGeometry, BifurcationSolver2D};
-        use cfd_2d::solvers::ns_fvm::{BloodModel, SIMPLEConfig};
 
         let geom = BifurcationGeometry::new_symmetric(
             self.parent_width,
@@ -157,22 +208,15 @@ impl PyBifurcationSolver2D {
             self.angle,
         );
 
-        let blood = match blood_type {
-            "casson" => BloodModel::Casson(CassonBlood::normal_blood()),
-            "carreau_yasuda" => BloodModel::CarreauYasuda(CarreauYasudaBlood::normal_blood()),
-            _ => BloodModel::Newtonian(
-                cfd_core::physics::fluid::blood::constants::INFINITE_SHEAR_VISCOSITY.into_base(),
-            ),
-        };
-
         let density = cfd_core::physics::fluid::blood::constants::BLOOD_DENSITY.into_base();
-        let mut config = SIMPLEConfig::default();
-        config.max_iterations = 5000;
-        config.tolerance = 1e-5;
-        config.alpha_u = 0.5;
-        config.alpha_p = 0.2;
-
-        let mut solver = BifurcationSolver2D::new(geom, blood, density, self.nx, self.ny, config);
+        let mut solver = BifurcationSolver2D::new(
+            geom,
+            blood_model(blood_type),
+            density,
+            self.nx,
+            self.ny,
+            branching_config(),
+        );
 
         let sol = solver
             .solve(inlet_velocity)
