@@ -5,6 +5,7 @@
 use super::manager::{TurbulenceBoundaryCondition, TurbulenceBoundaryManager};
 use crate::physics::turbulence::constants::{C_MU, EPSILON_MIN};
 use crate::physics::turbulence::k_omega_sst::wall_specific_dissipation;
+use crate::physics::turbulence::scalar_transport::larger;
 use crate::physics::turbulence::wall_functions::WallFunction;
 use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::RealField;
@@ -47,9 +48,10 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
                     )
                 };
                 k[idx] = wall_treatment.wall_k(u_tau, c_mu);
-                epsilon[idx] = wall_treatment
-                    .wall_epsilon(u_tau, side.centre_distance)
-                    .max_scalar(eps_min);
+                epsilon[idx] = larger(
+                    eps_min,
+                    wall_treatment.wall_epsilon(u_tau, side.centre_distance),
+                );
             }
         }
     }

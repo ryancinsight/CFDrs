@@ -199,11 +199,13 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
     /// values are not usable: they belong to one iteration of an oscillating state that
     /// does not satisfy continuity. This is common in this mode. A venturi with a throat of
     /// 0.35 times the inlet width converges for a Newtonian fluid at a Reynolds number of
-    /// 6000 on 24 × 16 cells. On 48 × 32 cells the residual stays between `5e-5` and `9e-2`
-    /// at Reynolds numbers of 300 to 6000, and the flux through the outlet of a Casson fluid
-    /// was as low as half of that at the inlet after 3000 iterations. Too few pressure
-    /// sweeps still lead to divergence, for example `pressure_sweep_cap = Some(40)` on
-    /// 96 × 32 cells.
+    /// 6000 on 24 × 16 cells. The same grid is no guarantee at a neighbouring one: with a
+    /// tolerance of `1e-5`, most cases between 5000 and 9000 converge, the residual stalls
+    /// between `1.5e-5` and `1.3e-3` at 7000 to 7800, and the solver diverges at 8000. On
+    /// 48 × 32 cells the residual stays between `5e-5` and `9e-2` at Reynolds numbers of 300
+    /// to 6000, and the flux through the outlet of a Casson fluid was as low as half of that
+    /// at the inlet after 3000 iterations. Too few pressure sweeps still lead to divergence,
+    /// for example `pressure_sweep_cap = Some(40)` on 96 × 32 cells.
     pub fn enable_high_re_mode(&mut self) {
         self.solver.enable_turbulence();
         self.solver.enforce_no_penetration_at_masked_faces();
@@ -251,6 +253,11 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
         }
         let (u_throat, p_throat, u_throat_mean) = self.sample_throat_section(i_throat, ny)?;
 
+        // Average outlet velocity from the faces on the outlet
+        let u_outlet = self
+            .section_mean(nx - 1, |j| self.solver.field.u[(nx, j)])
+            .unwrap_or_else(scalar::zero);
+
         // Average outlet pressure from the last fluid column
         let p_outlet = self
             .section_mean(nx - 1, |j| self.solver.field.p[(nx - 1, j)])
@@ -276,7 +283,7 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
             u_throat,
             u_throat_mean,
             p_throat,
-            u_outlet: u_inlet_sim, // Assumes symmetric inlet/outlet
+            u_outlet,
             p_outlet,
             dp_throat,
             dp_recovery,
@@ -285,19 +292,39 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
             converged: solve_result.converged,
             iterations: solve_result.iterations,
             final_residual: solve_result.residual,
+            mass_conservation_error: self.mass_conservation_error(),
         })
+    }
+
+    /// See [`VenturiFlowSolution::mass_conservation_error`].
+    fn mass_conservation_error(&self) -> T {
+        let (nx, u) = (self.solver.grid.nx, &self.solver.field.u);
+        let [inlet, outlet] = [(0, 0), (nx - 1, nx)]
+            .map(|(column, face)| self.section_integral(column, |j| u[(face, j)])[0]);
+        let difference = <T as NumericElement>::abs(outlet - inlet);
+        if difference > scalar::zero() {
+            difference / <T as NumericElement>::abs(inlet)
+        } else {
+            difference
+        }
+    }
+
+    /// Integral of `value(j)` over the fluid cells of column `i`, and their height.
+    fn section_integral(&self, i: usize, value: impl Fn(usize) -> T) -> [T; 2] {
+        let (grid, field) = (&self.solver.grid, &self.solver.field);
+        let (mut integral, mut height) = (scalar::zero::<T>(), scalar::zero::<T>());
+        for j in (0..grid.ny).filter(|&j| field.mask[(i, j)]) {
+            integral += value(j) * grid.dy_at(j);
+            height += grid.dy_at(j);
+        }
+        [integral, height]
     }
 
     /// Mean of `value(j)` over the fluid cells of column `i`, weighted with the heights of
     /// the rows. Nothing if the column has no fluid cell.
     fn section_mean(&self, i: usize, value: impl Fn(usize) -> T) -> Option<T> {
-        let (grid, field) = (&self.solver.grid, &self.solver.field);
-        let (mut sum, mut height) = (scalar::zero::<T>(), scalar::zero::<T>());
-        for j in (0..grid.ny).filter(|&j| field.mask[(i, j)]) {
-            sum += value(j) * grid.dy_at(j);
-            height += grid.dy_at(j);
-        }
-        (height > scalar::zero()).then(|| sum / height)
+        let [integral, height] = self.section_integral(i, value);
+        (height > scalar::zero()).then(|| integral / height)
     }
 
     fn sample_throat_section(&self, i_throat: usize, ny: usize) -> CfdResult<(T, T, T)> {
@@ -469,12 +496,61 @@ mod tests {
             .sum();
         assert_relative_eq!(solution.u_throat_mean * open / inlet, 1.0, epsilon = 1e-4);
         assert_relative_eq!(solution.u_inlet / velocity, 1.0, epsilon = 1e-4);
+        assert!(solution.mass_conservation_error < 1e-4);
 
         let largest = field.nu_t.iter().fold(0.0_f64, |a, &b| a.max(b));
         assert!(
             largest > 10.0 * viscosity / density,
             "no turbulence: largest ν_t is {largest}"
         );
+    }
+
+    /// A solve that stops early violates continuity, and the reported error is the
+    /// difference between the fluxes. The outlet velocity used to be a copy of the inlet
+    /// velocity. The first and the last column have different open heights here, so equal
+    /// fluxes do not mean equal velocities.
+    #[test]
+    fn mass_conservation_error_compares_the_fluxes() {
+        let geometry = VenturiGeometry::<f64>::new(2e-3, 0.7e-3, 2e-3, 2e-3, 2e-3, 3e-3, 1e-3);
+        let config = SIMPLEConfig {
+            max_iterations: 5,
+            ..SIMPLEConfig::default()
+        };
+        let blood = BloodModel::Newtonian(3.5e-3);
+        let mut venturi =
+            VenturiSolver2D::new_stretched_with_config(geometry, blood, 1060.0, 9, 24, 0.5, config);
+        let solution = venturi.solve(0.1).expect("the solver must not diverge");
+        assert!(!solution.converged);
+
+        let (grid, field) = (&venturi.solver.grid, &venturi.solver.field);
+        let open = |i: usize| (0..grid.ny).filter(move |&j| field.mask[(i, j)]);
+        let height = |i: usize| -> f64 { open(i).map(|j| grid.dy_at(j)).sum() };
+        assert!(height(grid.nx - 1) < 0.95 * height(0));
+        let inlet = 0.1 * grid.ly;
+        let outlet: f64 = open(grid.nx - 1)
+            .map(|j| field.u[(grid.nx, j)] * grid.dy_at(j))
+            .sum();
+        assert_relative_eq!(
+            solution.u_outlet * height(grid.nx - 1) / outlet,
+            1.0,
+            epsilon = 1e-12
+        );
+        let error = solution.mass_conservation_error;
+        assert_relative_eq!(error, (outlet - inlet).abs() / inlet, epsilon = 1e-12);
+        assert!(error > 1e-3, "error {error}");
+    }
+
+    /// Without flow through the inlet the ratio is zero for a fluid at rest, and infinite if
+    /// some fluid leaves.
+    #[test]
+    fn mass_conservation_error_is_defined_without_inflow() {
+        let geometry = VenturiGeometry::<f64>::new(2e-3, 1e-3, 2e-3, 2e-3, 2e-3, 3e-3, 1e-3);
+        let blood = BloodModel::Newtonian(3.5e-3);
+        let mut venturi = VenturiSolver2D::new(geometry, blood, 1060.0, 9, 8);
+        let solution = venturi.solve(0.0).expect("a fluid at rest");
+        assert_eq!(solution.mass_conservation_error, 0.0);
+        venturi.solver.field.u[(9, 4)] = 1e-9;
+        assert_eq!(venturi.mass_conservation_error(), f64::INFINITY);
     }
 
     #[test]

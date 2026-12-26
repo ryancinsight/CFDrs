@@ -19,7 +19,7 @@ use crate::solvers::ns_fvm::field::FlowField2D;
 use crate::solvers::ns_fvm::grid::StaggeredGrid2D;
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::CfdScalar;
-use cfd_core::error::{Error, Result};
+use cfd_core::error::Result;
 use eunomia::{FloatElement, NumericElement};
 use leto::geometry::Vector2;
 
@@ -260,12 +260,7 @@ impl<T: CfdScalar + Copy + FloatElement> TurbulenceCoupling<T> {
             &self.grid,
             nu,
             |node| self.inverse_wall_distance[node],
-        );
-        if !<T as NumericElement>::is_finite(change) {
-            return Err(Error::Solver(
-                "k-ω SST diverged: k, ω or the velocity is not finite".to_string(),
-            ));
-        }
+        )?;
 
         for j in 1..=ny {
             // Zero gradient at the outlet

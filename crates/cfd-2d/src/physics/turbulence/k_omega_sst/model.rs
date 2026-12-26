@@ -26,8 +26,8 @@ use crate::physics::turbulence::constants::{
 };
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, FaceVelocity, Grid, LocalStep, NodalVelocity, Rows,
-    ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, everywhere, larger,
-    largest_velocity,
+    ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, check_edge, everywhere, larger,
+    largest_velocity, within,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use aequitas::systems::si::quantities::KinematicViscosity;
@@ -156,8 +156,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
     ///
     /// The rows `j = 0` and `j = ny − 1` of the grid are walls. The columns `i = 0` and
     /// `i = nx − 1` keep their values, and so does an interior node inside a wall. Returns
-    /// the larger of the relative changes `Σ|φ' − φ| / Σ|φ'|` of the two fields. It is not
-    /// finite if the fields are not.
+    /// the larger of the relative changes `Σ|φ' − φ| / Σ|φ'|` of the two fields.
     ///
     /// # Arguments
     /// * `k`, `omega`, `velocity` - Fields at the nodes, `j * nx + i`
@@ -165,6 +164,9 @@ impl<T: RealField> KOmegaSSTModel<T> {
     /// * `nu` - Molecular viscosity at a node index
     /// * `inverse_wall_distance` - Inverse distance of a node index from the nearest wall,
     ///   infinite in a wall
+    ///
+    /// # Errors
+    /// Returns an error if the fields or the velocity are not finite.
     pub(crate) fn relax<X: Axis<T>, Y: Axis<T>>(
         &mut self,
         k: &mut [T],
@@ -174,7 +176,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
         grid: &Grid<X, Y>,
         nu: impl Fn(usize) -> T,
         inverse_wall_distance: impl Fn(usize) -> T,
-    ) -> T {
+    ) -> Result<T> {
         let nx = self.nx;
         let mut closure = SstClosure {
             f2: &mut self.f2,
@@ -190,9 +192,9 @@ impl<T: RealField> KOmegaSSTModel<T> {
             &LocalStep,
             [K_MIN, OMEGA_MIN].map(T::from_f64),
             &mut closure,
-        );
-        self.apply_boundary_conditions(k, omega, grid, &nu);
-        change
+        )?;
+        self.apply_boundary_conditions(k, omega, grid, &nu)?;
+        Ok(change)
     }
 
     /// Limited eddy viscosity `ν_t` at the interior nodes of a row, for `i = 1, 2, …`.
@@ -218,13 +220,16 @@ impl<T: RealField> KOmegaSSTModel<T> {
 
     /// Apply positivity to the edge columns, and `k = 0` and Menter's ω to the two walls.
     /// The kernel keeps the interior positive.
+    ///
+    /// # Errors
+    /// Returns an error if a value is not finite.
     fn apply_boundary_conditions<X: Axis<T>, Y: Axis<T>>(
         &self,
         k: &mut [T],
         omega: &mut [T],
         grid: &Grid<X, Y>,
         nu: &impl Fn(usize) -> T,
-    ) {
+    ) -> Result<()> {
         let k_min = T::from_f64(K_MIN);
         let omega_min = T::from_f64(OMEGA_MIN);
 
@@ -242,6 +247,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
                     wall_specific_dissipation(KinematicViscosity::from_base(nu(node)), distance);
             }
         }
+        check_edge([k, omega], self.nx)
     }
 }
 
@@ -466,6 +472,9 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
     ///
     /// with `ν_t = a₁k / max(a₁ω, S F₂)` and `P̃ = min(ν_t S², 10 β* k ω)`. An interval
     /// longer than the stability limit is divided into equal sub-steps.
+    ///
+    /// # Errors
+    /// As for [`TurbulenceModel::update`].
     fn update(
         &mut self,
         k: &mut [T],
@@ -488,8 +497,9 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
         let inverse_wall_distance =
             |_, j: usize| T::ONE / (T::from_f64(j.min(ny - 1 - j) as f64) * dy);
 
-        let mut steps = SubSteps::try_new(dt)?;
+        let abs = <T as NumericElement>::abs;
         let fastest = largest_velocity(velocity);
+        let mut steps = SubSteps::try_new(dt, fastest)?;
         loop {
             let mut closure = SstClosure {
                 f2: &mut self.f2,
@@ -505,14 +515,16 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
                 }
             }
             // σ_ω ≤ σ_k ≤ 1 and ν_t ≤ k/ω, so the k equation limits the step.
+            let fields = [&*k, &*omega];
             let step = steps.next(
+                fields,
                 |dt| {
                     let limit = admissible_diffusivity(&grid, fastest, dt) - viscosity;
-                    everywhere([&*k, &*omega], |[k, omega]| k <= limit * omega)
+                    everywhere(fields, |[k, omega]| within(abs(k), limit * omega))
                 },
                 || {
                     self.transport
-                        .largest_rate([&*k, &*omega], &grid, &flow, &mut closure)
+                        .largest_rate(fields, &grid, &flow, &mut closure)
                 },
             )?;
             self.transport.advance(
@@ -522,8 +534,8 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
                 &step,
                 [K_MIN, OMEGA_MIN].map(T::from_f64),
                 &mut closure,
-            );
-            self.apply_boundary_conditions(k, omega, &grid, &nu);
+            )?;
+            self.apply_boundary_conditions(k, omega, &grid, &nu)?;
             if steps.is_done() {
                 return Ok(());
             }
@@ -543,6 +555,36 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
 mod tests {
     use super::super::blending::compute_blending_functions;
     use super::*;
+    use crate::physics::turbulence::scalar_transport::tests::{
+        assert_diffusivity_is_bounded, random_field,
+    };
+
+    /// `ν` lies between far below and far above `k/ω`, so a bound without it fails.
+    #[test]
+    fn step_limit_uses_a_bound_of_the_diffusivity() {
+        let (nx, ny) = (17, 13);
+        let velocity: Vec<_> = random_field(1, nx * ny, [-2.0, 1.0])
+            .into_iter()
+            .zip(random_field(2, nx * ny, [-2.0, 1.0]))
+            .map(|(u, v)| Vector2::new(u, -v))
+            .collect();
+        let grid = Grid {
+            x: UniformAxis::try_new(nx, 0.1).expect("valid axis"),
+            y: UniformAxis::try_new(ny, 0.02).expect("valid axis"),
+        };
+        for seed in 10..30 {
+            let k = random_field(seed, nx * ny, [-6.0, 1.0]);
+            let omega = random_field(seed + 100, nx * ny, [-1.0, 5.0]);
+            let mut closure = SstClosure {
+                f2: &mut vec![0.0; nx * ny],
+                velocity: &velocity,
+                grid: &grid,
+                nu: |_| 1e-4,
+                inverse_wall_distance: |_, j: usize| 1.0 / (0.02 * j.min(ny - 1 - j) as f64),
+            };
+            assert_diffusivity_is_bounded(&mut closure, [&k, &omega], [nx, ny]);
+        }
+    }
 
     /// `update` evaluates `F₂` node by node, with a separate pass for the edge of the
     /// grid. Every node must hold the value of the whole-field evaluation.

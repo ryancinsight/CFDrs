@@ -61,3 +61,20 @@ def test_poiseuille_solver_returns_analytical_profile_values() -> None:
     assert result.u_centerline[0] == 0.0
     assert math.isclose(result.u_centerline[2], result.max_velocity, rel_tol=2.0e-15)
     assert result.u_centerline[-1] == 0.0
+
+
+def test_venturi_reports_the_flux_imbalance_of_the_solution() -> None:
+    """The error is that of an iterative solution: small, but not exactly zero."""
+    solver = cfd_python.VenturiSolver2D(
+        w_inlet=200e-6,
+        w_throat=100e-6,
+        l_inlet=200e-6,
+        l_converge=100e-6,
+        l_throat=200e-6,
+        l_diverge=200e-6,
+        nx=28,
+        ny=16,
+    )
+    result = solver.solve(0.01, "newtonian")
+
+    assert 0.0 < result.mass_conservation_error < 0.01

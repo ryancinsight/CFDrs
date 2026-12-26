@@ -71,7 +71,7 @@
 
 mod grid;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use grid::{Axis, CellAxis, Grid, UniformAxis};
 
@@ -286,20 +286,48 @@ impl<T: RealField> Rows<'_, Vector2<T>> {
 /// Sub-steps that cover a time interval within the stability limit.
 pub(crate) struct SubSteps<T> {
     remaining: T,
+    /// Whether the fields before the first step are known to be finite.
+    checked: bool,
 }
 
 impl<T: RealField> SubSteps<T> {
+    /// # Arguments
+    /// * `interval` - Time to cover
+    /// * `fastest` - Largest velocity components, see [`largest_velocity`]
+    ///
     /// # Errors
-    /// Rejects an interval that is negative or not finite.
-    pub(crate) fn try_new(interval: T) -> Result<Self> {
+    /// Rejects an interval that is negative or not finite, and a velocity that is not
+    /// finite. Not every node of the velocity takes part in a step: the corners of the
+    /// grid do not, and those next to a wall only in the gradient.
+    pub(crate) fn try_new(interval: T, fastest: [T; 2]) -> Result<Self> {
         if !(<T as NumericElement>::is_finite(interval) && interval >= T::ZERO) {
             return Err(Error::InvalidConfiguration(format!(
                 "scalar transport: time step must be finite and non-negative, got {interval:?}"
             )));
         }
+        if !fastest.into_iter().all(<T as NumericElement>::is_finite) {
+            return Err(not_finite_input());
+        }
         Ok(Self {
             remaining: interval,
+            checked: false,
         })
+    }
+
+    /// Check the fields before the first step. Without this call the first
+    /// [`Self::next`] checks them where its cheap test does not.
+    ///
+    /// # Errors
+    /// Returns an error if a value is not finite.
+    pub(crate) fn check<const N: usize>(&mut self, fields: [&[T]; N]) -> Result<()> {
+        let finite = <T as NumericElement>::is_finite;
+        for field in fields {
+            if !everywhere([field], |[value]| finite(value)) {
+                return Err(not_finite_input());
+            }
+        }
+        self.checked = true;
+        Ok(())
     }
 
     /// Whether the interval is covered.
@@ -311,28 +339,33 @@ impl<T: RealField> SubSteps<T> {
     /// at every node.
     ///
     /// # Arguments
+    /// * `fields` - Fields before the step
     /// * `admits` - Cheap test whether one step of the given length is stable. It may
     ///   reject a stable step, and it must reject fields that are not finite.
     /// * `largest` - Largest `Λ`, evaluated only if the test rejects the remaining time
     ///
     /// # Errors
-    /// Returns an error if a rate is not finite, which means that the fields are not, or
-    /// if the interval takes more than a million steps.
-    pub(crate) fn next(
+    /// Returns an error if the fields or a rate are not finite, or if the interval takes
+    /// more than a million steps.
+    pub(crate) fn next<const N: usize>(
         &mut self,
+        fields: [&[T]; N],
         admits: impl FnOnce(T) -> bool,
         largest: impl FnOnce() -> T,
     ) -> Result<GlobalStep<T>> {
         let steps = if admits(self.remaining) {
             1.0
         } else {
+            // An infinite ε or ω gives a finite rate, so the rate alone does not tell.
+            // Later steps start from values that `advance` has checked.
+            if !self.checked {
+                self.check(fields)?;
+            }
             <T as NumericElement>::to_f64(self.remaining * largest()).ceil()
         };
+        self.checked = true;
         if !steps.is_finite() {
-            return Err(Error::InvalidInput(
-                "scalar transport: velocity, viscosity or turbulence field is not finite"
-                    .to_string(),
-            ));
+            return Err(not_finite_input());
         }
         if steps > MAX_SUB_STEPS {
             return Err(Error::InvalidInput(format!(
@@ -346,6 +379,34 @@ impl<T: RealField> SubSteps<T> {
             T::ZERO
         };
         Ok(GlobalStep(step))
+    }
+}
+
+fn not_finite_input() -> Error {
+    Error::InvalidInput(
+        "scalar transport: velocity, viscosity or turbulence field is not finite".to_string(),
+    )
+}
+
+/// Check the values that the boundary conditions store on the edge of the grid with rows of
+/// `nx` nodes.
+///
+/// # Errors
+/// Returns an error if one is not finite.
+pub(crate) fn check_edge<T: RealField, const N: usize>(fields: [&[T]; N], nx: usize) -> Result<()> {
+    let finite = |&value: &T| <T as NumericElement>::is_finite(value);
+    let holds = fields.iter().all(|field| {
+        let mut rows = field.chunks_exact(nx);
+        rows.next().is_none_or(|row| row.iter().all(finite))
+            && rows.next_back().is_none_or(|row| row.iter().all(finite))
+            && rows.all(|row| finite(&row[0]) && finite(&row[nx - 1]))
+    });
+    if holds {
+        Ok(())
+    } else {
+        Err(Error::Solver(
+            "scalar transport: a boundary condition gives a value that is not finite".to_string(),
+        ))
     }
 }
 
@@ -411,6 +472,13 @@ pub(crate) fn admissible_diffusivity<T: RealField>(
     (T::from_f64(0.5) / dt - advection) / (x * x + y * y)
 }
 
+/// Whether `amount ≤ limit` with a finite limit. The amount is then finite as well, unless
+/// it is `−∞`.
+#[inline]
+pub(crate) fn within<T: RealField>(amount: T, limit: T) -> bool {
+    amount <= limit && limit < T::INFINITY
+}
+
 /// Whether `condition` holds at every node. It stops at the first block of nodes that
 /// contains an exception.
 #[inline]
@@ -428,6 +496,27 @@ pub(crate) fn everywhere<T: Copy, const M: usize>(
             holds & condition(block.map(|field| field[node]))
         })
     })
+}
+
+/// Raise the values to `floor`. Returns whether all of them were finite.
+///
+/// The sum of finite values is finite below the range of the type divided by their number.
+#[inline]
+fn floor_and_check<T: RealField>(values: &mut [T], floor: T) -> bool {
+    const LANES: usize = 4;
+    let mut sum = [T::ZERO; LANES];
+    let mut blocks = values.chunks_exact_mut(LANES);
+    for block in &mut blocks {
+        for (sum, value) in sum.iter_mut().zip(block) {
+            *sum += *value;
+            *value = larger(floor, *value);
+        }
+    }
+    for value in blocks.into_remainder() {
+        sum[0] += *value;
+        *value = larger(floor, *value);
+    }
+    <T as NumericElement>::is_finite(sum[0] + sum[1] + sum[2] + sum[3])
 }
 
 /// The larger of two numbers, compiled to one instruction. Returns `b` if `a` is NaN.
@@ -663,8 +752,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
     /// Advance the fields by one step. Only interior nodes change.
     ///
     /// Returns the largest `Σ|φ' − φ| / Σ|φ'|` among the fields for a local step, and zero
-    /// otherwise. The sums cover the interior nodes that are not held. The change is not
-    /// finite if a new value is not.
+    /// otherwise. The sums cover the interior nodes that are not held.
     ///
     /// # Arguments
     /// * `fields` - `φ`, with the boundary values on the edge of the grid
@@ -672,6 +760,9 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
     /// * `step` - Step length, at most `1/Λ` at every node
     /// * `floor` - Smallest admitted value of each field
     /// * `closure` - Diffusivities and sources
+    ///
+    /// # Errors
+    /// Returns an error if a new value is not finite. The fields are not usable then.
     pub(crate) fn advance<X, Y, S, C>(
         &mut self,
         fields: &mut [&mut [T]; N],
@@ -680,7 +771,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         step: &S,
         floor: [T; N],
         closure: &mut C,
-    ) -> T
+    ) -> Result<T>
     where
         X: Axis<T>,
         Y: Axis<T>,
@@ -690,7 +781,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         let (nx, ny) = (grid.x.nodes(), grid.y.nodes());
         let (mut change, mut total) = ([T::ZERO; N], [T::ZERO; N]);
         if nx < 3 || ny < 3 {
-            return T::ZERO;
+            return Ok(T::ZERO);
         }
         for (rows, field) in self.scalars.iter_mut().zip(fields.iter()) {
             rows.here.copy_from_slice(&field[..nx]);
@@ -717,7 +808,12 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
                 }
                 if j > 0 {
                     let row = &mut fields[n][j * nx + 1..][..nx - 2];
-                    self.update_row::<_, _, _, C>(n, row, grid, j, step, floor[n]);
+                    if !self.update_row::<_, _, _, C>(n, row, grid, j, step, floor[n]) {
+                        return Err(Error::Solver(
+                            "scalar transport: a new value of a turbulence field is not finite"
+                                .to_string(),
+                        ));
+                    }
                     if S::LOCAL {
                         let old = &self.scalars[n].here[1..];
                         let sink = &self.present[n].sink[1..];
@@ -736,13 +832,13 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
             }
             std::mem::swap(&mut self.south_velocity, &mut self.north_velocity);
         }
-        if S::LOCAL {
+        Ok(if S::LOCAL {
             let changes: [T; N] = std::array::from_fn(|n| change[n] / total[n]);
             let [largest] = largest(&changes, |&change| [change]);
             largest
         } else {
             T::ZERO
-        }
+        })
     }
 
     /// Velocities at the faces of row `j` and north of it.
@@ -885,7 +981,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         }
     }
 
-    /// New values of the interior nodes of row `j`.
+    /// New values of the interior nodes of row `j`. Returns whether all are finite.
     #[inline]
     fn update_row<X, Y, S, C>(
         &mut self,
@@ -895,7 +991,8 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         j: usize,
         step: &S,
         floor: T,
-    ) where
+    ) -> bool
+    where
         X: Axis<T>,
         Y: Axis<T>,
         S: StepLength<T>,
@@ -921,9 +1018,9 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
                 + phi * divergence[i];
             let dt = step.at(rates[i]);
             let value = (phi + dt * (gain + source[i])) / (T::ONE + dt * sink[i]);
-            // A value that is not a number stays one.
-            new[i] = larger(floor, value);
+            new[i] = value;
         }
+        floor_and_check(new, floor)
     }
 
     /// Make the faces north of the present row the south ones of the next.

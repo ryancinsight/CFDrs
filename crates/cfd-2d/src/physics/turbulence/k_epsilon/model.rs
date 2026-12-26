@@ -13,7 +13,7 @@ use crate::physics::turbulence::constants::{
 };
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
-    admissible_diffusivity, everywhere, larger, largest_velocity,
+    admissible_diffusivity, check_edge, everywhere, larger, largest_velocity, within,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
@@ -237,21 +237,21 @@ impl<T: RealField> KEpsilonModel<T> {
             c_mu: &mut self.c_mu_row,
             production,
         };
-        let mut steps = SubSteps::try_new(dt)?;
         let fastest = largest_velocity(velocity);
+        let mut steps = SubSteps::try_new(dt, fastest)?;
         // σ_k ≤ σ_ε, so the k equation limits the step.
         let scale = largest_c_mu * closure.inverse_sigma[0];
         loop {
+            let fields = [&*k, &*epsilon];
             let step = steps.next(
+                fields,
                 |dt| {
-                    let limit = admissible_diffusivity(grid, fastest, dt) - nu;
-                    everywhere([&*k, &*epsilon], |[k, epsilon]| {
-                        scale * k * k <= limit * epsilon
-                    })
+                    let limit = (admissible_diffusivity(grid, fastest, dt) - nu) / scale;
+                    everywhere(fields, |[k, epsilon]| within(k * k, limit * epsilon))
                 },
                 || {
                     self.transport
-                        .largest_rate([&*k, &*epsilon], grid, &flow, &mut closure)
+                        .largest_rate(fields, grid, &flow, &mut closure)
                 },
             )?;
             self.transport.advance(
@@ -261,7 +261,7 @@ impl<T: RealField> KEpsilonModel<T> {
                 &step,
                 [K_MIN, EPSILON_MIN].map(T::from_f64),
                 &mut closure,
-            );
+            )?;
             manager.apply_k_epsilon_boundaries(
                 k,
                 epsilon,
@@ -269,6 +269,7 @@ impl<T: RealField> KEpsilonModel<T> {
                 molecular_viscosity,
                 &self.boundaries,
             );
+            check_edge([&*k, &*epsilon], self.nx)?;
             if steps.is_done() {
                 return Ok(());
             }
@@ -427,6 +428,9 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
     /// ```
     ///
     /// An interval longer than the stability limit is divided into equal sub-steps.
+    ///
+    /// # Errors
+    /// As for [`TurbulenceModel::update`].
     fn update(
         &mut self,
         k: &mut [T],
@@ -475,6 +479,46 @@ impl<T: RealField> TurbulenceModel<T> for KEpsilonModel<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::physics::turbulence::scalar_transport::tests::{
+        assert_diffusivity_is_bounded, random_field,
+    };
+
+    fn bounded_diffusivity<const REALIZABLE: bool>() {
+        let (nx, ny) = (17, 13);
+        let velocity: Vec<_> = random_field(1, nx * ny, [-2.0, 1.0])
+            .into_iter()
+            .zip(random_field(2, nx * ny, [-2.0, 1.0]))
+            .map(|(u, v)| Vector2::new(u, -v))
+            .collect();
+        let grid = Grid {
+            x: UniformAxis::try_new(nx, 0.1).expect("valid axis"),
+            y: UniformAxis::try_new(ny, 0.02).expect("valid axis"),
+        };
+        for seed in 10..30 {
+            // ν from far above to far below ν_t
+            let k = random_field(seed, nx * ny, [-6.0, 1.0]);
+            let epsilon = random_field(seed + 100, nx * ny, [-6.0, 3.0]);
+            let mut closure = KEpsilonClosure::<_, _, _, _, REALIZABLE> {
+                velocity: &velocity,
+                grid: &grid,
+                nu: 1e-4,
+                inverse_sigma: [1.0 / SIGMA_K, 1.0 / SIGMA_EPSILON],
+                c1: C1_EPSILON,
+                c2: C2_EPSILON,
+                c_mu: &mut vec![C_MU; nx],
+                production: |gradient: &[[f64; 2]; 2], nu_t: f64| {
+                    nu_t * strain_rate_squared(gradient)
+                },
+            };
+            assert_diffusivity_is_bounded(&mut closure, [&k, &epsilon], [nx, ny]);
+        }
+    }
+
+    #[test]
+    fn step_limit_uses_a_bound_of_the_diffusivity() {
+        bounded_diffusivity::<false>();
+        bounded_diffusivity::<true>();
+    }
 
     /// **Positive**: `try_new` accepts valid grid dimensions.
     #[test]
