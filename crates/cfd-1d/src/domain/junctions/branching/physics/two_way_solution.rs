@@ -1,8 +1,7 @@
 //! Solution type for two-way branch junction problems.
 
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
-use eunomia::NumericElement;
+use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -48,7 +47,7 @@ pub struct TwoWayBranchSolution<T: CfdScalar + Copy> {
     pub mass_conservation_error: T,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchSolution<T> {
+impl<T: CfdScalar + Copy> TwoWayBranchSolution<T> {
     /// Check if solution satisfies conservation laws within tolerance
     pub fn is_valid(&self, tolerance: T) -> bool {
         self.mass_conservation_error < tolerance && self.junction_pressure_error < tolerance
@@ -56,11 +55,11 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchSolution<T> {
 
     /// Get the flow split ratio Q_1 / Q_parent
     pub fn flow_ratio(&self) -> T {
-        self.q_1 / (self.q_parent + T::from_f64_or_one(1e-15))
+        self.q_1 / (self.q_parent + <T as FloatElement>::from_f64(1e-15))
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> fmt::Display for TwoWayBranchSolution<T> {
+impl<T: CfdScalar + Copy> fmt::Display for TwoWayBranchSolution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let q_parent_f = <T as NumericElement>::to_f64(self.q_parent);
         let q_1_f = <T as NumericElement>::to_f64(self.q_1);

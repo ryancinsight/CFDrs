@@ -45,7 +45,6 @@
 use super::geometry::BifurcationGeometry3D;
 use super::types::{BifurcationConfig3D, BifurcationSolution3D};
 use crate::scalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::traits::Fluid as FluidTrait;
 use eunomia::NumericElement;
@@ -93,7 +92,7 @@ pub struct BifurcationSolver3D<T: cfd_mesh::domain::core::Scalar + RealField + C
 
 impl<T> BifurcationSolver3D<T>
 where
-    T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeFromF64,
+    T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy,
 {
     /// Create new solver for given geometry and configuration
     pub fn new(geometry: BifurcationGeometry3D<T>, config: BifurcationConfig3D<T>) -> Self {

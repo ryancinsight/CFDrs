@@ -21,7 +21,6 @@ pub mod abstractions;
 pub mod compute;
 pub mod error;
 pub mod geometry;
-pub use crate::management::conversion;
 /// Domain management, coordination, and plugin system
 pub mod management;
 pub mod physics;

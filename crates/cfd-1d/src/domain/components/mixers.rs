@@ -49,12 +49,12 @@
 //! - `n_bends ≥ 1` for serpentine/herringbone
 //! - `efficiency ∈ [0, 1]` (clamped on set)
 
-use super::{Component, real_from_f64};
+use super::Component;
 use aequitas::systems::si::quantities::Length;
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::ConstantPropertyFluid;
+use eunomia::FloatElement;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -114,7 +114,7 @@ pub struct Micromixer<T: CfdScalar + Copy> {
     pub parameters: HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize> Micromixer<T> {
+impl<T: CfdScalar + Copy> Micromixer<T> {
     /// Create a new micromixer with validated geometry.
     ///
     /// # Errors
@@ -136,7 +136,7 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize> Micromixer<T> {
                 "Micromixer length must be > 0".into(),
             ));
         }
-        let efficiency: T = real_from_f64(0.95);
+        let efficiency: T = <T as FloatElement>::from_f64(0.95);
         Ok(Self {
             mixer_type,
             hydraulic_diameter,
@@ -155,9 +155,9 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize> Micromixer<T> {
     /// ```
     #[must_use]
     pub fn effective_k_loss(&self) -> T {
-        let k_base = T::from_f64_or_zero(self.mixer_type.base_k_loss());
+        let k_base = <T as FloatElement>::from_f64(self.mixer_type.base_k_loss());
         if self.mixer_type.is_multi_bend() {
-            let n = T::from_usize_or_one(self.n_bends);
+            let n = <T as FloatElement>::from_f64(self.n_bends as f64);
             k_base * n
         } else {
             k_base
@@ -173,7 +173,7 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize> Micromixer<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize> Component<T> for Micromixer<T> {
+impl<T: CfdScalar + Copy> Component<T> for Micromixer<T> {
     /// Compute the hydraulic resistance of the micromixer.
     ///
     /// ## Theorem: Micromixer Resistance
@@ -197,13 +197,13 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize> Component<T> for Micromi
         let l = self.length.into_base();
         let a = self.channel_area();
 
-        let c128: T = real_from_f64(128.0);
+        let c128: T = <T as FloatElement>::from_f64(128.0);
         let pi = T::pi();
 
         // Guard against degenerate geometry
         let d4 = d * d * d * d;
         if d4 <= T::ZERO || a <= T::ZERO || d <= T::ZERO {
-            return real_from_f64(1e15);
+            return <T as FloatElement>::from_f64(1e15);
         }
 
         // R_straight = 128 μ L / (π D⁴)

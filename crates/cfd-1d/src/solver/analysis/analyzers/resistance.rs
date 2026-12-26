@@ -8,11 +8,10 @@ use aequitas::systems::si::quantities::{
     Dimensionless, Pressure, ThermodynamicTemperature, Velocity, VolumetricFlowRate,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
 use cfd_core::error::ResistanceCalculationErrorKind as ResistanceCalculationError;
 use cfd_core::error::Result;
 use cfd_core::physics::constants::physics::thermo::{P_ATM, T_STANDARD};
-use eunomia::NumericElement;
+use eunomia::{FloatElement, NumericElement};
 use petgraph::Direction::Outgoing;
 use petgraph::graph::EdgeIndex;
 use std::iter::Sum;
@@ -38,9 +37,7 @@ impl<T: CfdScalar + Copy> ResistanceAnalyzer<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> NetworkAnalyzer<T>
-    for ResistanceAnalyzer<T>
-{
+impl<T: CfdScalar + Copy + Sum> NetworkAnalyzer<T> for ResistanceAnalyzer<T> {
     type Result = ResistanceAnalysis<T>;
 
     fn analyze(&mut self, network: &Network<T>) -> Result<ResistanceAnalysis<T>> {
@@ -64,7 +61,7 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> NetworkAnalyzer<T>
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + Sum> ResistanceAnalyzer<T> {
+impl<T: CfdScalar + Copy + Sum> ResistanceAnalyzer<T> {
     fn populate_edge_resistances(
         &self,
         network: &Network<T>,
@@ -228,7 +225,7 @@ impl<T: CfdScalar + Copy> CriticalEdgePaths<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> ResistanceAnalyzer<T> {
+impl<T: CfdScalar + Copy> ResistanceAnalyzer<T> {
     fn calculate_resistance(
         &self,
         properties: &crate::domain::network::EdgeProperties<T>,
@@ -253,12 +250,12 @@ impl<T: CfdScalar + Copy + SafeFromF64> ResistanceAnalyzer<T> {
             .properties
             .get(REF_TEMPERATURE_KEY)
             .copied()
-            .unwrap_or_else(|| T::from_f64_or_one(T_STANDARD));
+            .unwrap_or_else(|| <T as FloatElement>::from_f64(T_STANDARD));
         let pressure = properties
             .properties
             .get(REF_PRESSURE_KEY)
             .copied()
-            .unwrap_or_else(|| T::from_f64_or_one(P_ATM));
+            .unwrap_or_else(|| <T as FloatElement>::from_f64(P_ATM));
 
         let conditions = FlowConditions {
             reynolds_number: flow_rate.map(|q| {

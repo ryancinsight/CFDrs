@@ -5,7 +5,6 @@
 
 use crate::domain::channel::{Channel, LaminarSection};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Error;
 use cfd_core::physics::fluid::traits::{Fluid as FluidTrait, NonNewtonianFluid};
 use eunomia::{FloatElement, NumericElement};
@@ -35,7 +34,7 @@ pub struct ThreeWayBranchJunction<T: CfdScalar + Copy> {
     pub flow_split_ratios: (T, T, T),
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
+impl<T: CfdScalar + Copy> ThreeWayBranchJunction<T> {
     /// Create a new three-way branch junction
     pub fn new(
         parent: Channel<T>,
@@ -59,7 +58,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
     /// D_0^3 = D_1^3 + D_2^3 + D_3^3
     /// ```
     pub fn murray_law_deviation(&self) -> T {
-        let three = T::from_f64_or_one(3.0);
+        let three = <T as FloatElement>::from_f64(3.0);
         let d0 = self.parent.geometry.hydraulic_diameter().into_base();
         let d1 = self.daughter1.geometry.hydraulic_diameter().into_base();
         let d2 = self.daughter2.geometry.hydraulic_diameter().into_base();
@@ -69,7 +68,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
             + <T as FloatElement>::powf(d2, three)
             + <T as FloatElement>::powf(d3, three);
         <T as NumericElement>::abs(d0_cubed - daughters_sum)
-            / d0_cubed.max(T::from_f64_or_one(1e-10))
+            / d0_cubed.max(<T as FloatElement>::from_f64(1e-10))
     }
 
     fn validate_split_ratios(&self) -> Result<(), Error> {
@@ -82,7 +81,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
 
         let ratio_sum = r1 + r2 + r3;
         let ratio_error = <T as NumericElement>::abs(ratio_sum - T::ONE);
-        if ratio_error > T::from_f64_or_one(1e-12) {
+        if ratio_error > <T as FloatElement>::from_f64(1e-12) {
             return Err(Error::InvalidConfiguration(format!(
                 "three-way flow split ratios must sum to 1.0, got {}",
                 <T as NumericElement>::to_f64(ratio_sum)
@@ -152,7 +151,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
         temperature: T,
         pressure: T,
     ) -> Result<(T, T, T), Error> {
-        let tiny_flow = T::from_f64_or_one(1e-18);
+        let tiny_flow = <T as FloatElement>::from_f64(1e-18);
         let q_parent_magnitude = <T as NumericElement>::abs(q_parent);
         if q_parent_magnitude <= tiny_flow {
             return Ok((T::ZERO, T::ZERO, T::ZERO));
@@ -184,7 +183,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
             if upper_sum >= target_sum {
                 break;
             }
-            upper_dp *= T::from_f64_or_one(2.0);
+            upper_dp *= <T as FloatElement>::from_f64(2.0);
             upper_sum = Self::total_flow_for_common_pressure_drop(
                 &daughters,
                 fluid,
@@ -254,9 +253,9 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
     ) -> Result<ThreeWayBranchSolution<T>, Error> {
         let q_sum = q_1 + q_2 + q_3;
         let mass_error = <T as NumericElement>::abs(q_sum - q_parent)
-            / <T as NumericElement>::abs(q_parent).max(T::from_f64_or_one(1e-15));
+            / <T as NumericElement>::abs(q_parent).max(<T as FloatElement>::from_f64(1e-15));
 
-        if mass_error > T::from_f64_or_one(1e-10) {
+        if mass_error > <T as FloatElement>::from_f64(1e-10) {
             use cfd_core::error::ConvergenceErrorKind;
             return Err(Error::Convergence(ConvergenceErrorKind::Diverged {
                 norm: <T as NumericElement>::to_f64(mass_error),
@@ -286,7 +285,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> ThreeWayBranchJunction<T> {
         let p_max = p_1.max(p_2).max(p_3);
         let p_min = p_1.min(p_2).min(p_3);
         let junction_pressure_error = <T as NumericElement>::abs(p_max - p_min)
-            / (<T as NumericElement>::abs(p_junction) + T::from_f64_or_one(1.0));
+            / (<T as NumericElement>::abs(p_junction) + <T as FloatElement>::from_f64(1.0));
 
         let gamma_1 = section_1.wall_shear_rate(q_1);
         let gamma_2 = section_2.wall_shear_rate(q_2);

@@ -2,42 +2,38 @@
 
 use super::{
     CircularChannel, Component, FlowSensor, HashMap, Micropump, Microvalve, OrganCompartment,
-    PorousMembrane, RectangularChannel, constants, try_real_from_f64,
+    PorousMembrane, RectangularChannel, constants,
 };
 use aequitas::systems::si::quantities::Length;
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::{Error, Result};
+use eunomia::FloatElement;
 
 /// Factory for creating microfluidic components
 pub struct ComponentFactory;
 
 impl ComponentFactory {
-    fn required_param<T: CfdScalar + Copy + SafeFromF64>(
-        params: &HashMap<String, T>,
-        name: &str,
-    ) -> Result<T> {
+    fn required_param<T: CfdScalar + Copy>(params: &HashMap<String, T>, name: &str) -> Result<T> {
         params
             .get(name)
             .copied()
             .ok_or_else(|| Error::InvalidConfiguration(format!("Missing {name} parameter")))
     }
 
-    fn optional_param<T: CfdScalar + Copy + SafeFromF64>(
+    fn optional_param<T: CfdScalar + Copy>(
         params: &HashMap<String, T>,
         name: &str,
         default: f64,
-        label: &str,
+        _label: &str,
     ) -> Result<T> {
-        if let Some(&v) = params.get(name) {
-            Ok(v)
-        } else {
-            try_real_from_f64(default, label)
-        }
+        Ok(params
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| <T as FloatElement>::from_f64(default)))
     }
 
     /// Create a component from type string and parameters
-    pub fn create<T: CfdScalar + Copy + SafeFromF64 + 'static>(
+    pub fn create<T: CfdScalar + Copy + 'static>(
         component_type: &str,
         params: &HashMap<String, T>,
     ) -> Result<Box<dyn Component<T>>> {

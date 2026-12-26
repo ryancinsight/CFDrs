@@ -17,7 +17,7 @@
 
 use aequitas::systems::si::quantities::{Pressure, PressureGradient};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
+use eunomia::FloatElement;
 use std::collections::HashMap;
 use std::iter::Sum;
 
@@ -36,14 +36,14 @@ pub struct PressureAnalysis<T: CfdScalar + Copy> {
     pub pressure_gradients: HashMap<String, PressureGradient<T>>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> PressureAnalysis<T> {
+impl<T: CfdScalar + Copy + Sum> PressureAnalysis<T> {
     /// Create a new pressure analysis
     pub fn new() -> Self {
         Self {
             pressures: HashMap::new(),
             pressure_drops: HashMap::new(),
-            max_pressure: Pressure::from_base(T::from_f64_or_zero(f64::NEG_INFINITY)),
-            min_pressure: Pressure::from_base(T::from_f64_or_zero(f64::INFINITY)),
+            max_pressure: Pressure::from_base(<T as FloatElement>::from_f64(f64::NEG_INFINITY)),
+            min_pressure: Pressure::from_base(<T as FloatElement>::from_f64(f64::INFINITY)),
             pressure_gradients: HashMap::new(),
         }
     }
@@ -76,7 +76,7 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> PressureAnalysis<T
             Pressure::from_base(T::ZERO)
         } else {
             let sum: T = self.pressures.values().map(|p| p.into_base()).sum();
-            Pressure::from_base(sum / T::from_usize_or_one(self.pressures.len()))
+            Pressure::from_base(sum / <T as FloatElement>::from_f64(self.pressures.len() as f64))
         }
     }
 
@@ -100,7 +100,7 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> PressureAnalysis<T
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> Default for PressureAnalysis<T> {
+impl<T: CfdScalar + Copy + Sum> Default for PressureAnalysis<T> {
     fn default() -> Self {
         Self::new()
     }

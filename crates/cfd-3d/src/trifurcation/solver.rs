@@ -41,7 +41,6 @@ use crate::fem::postprocess;
 use crate::linalg::{matrix3x4_from_columns, vector3_from_indexed};
 use crate::scalar;
 use crate::trifurcation::geometry::TrifurcationGeometry3D;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::traits::{Fluid as FluidTrait, NonNewtonianFluid};
 use cfd_mesh::domain::core::index::{FaceId, VertexId};
@@ -124,9 +123,7 @@ struct ElementShearGeometry {
     gradients: Vec<LetoVector3<f64>>,
 }
 
-impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeFromF64>
-    TrifurcationSolver3D<T>
-{
+impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> TrifurcationSolver3D<T> {
     /// Create a new trifurcation solver with the given geometry and config
     pub fn new(geometry: TrifurcationGeometry3D<T>, config: TrifurcationConfig3D<T>) -> Self {
         Self { geometry, config }

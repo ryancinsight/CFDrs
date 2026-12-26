@@ -3,13 +3,12 @@ use aequitas::systems::si::quantities::{
     HydraulicResistance, Pressure, QuadraticHydraulicResistance, VolumetricFlowRate,
 };
 use cfd_1d::domain::network::{Edge, Network, NetworkBuilder};
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::newtonian::ConstantPropertyFluid;
 use cfd_schematics::domain::model::EdgeKind;
 use leto::Array1;
 
-fn build_simple_network<T: cfd_core::CfdScalar + Copy + SafeFromF64>() -> (
+fn build_simple_network<T: cfd_core::CfdScalar + Copy>() -> (
     Network<T>,
     petgraph::graph::EdgeIndex,
     petgraph::graph::NodeIndex,

@@ -18,14 +18,13 @@ use cfd_1d::{
     durst_resistance_multiplier, pries_phase_separation,
 };
 use cfd_core::compute::solver::Solver;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::blood::CarreauYasudaBlood;
 use cfd_core::physics::fluid::{ConstantPropertyFluid, FluidTrait};
 use cfd_schematics::domain::model::EdgeKind;
 use leto::Array1;
 
-fn network_two_node<T: cfd_core::CfdScalar + Copy + SafeFromF64>() -> (
+fn network_two_node<T: cfd_core::CfdScalar + Copy>() -> (
     Network<T>,
     petgraph::graph::EdgeIndex,
     petgraph::graph::NodeIndex,

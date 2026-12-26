@@ -5,7 +5,6 @@
 
 use crate::domain::channel::{Channel, LaminarSection};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Error;
 use cfd_core::physics::fluid::traits::Fluid as FluidTrait;
 use eunomia::{FloatElement, NumericElement};
@@ -59,7 +58,7 @@ pub struct TwoWayBranchJunction<T: CfdScalar + Copy> {
     pub flow_split_ratio: T,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
+impl<T: CfdScalar + Copy> TwoWayBranchJunction<T> {
     /// Create a new two-way branch junction
     pub fn new(
         parent: Channel<T>,
@@ -82,7 +81,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
     /// deviation = |D_0^3 - (D_1^3 + D_2^3)| / D_0^3
     /// ```
     pub fn murray_law_deviation(&self) -> T {
-        let three = T::from_f64_or_one(3.0);
+        let three = <T as FloatElement>::from_f64(3.0);
         let d0 = self.parent.geometry.hydraulic_diameter().into_base();
         let d1 = self.daughter1.geometry.hydraulic_diameter().into_base();
         let d2 = self.daughter2.geometry.hydraulic_diameter().into_base();
@@ -90,7 +89,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
         let d1_cubed = <T as FloatElement>::powf(d1, three);
         let d2_cubed = <T as FloatElement>::powf(d2, three);
         <T as NumericElement>::abs(d0_cubed - (d1_cubed + d2_cubed))
-            / d0_cubed.max(T::from_f64_or_one(1e-10))
+            / d0_cubed.max(<T as FloatElement>::from_f64(1e-10))
     }
 
     /// Calculate apparent viscosity in a channel for given flow rate.
@@ -109,7 +108,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
             .map_or_else(
                 |_| {
                     fluid.properties_at(temperature, pressure).map_or_else(
-                        |_| T::from_f64_or_one(0.0035),
+                        |_| <T as FloatElement>::from_f64(0.0035),
                         |state| state.dynamic_viscosity.into_base(),
                     )
                 },
@@ -186,7 +185,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
     ) -> Result<T, Error> {
         self.validate_split_ratio()?;
 
-        let tiny_flow = T::from_f64_or_one(1e-18);
+        let tiny_flow = <T as FloatElement>::from_f64(1e-18);
         let q_parent_magnitude = <T as NumericElement>::abs(q_parent);
         if q_parent_magnitude <= tiny_flow {
             return Ok(T::ZERO);
@@ -258,8 +257,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
 
         let q_sum = q_1 + q_2;
         let mass_error = <T as NumericElement>::abs(q_sum - q_parent)
-            / <T as NumericElement>::abs(q_parent).max(T::from_f64_or_one(1e-15));
-        if mass_error > T::from_f64_or_one(1e-10) {
+            / <T as NumericElement>::abs(q_parent).max(<T as FloatElement>::from_f64(1e-15));
+        if mass_error > <T as FloatElement>::from_f64(1e-10) {
             use cfd_core::error::ConvergenceErrorKind;
             return Err(Error::Convergence(ConvergenceErrorKind::Diverged {
                 norm: <T as NumericElement>::to_f64(mass_error),
@@ -277,7 +276,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> TwoWayBranchJunction<T> {
         let p_2 = p_junction - dp_2;
 
         let junction_pressure_error = <T as NumericElement>::abs(p_1 - p_2)
-            / (<T as NumericElement>::abs(p_junction) + T::from_f64_or_one(1.0));
+            / (<T as NumericElement>::abs(p_junction) + <T as FloatElement>::from_f64(1.0));
 
         let gamma_1 = section_1.wall_shear_rate(q_1);
         let gamma_2 = section_2.wall_shear_rate(q_2);

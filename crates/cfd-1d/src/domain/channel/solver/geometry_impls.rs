@@ -39,7 +39,6 @@ use crate::domain::channel::cross_section::CrossSection;
 use crate::domain::channel::geometry::{ChannelGeometry, ChannelType};
 use aequitas::systems::si::quantities::{Area, Length};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::physics::constants::mathematical::{PI, numeric};
 use eunomia::{FloatElement, NumericElement};
 
@@ -88,8 +87,8 @@ impl<T: CfdScalar + Copy + FloatElement> ChannelGeometry<T> {
         let area = match &self.cross_section {
             CrossSection::Rectangular { width, height } => width.into_base() * height.into_base(),
             CrossSection::Circular { diameter } => {
-                let pi = T::from_f64_or_zero(PI);
-                let two = T::from_f64_or_zero(numeric::TWO);
+                let pi = <T as FloatElement>::from_f64(PI);
+                let two = <T as FloatElement>::from_f64(numeric::TWO);
                 let radius = diameter.into_base() / two;
                 pi * radius * radius
             }
@@ -97,8 +96,8 @@ impl<T: CfdScalar + Copy + FloatElement> ChannelGeometry<T> {
                 major_axis,
                 minor_axis,
             } => {
-                let pi = T::from_f64_or_zero(PI);
-                let four = T::from_f64_or_zero(numeric::FOUR);
+                let pi = <T as FloatElement>::from_f64(PI);
+                let four = <T as FloatElement>::from_f64(numeric::FOUR);
                 pi * major_axis.into_base() * minor_axis.into_base() / four
             }
             CrossSection::Trapezoidal {

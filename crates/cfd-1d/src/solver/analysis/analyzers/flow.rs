@@ -8,9 +8,8 @@ use aequitas::systems::si::quantities::{
     Dimensionless, Pressure, ReciprocalTime, Velocity, VolumetricFlowRate,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
 use cfd_core::error::Result;
-use eunomia::NumericElement;
+use eunomia::{FloatElement, NumericElement};
 use petgraph::visit::EdgeRef;
 use std::iter::Sum;
 
@@ -35,9 +34,7 @@ impl<T: CfdScalar + Copy> FlowAnalyzer<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> NetworkAnalyzer<T>
-    for FlowAnalyzer<T>
-{
+impl<T: CfdScalar + Copy + Sum> NetworkAnalyzer<T> for FlowAnalyzer<T> {
     type Result = FlowAnalysis<T>;
 
     fn analyze(&mut self, network: &Network<T>) -> Result<FlowAnalysis<T>> {
@@ -69,7 +66,7 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> NetworkAnalyzer<T>
                 analysis.add_reynolds_number(edge.id.clone(), Dimensionless::from_base(reynolds));
 
                 if hydraulic_diameter > T::ZERO {
-                    let eight = T::from_f64_or_one(8.0);
+                    let eight = <T as FloatElement>::from_f64(8.0);
                     let shear_rate = eight * velocity_mag / hydraulic_diameter;
                     let shear_stress = network.fluid().viscosity.into_base() * shear_rate;
                     analysis.add_wall_shear_rate(
@@ -98,7 +95,7 @@ impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> NetworkAnalyzer<T>
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> FlowAnalyzer<T> {
+impl<T: CfdScalar + Copy> FlowAnalyzer<T> {
     fn determine_flow_regime(
         &self,
         network: &Network<T>,

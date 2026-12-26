@@ -20,7 +20,6 @@
 use std::marker::PhantomData;
 
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::FluidTrait;
 use cfd_schematics::application::ports::GraphSink;
@@ -54,7 +53,7 @@ impl<T, F> NetworkBuilderSink<T, F> {
 
 impl<T, F> GraphSink for NetworkBuilderSink<T, F>
 where
-    T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + NumericElement,
+    T: CfdScalar + Copy + NumericElement,
     F: FluidTrait<T> + Clone,
 {
     type Output = Network<T, F>;

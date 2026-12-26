@@ -5,7 +5,6 @@ use crate::domain::network::Network;
 use crate::solver::analysis::PressureAnalysis;
 use aequitas::systems::si::quantities::{Pressure, PressureGradient};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
 use cfd_core::error::Result;
 use std::iter::Sum;
 
@@ -30,9 +29,7 @@ impl<T: CfdScalar + Copy> PressureAnalyzer<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + Sum> NetworkAnalyzer<T>
-    for PressureAnalyzer<T>
-{
+impl<T: CfdScalar + Copy + Sum> NetworkAnalyzer<T> for PressureAnalyzer<T> {
     type Result = PressureAnalysis<T>;
 
     fn analyze(&mut self, network: &Network<T>) -> Result<PressureAnalysis<T>> {

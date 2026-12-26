@@ -9,12 +9,12 @@ use super::wrapper::Network;
 use crate::physics::resistance::models::minor_loss_coefficient;
 use aequitas::systems::si::quantities::{Area, Dimensionless};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::physics::fluid::FluidTrait;
 use cfd_schematics::domain::model::NetworkBlueprint;
 use cfd_schematics::geometry::metadata::{
     JunctionFamily, JunctionGeometryMetadata, MetadataContainer,
 };
+use eunomia::FloatElement;
 use petgraph::visit::EdgeRef;
 use std::collections::HashMap;
 
@@ -39,7 +39,7 @@ pub(crate) fn apply_blueprint_junction_losses<T, F>(
     blueprint: &NetworkBlueprint,
 ) -> JunctionLossAuditStats
 where
-    T: CfdScalar + Copy + SafeFromF64,
+    T: CfdScalar + Copy,
     F: FluidTrait<T> + Clone,
 {
     use cfd_schematics::domain::model::NodeKind;
@@ -50,7 +50,7 @@ where
     // Falls back to 1060 kg/m³ (whole-blood reference) if the fluid query fails.
     let body_temperature = cfd_core::physics::fluid::blood::constants::BODY_TEMPERATURE.cast::<T>();
     let atmospheric_pressure =
-        T::from_f64_or_zero(cfd_core::physics::constants::physics::thermo::P_ATM);
+        <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM);
     let density = network
         .fluid
         .properties_at(body_temperature.into_base(), atmospheric_pressure)
@@ -150,9 +150,9 @@ where
         );
         let k_run = scale_k_by_angle(profile.run_k, run_angle, profile.run_angle_ref_deg, true);
 
-        let k_branch_t = T::from_f64_or_zero(k_branch);
-        let k_run_t = T::from_f64_or_zero(k_run);
-        let exp_t = T::from_f64_or_zero(profile.area_ratio_exp);
+        let k_branch_t = <T as FloatElement>::from_f64(k_branch);
+        let k_run_t = <T as FloatElement>::from_f64(k_run);
+        let exp_t = <T as FloatElement>::from_f64(profile.area_ratio_exp);
 
         let run_area = run_edges
             .first()
@@ -191,7 +191,7 @@ where
                 let area_ratio_scale = if branch_area_sum > zero_area && area > zero_area {
                     <T as eunomia::FloatElement>::powf(
                         (branch_area_sum / area).into_base(),
-                        T::from_f64_or_zero(0.25),
+                        <T as FloatElement>::from_f64(0.25),
                     )
                 } else {
                     T::ONE

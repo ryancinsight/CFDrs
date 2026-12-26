@@ -20,7 +20,7 @@
 
 use super::geometry::ChannelGeometry;
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
+use eunomia::FloatElement;
 
 /// Minimum Knudsen number for slip-flow regime (Schaaf-Chambre 1961)
 pub const KN_SLIP_MIN: f64 = 0.001;
@@ -72,10 +72,10 @@ impl FlowRegime {
     /// Determine flow regime from Reynolds number alone (no Kn data available).
     ///
     /// Use `classify_with_knudsen` when the Knudsen number is known.
-    pub fn from_reynolds_number<T: CfdScalar + Copy + SafeFromF64>(re: T) -> Self {
+    pub fn from_reynolds_number<T: CfdScalar + Copy>(re: T) -> Self {
         let re_1 = T::ONE;
-        let re_2300 = T::from_f64_or_one(2300.0);
-        let re_4000 = T::from_f64_or_one(4000.0);
+        let re_2300 = <T as FloatElement>::from_f64(2300.0);
+        let re_4000 = <T as FloatElement>::from_f64(4000.0);
 
         if re < re_1 {
             FlowRegime::Stokes
@@ -92,8 +92,8 @@ impl FlowRegime {
     ///
     /// `Kn = λ / Dh` where `λ` is the fluid mean free path and `Dh` is the hydraulic diameter.
     /// When `Kn ≥ 0.001`, slip flow overrides the continuum classification.
-    pub fn classify_with_knudsen<T: CfdScalar + Copy + SafeFromF64>(re: T, kn: T) -> Self {
-        if kn >= T::from_f64_or_one(KN_SLIP_MIN) {
+    pub fn classify_with_knudsen<T: CfdScalar + Copy>(re: T, kn: T) -> Self {
+        if kn >= <T as FloatElement>::from_f64(KN_SLIP_MIN) {
             FlowRegime::SlipFlow
         } else {
             Self::from_reynolds_number(re)

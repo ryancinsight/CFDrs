@@ -9,7 +9,6 @@ use aequitas::systems::si::quantities::{
 use aequitas::systems::si::quantities::{Dimensionless, ReciprocalTime, ThermodynamicTemperature};
 use cfd_core::CfdScalar;
 use cfd_core::{
-    conversion::{SafeFromF64, SafeFromUsize},
     error::{Error, Result},
     physics::boundary::BoundaryCondition,
     physics::fluid::{ConstantPropertyFluid, FluidTrait},
@@ -86,22 +85,23 @@ pub const EDGE_PROPERTY_PLASMA_VISCOSITY_PA_S: &str = "plasma_viscosity_pa_s";
 /// Edge-property key for a transiently assembled local apparent viscosity in Pa·s.
 pub const EDGE_PROPERTY_LOCAL_APPARENT_VISCOSITY_PA_S: &str = "local_apparent_viscosity_pa_s";
 
-impl<T: CfdScalar + Copy + SafeFromF64> From<&ChannelSpec> for EdgeProperties<T> {
+impl<T: CfdScalar + Copy> From<&ChannelSpec> for EdgeProperties<T> {
     /// Convert a `ChannelSpec` from `cfd-schematics` into solver-layer `EdgeProperties`.
     ///
     /// This is the canonical bridge between the schematic domain model and the
     /// 1D solver. It eliminates the need for examples to import `cfd_1d::channel`
     /// types directly.
     fn from(spec: &ChannelSpec) -> Self {
-        let length = Length::from_base(T::from_f64_or_zero(spec.length_m.into_base()));
-        let resistance =
-            HydraulicResistance::from_base(T::from_f64_or_zero(spec.resistance.into_base()));
+        let length = Length::from_base(<T as FloatElement>::from_f64(spec.length_m.into_base()));
+        let resistance = HydraulicResistance::from_base(<T as FloatElement>::from_f64(
+            spec.resistance.into_base(),
+        ));
 
         let (cross_section, area, hydraulic_diameter) = match spec.cross_section {
             CrossSectionSpec::Circular { diameter_m } => {
                 let diameter_m = diameter_m.into_base();
-                let d = Length::from_base(T::from_f64_or_zero(diameter_m));
-                let a = Area::from_base(T::from_f64_or_zero(
+                let d = Length::from_base(<T as FloatElement>::from_f64(diameter_m));
+                let a = Area::from_base(<T as FloatElement>::from_f64(
                     std::f64::consts::PI * (diameter_m / 2.0).powi(2),
                 ));
                 (CrossSection::Circular { diameter: d }, a, Some(d))
@@ -109,10 +109,10 @@ impl<T: CfdScalar + Copy + SafeFromF64> From<&ChannelSpec> for EdgeProperties<T>
             CrossSectionSpec::Rectangular { width_m, height_m } => {
                 let width_m = width_m.into_base();
                 let height_m = height_m.into_base();
-                let w = Length::from_base(T::from_f64_or_zero(width_m));
-                let h = Length::from_base(T::from_f64_or_zero(height_m));
-                let a = Area::from_base(T::from_f64_or_zero(width_m * height_m));
-                let dh = Length::from_base(T::from_f64_or_zero(
+                let w = Length::from_base(<T as FloatElement>::from_f64(width_m));
+                let h = Length::from_base(<T as FloatElement>::from_f64(height_m));
+                let a = Area::from_base(<T as FloatElement>::from_f64(width_m * height_m));
+                let dh = Length::from_base(<T as FloatElement>::from_f64(
                     2.0 * width_m * height_m / (width_m + height_m),
                 ));
                 (
@@ -329,10 +329,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
     }
 
     /// Get characteristic length of the network
-    pub fn characteristic_length(&self) -> T
-    where
-        T: SafeFromUsize,
-    {
+    pub fn characteristic_length(&self) -> T {
         // Calculate based on average edge length
         if self.properties.is_empty() {
             T::ONE
@@ -342,15 +339,12 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
                 .values()
                 .map(|p| p.length.into_base())
                 .fold(T::ZERO, |a, b| a + b);
-            total_length / T::from_usize_or_one(self.properties.len())
+            total_length / <T as FloatElement>::from_f64(self.properties.len() as f64)
         }
     }
 
     /// Update network state from solution vector
-    pub fn update_from_solution(&mut self, solution: &Array1<T>) -> Result<()>
-    where
-        T: SafeFromF64 + SafeFromUsize,
-    {
+    pub fn update_from_solution(&mut self, solution: &Array1<T>) -> Result<()> {
         // Direct copy: pressures[i] = solution[i]
         let n = solution.size();
         self.pressures.resize(n, Pressure::from_base(T::ZERO));
@@ -485,13 +479,13 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
         Ok((conditions, apparent_viscosity))
     }
 
-    fn resistance_update_context(&self) -> Result<ResistanceUpdateContext<T>>
-    where
-        T: SafeFromF64,
-    {
+    fn resistance_update_context(&self) -> Result<ResistanceUpdateContext<T>> {
         let epsilon = T::default_epsilon();
-        let t_std = T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD);
-        let p_std = T::from_f64_or_zero(cfd_core::physics::constants::physics::thermo::P_ATM);
+        let t_std = <T as FloatElement>::from_f64(
+            cfd_core::physics::constants::physics::thermo::T_STANDARD,
+        );
+        let p_std =
+            <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM);
         let state = self.fluid.properties_at(t_std, p_std)?;
         Ok(ResistanceUpdateContext {
             calculator: crate::physics::resistance::ResistanceCalculator::new(),
@@ -500,16 +494,17 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
             t_std,
             density: state.density.into_base(),
             viscosity: state.dynamic_viscosity.into_base(),
-            durst_limit: T::from_f64_or_one(50.0),
-            durst_offset: T::from_f64_or_one(2.28),
-            sixty_four: T::from_f64_or_one(64.0),
-            eight: T::from_f64_or_one(8.0),
-            microchannel_limit: T::from_f64_or_one(300.0e-6),
-            default_hematocrit: T::from_f64_or_zero(
+            durst_limit: <T as FloatElement>::from_f64(50.0),
+            durst_offset: <T as FloatElement>::from_f64(2.28),
+            sixty_four: <T as FloatElement>::from_f64(64.0),
+            eight: <T as FloatElement>::from_f64(8.0),
+            microchannel_limit: <T as FloatElement>::from_f64(300.0e-6),
+            default_hematocrit: <T as FloatElement>::from_f64(
                 cfd_core::physics::fluid::blood::constants::NORMAL_HEMATOCRIT.into_base(),
             ),
-            default_plasma_viscosity: state.dynamic_viscosity.into_base() / T::from_f64_or_one(3.2),
-            tiny: T::from_f64_or(epsilon.to_f64().max(1.0e-7), epsilon),
+            default_plasma_viscosity: state.dynamic_viscosity.into_base()
+                / <T as FloatElement>::from_f64(3.2),
+            tiny: <T as FloatElement>::from_f64(epsilon.to_f64().max(1.0e-7)),
         })
     }
 
@@ -518,10 +513,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
         edge_idx: EdgeIndex,
         flow_rate: T,
         context: &ResistanceUpdateContext<T>,
-    ) -> Result<()>
-    where
-        T: SafeFromF64,
-    {
+    ) -> Result<()> {
         let (resistance, quad_coeff) = {
             let Some(props) = self.properties.get(&edge_idx) else {
                 return Ok(());
@@ -547,7 +539,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
                 context.epsilon,
             )?;
 
-            let rectangular_laminar_max = T::from_f64_or_one(2300.0);
+            let rectangular_laminar_max = <T as FloatElement>::from_f64(2300.0);
             let is_rectangular = matches!(
                 &res_geometry,
                 crate::physics::resistance::ChannelGeometry::Rectangular { .. }
@@ -632,10 +624,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
     }
 
     /// Re-calculate resistances and quadratic coefficients for all edges based on current flow rates.
-    pub fn update_resistances(&mut self) -> Result<()>
-    where
-        T: SafeFromF64,
-    {
+    pub fn update_resistances(&mut self) -> Result<()> {
         let edge_indices: Vec<_> = self.graph.edge_indices().collect();
         let context = self.resistance_update_context()?;
         self.propagate_blood_hematocrit(&context)?;
@@ -651,16 +640,13 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
         Ok(())
     }
 
-    fn propagate_blood_hematocrit(&mut self, context: &ResistanceUpdateContext<T>) -> Result<()>
-    where
-        T: SafeFromF64,
-    {
+    fn propagate_blood_hematocrit(&mut self, context: &ResistanceUpdateContext<T>) -> Result<()> {
         if !context.is_blood_like {
             return Ok(());
         }
 
         let node_indices: Vec<_> = self.graph.node_indices().collect();
-        let tolerance = T::from_f64_or(1.0e-9, context.epsilon);
+        let tolerance = <T as FloatElement>::from_f64(1.0e-9);
         let max_sweeps = self.graph.node_count().clamp(2, 12);
         let mut node_hematocrit = vec![context.default_hematocrit; self.graph.node_count()];
         let mut next_node_hematocrit = vec![context.default_hematocrit; self.graph.node_count()];
@@ -866,10 +852,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
         daughter_b: (EdgeIndex, T),
         feed_hematocrit: T,
         epsilon: T,
-    ) -> Option<(EdgeIndex, T, EdgeIndex, T)>
-    where
-        T: SafeFromF64,
-    {
+    ) -> Option<(EdgeIndex, T, EdgeIndex, T)> {
         let parent_diameter = self
             .properties
             .get(&parent_edge)?
@@ -912,9 +895,9 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
 
         Some((
             daughter_a.0,
-            T::try_from_f64(result_a.daughter_hematocrit).ok()?,
+            <T as FloatElement>::from_f64(result_a.daughter_hematocrit),
             daughter_b.0,
-            T::try_from_f64(hematocrit_b).ok()?,
+            <T as FloatElement>::from_f64(hematocrit_b),
         ))
     }
 
@@ -1047,7 +1030,7 @@ fn channel_to_res_geometry<T: cfd_core::CfdScalar + Copy>(
 /// entrance correction is undefined and the base laminar conductance must
 /// generate the first pressure-driven iterate.
 #[allow(clippy::too_many_arguments)]
-fn apply_resistance_corrections<T: cfd_core::CfdScalar + Copy + SafeFromF64>(
+fn apply_resistance_corrections<T: cfd_core::CfdScalar + Copy>(
     r: &mut HydraulicResistance<T>,
     d_h: T,
     area: T,
@@ -1121,7 +1104,7 @@ fn apply_resistance_corrections<T: cfd_core::CfdScalar + Copy + SafeFromF64>(
 /// diameter, hematocrit in `[0, 0.95]`, and positive plasma viscosity, so it
 /// provides a finite resistance for the first linear solve. Once `Q != 0`, the
 /// shear rate `8|Q|/(A D_h)` is defined and the shear-dependent model enters.
-pub fn blood_microchannel_apparent_viscosity<T: cfd_core::CfdScalar + Copy + SafeFromF64>(
+pub fn blood_microchannel_apparent_viscosity<T: cfd_core::CfdScalar + Copy>(
     d_h: T,
     flow_rate: T,
     area: T,
@@ -1146,7 +1129,7 @@ pub fn blood_microchannel_apparent_viscosity<T: cfd_core::CfdScalar + Copy + Saf
     )
     .into_base();
     if flow_rate_m3_s == 0.0 {
-        return Some(T::from_f64_or_zero(secomb));
+        return Some(<T as FloatElement>::from_f64(secomb));
     }
     let quemada = crate::physics::cell_separation::rouleaux_aggregation::checked_quemada_viscosity(
         aequitas::systems::si::quantities::ReciprocalTime::from_base(shear_rate),
@@ -1156,7 +1139,7 @@ pub fn blood_microchannel_apparent_viscosity<T: cfd_core::CfdScalar + Copy + Saf
     .map_or(secomb, DynamicViscosity::into_base);
 
     let target = secomb.max(quemada);
-    Some(T::from_f64_or_zero(target))
+    Some(<T as FloatElement>::from_f64(target))
 }
 
 #[cfg(test)]

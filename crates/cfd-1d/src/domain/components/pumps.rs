@@ -34,11 +34,11 @@
 //! - `efficiency ∈ [0, 1]`: clamped on set
 //! - `operating_point ∈ [0, 1]`: clamped on set (0 = stall, 1 = free delivery)
 
-use super::{Component, constants, real_from_f64};
+use super::{Component, constants};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::ConstantPropertyFluid;
+use eunomia::FloatElement;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -74,20 +74,20 @@ pub struct Micropump<T: CfdScalar + Copy> {
     pub parameters: HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Micropump<T> {
+impl<T: CfdScalar + Copy> Micropump<T> {
     /// Create a new micropump
     pub fn new(max_flow_rate: T, max_pressure: T) -> Self {
         Self {
             max_flow_rate,
             max_pressure,
-            efficiency: real_from_f64(constants::DEFAULT_PUMP_EFFICIENCY),
+            efficiency: <T as FloatElement>::from_f64(constants::DEFAULT_PUMP_EFFICIENCY),
             operating_point: T::ONE,
             parameters: HashMap::new(),
         }
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for Micropump<T> {
+impl<T: CfdScalar + Copy> Component<T> for Micropump<T> {
     /// Returns **zero** — pumps contribute no passive resistance to the conductance matrix.
     ///
     /// **Invariant**: A pump is a Neumann source (Q_pump injected at the driven node), not

@@ -4,9 +4,8 @@ use aequitas::systems::si::quantities::{
     Area, HydraulicResistance, Length, QuadraticHydraulicResistance, VolumetricFlowRate,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_schematics::domain::model::EdgeKind;
-use eunomia::NumericElement;
+use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 
 /// Edge in the network
@@ -32,21 +31,21 @@ pub struct Edge<T: CfdScalar + Copy> {
 
 use cfd_schematics::domain::model::ChannelSpec;
 
-impl<T: CfdScalar + Copy + SafeFromF64> From<&ChannelSpec> for Edge<T> {
+impl<T: CfdScalar + Copy> From<&ChannelSpec> for Edge<T> {
     fn from(spec: &ChannelSpec) -> Self {
-        let mut resistance = T::from_f64_or_zero(spec.resistance.into_base());
-        let mut quad_coeff = T::from_f64_or_zero(spec.quad_coeff.into_base());
+        let mut resistance = <T as FloatElement>::from_f64(spec.resistance.into_base());
+        let mut quad_coeff = <T as FloatElement>::from_f64(spec.quad_coeff.into_base());
 
         match spec.kind {
             EdgeKind::Valve => {
                 if let Some(loss) = spec.valve_loss_coefficient {
-                    quad_coeff = T::from_f64_or_zero(loss.into_base());
+                    quad_coeff = <T as FloatElement>::from_f64(loss.into_base());
                 }
                 // Ensure non-zero to pass builder validation if nothing else set
                 if <T as NumericElement>::abs(resistance) < T::default_epsilon()
                     && <T as NumericElement>::abs(quad_coeff) < T::default_epsilon()
                 {
-                    resistance = T::from_f64_or_zero(1e-6);
+                    resistance = <T as FloatElement>::from_f64(1e-6);
                 }
             }
             EdgeKind::Pump | EdgeKind::Pipe => {}
@@ -55,12 +54,12 @@ impl<T: CfdScalar + Copy + SafeFromF64> From<&ChannelSpec> for Edge<T> {
         let area = match spec.cross_section {
             cfd_schematics::domain::model::CrossSectionSpec::Circular { diameter_m } => {
                 let diameter_m = diameter_m.into_base();
-                T::from_f64_or_zero(std::f64::consts::PI * (diameter_m / 2.0).powi(2))
+                <T as FloatElement>::from_f64(std::f64::consts::PI * (diameter_m / 2.0).powi(2))
             }
             cfd_schematics::domain::model::CrossSectionSpec::Rectangular { width_m, height_m } => {
                 let width_m = width_m.into_base();
                 let height_m = height_m.into_base();
-                T::from_f64_or_zero(width_m * height_m)
+                <T as FloatElement>::from_f64(width_m * height_m)
             }
         };
 

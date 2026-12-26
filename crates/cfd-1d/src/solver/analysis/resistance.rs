@@ -16,7 +16,7 @@
 
 use aequitas::systems::si::quantities::HydraulicResistance;
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromUsize;
+use eunomia::FloatElement;
 use std::collections::HashMap;
 use std::iter::Sum;
 
@@ -77,7 +77,7 @@ where
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromUsize + Sum> ResistanceAnalysis<T> {
+impl<T: CfdScalar + Copy + Sum> ResistanceAnalysis<T> {
     /// Create a new resistance analysis
     #[must_use]
     pub fn new() -> Self {
@@ -121,7 +121,9 @@ impl<T: CfdScalar + Copy + SafeFromUsize + Sum> ResistanceAnalysis<T> {
             HydraulicResistance::from_base(T::ZERO)
         } else {
             let sum: T = self.resistances.values().map(|r| r.into_base()).sum();
-            HydraulicResistance::from_base(sum / T::from_usize_or_one(self.resistances.len()))
+            HydraulicResistance::from_base(
+                sum / <T as FloatElement>::from_f64(self.resistances.len() as f64),
+            )
         }
     }
 
@@ -160,7 +162,7 @@ impl<T: CfdScalar + Copy + SafeFromUsize + Sum> ResistanceAnalysis<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromUsize + Sum> Default for ResistanceAnalysis<T> {
+impl<T: CfdScalar + Copy + Sum> Default for ResistanceAnalysis<T> {
     fn default() -> Self {
         Self::new()
     }

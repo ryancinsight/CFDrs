@@ -16,10 +16,9 @@ use aequitas::systems::si::quantities::{
     Area, HydraulicResistance, Length, Pressure, VolumetricFlowRate,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
 use cfd_core::error::{Error, Result};
 use cfd_schematics::domain::model::{ChannelShape, EdgeKind, NetworkBlueprint};
-use eunomia::NumericElement;
+use eunomia::{FloatElement, NumericElement};
 use petgraph::graph::NodeIndex;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -53,7 +52,7 @@ pub fn network_from_blueprint<T, F>(
     fluid: F,
 ) -> Result<crate::domain::network::wrapper::Network<T, F>>
 where
-    T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + NumericElement,
+    T: CfdScalar + Copy + NumericElement,
     F: FluidTrait<T> + Clone,
 {
     validate_blueprint_for_1d_solve(blueprint)?;
@@ -167,7 +166,7 @@ where
                 authored_resistance
             )));
         }
-        let seed_r = T::from_f64_or_zero(authored_resistance.max(f64::EPSILON));
+        let seed_r = <T as FloatElement>::from_f64(authored_resistance.max(f64::EPSILON));
         let mut edge = Edge::new(ch_spec.id.as_str().to_string(), ch_spec.kind);
         edge.resistance = HydraulicResistance::from_base(seed_r);
         edge.area = match ch_spec.cross_section {
@@ -180,7 +179,7 @@ where
                         diameter_m
                     )));
                 }
-                Area::from_base(T::from_f64_or_zero(
+                Area::from_base(<T as FloatElement>::from_f64(
                     std::f64::consts::PI * (diameter_m / 2.0).powi(2),
                 ))
             }
@@ -199,7 +198,7 @@ where
                         height_m
                     )));
                 }
-                Area::from_base(T::from_f64_or_zero(width_m * height_m))
+                Area::from_base(<T as FloatElement>::from_f64(width_m * height_m))
             }
         };
 
@@ -215,14 +214,14 @@ where
         .to_ascii_lowercase()
         .contains("blood");
     let blood_state = network.fluid().properties_at(
-        T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD),
-        T::from_f64_or_zero(cfd_core::physics::constants::physics::thermo::P_ATM),
+        <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::T_STANDARD),
+        <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM),
     )?;
-    let default_hematocrit = T::from_f64_or_zero(
+    let default_hematocrit = <T as FloatElement>::from_f64(
         cfd_core::physics::fluid::blood::constants::NORMAL_HEMATOCRIT.into_base(),
     );
     let default_plasma_viscosity =
-        blood_state.dynamic_viscosity.into_base() / T::from_f64_or_one(3.2);
+        blood_state.dynamic_viscosity.into_base() / <T as FloatElement>::from_f64(3.2);
 
     let calculator: ResistanceCalculator<T> = ResistanceCalculator::new();
 
@@ -235,13 +234,13 @@ where
                 length_m
             )));
         }
-        let length = Length::from_base(T::from_f64_or_zero(length_m));
+        let length = Length::from_base(<T as FloatElement>::from_f64(length_m));
 
         let (area, dh, cross_section, res_geom) = match ch_spec.cross_section {
             CrossSectionSpec::Circular { diameter_m } => {
                 let diameter_m = diameter_m.into_base();
-                let d = Length::from_base(T::from_f64_or_zero(diameter_m));
-                let a = Area::from_base(T::from_f64_or_zero(
+                let d = Length::from_base(<T as FloatElement>::from_f64(diameter_m));
+                let a = Area::from_base(<T as FloatElement>::from_f64(
                     std::f64::consts::PI * (diameter_m / 2.0).powi(2),
                 ));
                 (
@@ -257,10 +256,10 @@ where
             CrossSectionSpec::Rectangular { width_m, height_m } => {
                 let width_m = width_m.into_base();
                 let height_m = height_m.into_base();
-                let w = Length::from_base(T::from_f64_or_zero(width_m));
-                let h = Length::from_base(T::from_f64_or_zero(height_m));
-                let a = Area::from_base(T::from_f64_or_zero(width_m * height_m));
-                let dh = Length::from_base(T::from_f64_or_zero(
+                let w = Length::from_base(<T as FloatElement>::from_f64(width_m));
+                let h = Length::from_base(<T as FloatElement>::from_f64(height_m));
+                let a = Area::from_base(<T as FloatElement>::from_f64(width_m * height_m));
+                let dh = Length::from_base(<T as FloatElement>::from_f64(
                     2.0 * width_m * height_m / (width_m + height_m),
                 ));
                 (
@@ -291,7 +290,7 @@ where
             length,
             cross_section,
             surface: SurfaceProperties {
-                roughness: Length::from_base(T::from_f64_or_zero(1e-7)),
+                roughness: Length::from_base(<T as FloatElement>::from_f64(1e-7)),
                 contact_angle: None,
                 surface_energy: None,
                 wettability: Wettability::Hydrophilic,
@@ -315,7 +314,7 @@ where
             length,
             area,
             hydraulic_diameter: dh,
-            resistance: HydraulicResistance::from_base(T::from_f64_or_zero(
+            resistance: HydraulicResistance::from_base(<T as FloatElement>::from_f64(
                 ch_spec.resistance.into_base(),
             )),
             geometry: Some(channel_geometry),
@@ -335,7 +334,9 @@ where
         }
 
         let mut conds = FlowConditions::new(Velocity::from_base(T::ZERO));
-        conds.flow_rate = Some(VolumetricFlowRate::from_base(T::from_f64_or_zero(1e-12)));
+        conds.flow_rate = Some(VolumetricFlowRate::from_base(
+            <T as FloatElement>::from_f64(1e-12),
+        ));
         if refined.is_none() {
             refined = calculator
                 .calculate_coefficients_auto(&res_geom, network.fluid(), &conds)
@@ -357,7 +358,7 @@ where
                             re_estimate,
                             l_over_dh,
                         );
-                    resistance_scale *= T::from_f64_or_one(multiplier);
+                    resistance_scale *= <T as FloatElement>::from_f64(multiplier);
                 }
 
                 if is_blood_like && dh_f64 < 300.0e-6 {
@@ -383,7 +384,7 @@ where
                         let local_mu = network
                             .fluid()
                             .viscosity_at_shear(
-                                T::from_f64_or_zero(local_shear_rate),
+                                <T as FloatElement>::from_f64(local_shear_rate),
                                 conds.temperature.into_base(),
                                 conds.pressure.into_base(),
                             )
@@ -446,7 +447,7 @@ where
                 continue;
             };
 
-            let length_t = T::from_f64_or_zero(ch_spec.length_m.into_base());
+            let length_t = <T as FloatElement>::from_f64(ch_spec.length_m.into_base());
             let bend_radius_m = bend_radius_m.into_base();
             let bend_r = if bend_radius_m <= 0.0 || !bend_radius_m.is_finite() {
                 return Err(cfd_core::error::Error::InvalidConfiguration(format!(
@@ -455,7 +456,7 @@ where
                     bend_radius_m
                 )));
             } else {
-                T::from_f64_or_zero(bend_radius_m)
+                <T as FloatElement>::from_f64(bend_radius_m)
             };
 
             let cross_section = match ch_spec.cross_section {
@@ -470,7 +471,7 @@ where
                 }
             };
 
-            let total_length = length_t * T::from_usize_or_one(total_segments);
+            let total_length = length_t * <T as FloatElement>::from_f64(total_segments as f64);
 
             let serp_model = {
                 use cfd_schematics::SerpentineWaveType;
@@ -483,12 +484,14 @@ where
             };
 
             let mut conds: FC<T> = FC::new(Velocity::from_base(T::ZERO));
-            conds.flow_rate = Some(VolumetricFlowRate::from_base(T::from_f64_or_zero(1e-12)));
+            conds.flow_rate = Some(VolumetricFlowRate::from_base(
+                <T as FloatElement>::from_f64(1e-12),
+            ));
 
             if let Ok((r_total, k_total)) =
                 serp_model.calculate_coefficients(network.fluid(), &conds)
             {
-                let n_segs = T::from_usize_or_one(total_segments.max(1));
+                let n_segs = <T as FloatElement>::from_f64(total_segments.max(1) as f64);
                 let r_seg = r_total / n_segs;
                 let k_seg = k_total / n_segs;
 
@@ -531,7 +534,7 @@ pub fn apply_blueprint_boundary_conditions<T, F, S>(
     outlet_pressure: Pressure<T>,
 ) -> Result<()>
 where
-    T: CfdScalar + Copy + SafeFromF64 + SafeFromUsize + NumericElement,
+    T: CfdScalar + Copy + NumericElement,
     F: FluidTrait<T>,
     S: BuildHasher,
 {
@@ -553,11 +556,11 @@ where
             match boundary.boundary {
                 BranchBoundarySpecification::Pressure { pressure_pa } => {
                     let pressure =
-                        Pressure::from_base(T::from_f64_or_zero(pressure_pa.into_base()));
+                        Pressure::from_base(<T as FloatElement>::from_f64(pressure_pa.into_base()));
                     network.set_pressure(node_idx, pressure);
                 }
                 BranchBoundarySpecification::FlowRate { flow_rate_m3_s } => {
-                    let flow_rate = VolumetricFlowRate::from_base(T::from_f64_or_zero(
+                    let flow_rate = VolumetricFlowRate::from_base(<T as FloatElement>::from_f64(
                         flow_rate_m3_s.into_base(),
                     ));
                     network.set_neumann_flow(node_idx, flow_rate);

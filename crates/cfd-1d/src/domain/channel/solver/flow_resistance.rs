@@ -58,7 +58,6 @@ use aequitas::systems::si::quantities::{
     Dimensionless, Length, ThermodynamicTemperature, Velocity,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::constants::physics::dimensionless::reynolds::{
     PIPE_LAMINAR_MAX, PIPE_TURBULENT_MIN,
@@ -67,7 +66,7 @@ use cfd_core::physics::constants::physics::thermo::T_STANDARD;
 use cfd_core::physics::fluid::{ConstantFluid, ConstantPropertyFluid};
 use eunomia::{FloatElement, NumericElement};
 
-impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
+impl<T: CfdScalar + Copy> Channel<T> {
     /// Create a new channel with geometry.
     pub fn new(geometry: ChannelGeometry<T>) -> Self {
         Self {
@@ -81,7 +80,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
             },
             numerical_params: NumericalParameters {
                 discretization_points: 100,
-                tolerance: T::from_f64_or_one(1e-6),
+                tolerance: <T as FloatElement>::from_f64(1e-6),
                 entrance_effects: false,
                 surface_tension_effects: false,
             },
@@ -101,7 +100,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
     /// # Errors
     /// Returns an error if flow state calculation or resistance computation fails.
     pub fn calculate_resistance(&mut self, fluid: &ConstantPropertyFluid<T>) -> Result<T> {
-        let standard = ThermodynamicTemperature::from_base(T::from_f64_or_one(T_STANDARD));
+        let standard =
+            ThermodynamicTemperature::from_base(<T as FloatElement>::from_f64(T_STANDARD));
         self.calculate_resistance_at(fluid, standard)
     }
 
@@ -165,14 +165,15 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
             let entrance_length = match self.flow_state.flow_regime {
                 FlowRegime::Laminar | FlowRegime::Stokes => {
                     // Schlichting (1979): L_e / Dh = 0.06 Re
-                    dh * T::from_f64_or_one(0.06) * re
+                    dh * <T as FloatElement>::from_f64(0.06) * re
                 }
                 FlowRegime::Transitional | FlowRegime::Turbulent => {
                     // L_e / Dh = 4.4 Re^(1/6)
-                    let one_sixth = T::from_f64_or_one(1.0 / 6.0);
-                    dh * T::from_f64_or_one(4.4) * <T as FloatElement>::powf(re, one_sixth)
+                    let one_sixth = <T as FloatElement>::from_f64(1.0 / 6.0);
+                    dh * <T as FloatElement>::from_f64(4.4)
+                        * <T as FloatElement>::powf(re, one_sixth)
                 }
-                FlowRegime::SlipFlow => dh * T::from_f64_or_one(0.06) * re,
+                FlowRegime::SlipFlow => dh * <T as FloatElement>::from_f64(0.06) * re,
             };
             self.flow_state.entrance_effects = self.geometry.length.into_base() < entrance_length;
         }
@@ -211,8 +212,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> Channel<T> {
             )
         })?;
 
-        let re_l = T::from_f64_or_one(PIPE_LAMINAR_MAX);
-        let re_u = T::from_f64_or_one(PIPE_TURBULENT_MIN);
+        let re_l = <T as FloatElement>::from_f64(PIPE_LAMINAR_MAX);
+        let re_u = <T as FloatElement>::from_f64(PIPE_TURBULENT_MIN);
 
         let r_l = self.laminar_resistance(fluid)?;
         let r_u = self.turbulent_resistance(fluid)?;
