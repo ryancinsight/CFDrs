@@ -1,10 +1,15 @@
 //! Update and trait-impl methods for `SpalartAllmaras`.
 
 use super::SpalartAllmaras;
-use super::wall_distance::wall_distance_field_2d;
+use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryManager;
+use crate::physics::turbulence::constants::EPSILON_MIN;
+use crate::physics::turbulence::scalar_transport::{
+    Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
+    largest, rate_bound,
+};
 use aequitas::systems::si::quantities::KinematicViscosity;
-use cfd_core::{error::Result, physics::constants::mathematical::numeric::TWO};
-use eunomia::RealField;
+use cfd_core::error::{Error, Result};
+use eunomia::{NumericElement, RealField};
 use leto::geometry::Vector2;
 use tracing::instrument;
 
@@ -12,6 +17,10 @@ impl<T: RealField> SpalartAllmaras<T> {
     /// Update modified turbulent viscosity field with explicit wall distances
     ///
     /// This method allows providing custom wall distances (e.g., for DES where d is replaced by min(d, Cdes*Delta))
+    ///
+    /// # Errors
+    /// Rejects a spacing or a step that is not finite and positive, and fields that are
+    /// not finite. The field is unchanged then.
     #[instrument(skip(
         self,
         nu_tilde,
@@ -23,7 +32,7 @@ impl<T: RealField> SpalartAllmaras<T> {
         dt
     ))]
     pub fn update_with_distance(
-        &self,
+        &mut self,
         nu_tilde: &mut [T],
         velocity: &[Vector2<T>],
         molecular_viscosity: T,
@@ -32,91 +41,38 @@ impl<T: RealField> SpalartAllmaras<T> {
         dy: T,
         dt: T,
     ) -> Result<()> {
-        // Temporary storage for new values
-        let mut nu_new = vec![T::ZERO; nu_tilde.len()];
-        let two = T::from_f64(TWO);
-
-        for j in 1..self.ny - 1 {
-            for i in 1..self.nx - 1 {
-                let idx = j * self.nx + i;
-
-                // Compute velocity gradients
-                let du_dx = (velocity[idx + 1][0] - velocity[idx - 1][0]) / (two * dx);
-                let du_dy = (velocity[idx + self.nx][0] - velocity[idx - self.nx][0]) / (two * dy);
-                let dv_dx = (velocity[idx + 1][1] - velocity[idx - 1][1]) / (two * dx);
-                let dv_dy = (velocity[idx + self.nx][1] - velocity[idx - self.nx][1]) / (two * dy);
-
-                let velocity_gradient = [[du_dx, du_dy], [dv_dx, dv_dy]];
-
-                // Calculate vorticity
-                let vorticity = self.vorticity_magnitude(&velocity_gradient);
-
-                // Calculate modified vorticity
-                let s_tilde = self.modified_vorticity(
-                    vorticity,
-                    nu_tilde[idx],
-                    molecular_viscosity,
-                    wall_distances[idx],
-                );
-
-                // Production term
-                let production = self.production(nu_tilde[idx], s_tilde);
-
-                // Wall destruction function
-                let fw =
-                    self.wall_destruction_function(nu_tilde[idx], s_tilde, wall_distances[idx]);
-
-                // Destruction term
-                let destruction = self.destruction(nu_tilde[idx], wall_distances[idx], fw);
-
-                // Diffusion term: (1/σ)∇·[(ν+ν̃)∇ν̃]
-                let nu_total_e = molecular_viscosity + nu_tilde[idx + 1];
-                let nu_total_w = molecular_viscosity + nu_tilde[idx - 1];
-                let nu_total_n = molecular_viscosity + nu_tilde[idx + self.nx];
-                let nu_total_s = molecular_viscosity + nu_tilde[idx - self.nx];
-
-                let dnu_dx_e = (nu_tilde[idx + 1] - nu_tilde[idx]) / dx;
-                let dnu_dx_w = (nu_tilde[idx] - nu_tilde[idx - 1]) / dx;
-                let dnu_dy_n = (nu_tilde[idx + self.nx] - nu_tilde[idx]) / dy;
-                let dnu_dy_s = (nu_tilde[idx] - nu_tilde[idx - self.nx]) / dy;
-
-                let diffusion_x = (nu_total_e * dnu_dx_e - nu_total_w * dnu_dx_w) / dx;
-                let diffusion_y = (nu_total_n * dnu_dy_n - nu_total_s * dnu_dy_s) / dy;
-                let diffusion = (diffusion_x + diffusion_y) / self.sigma;
-
-                // Cross-diffusion term: (Cb2/σ)|∇ν̃|²
-                let dnu_dx = (nu_tilde[idx + 1] - nu_tilde[idx - 1]) / (two * dx);
-                let dnu_dy = (nu_tilde[idx + self.nx] - nu_tilde[idx - self.nx]) / (two * dy);
-                let grad_nu_sq = dnu_dx * dnu_dx + dnu_dy * dnu_dy;
-                let cross_diffusion = (self.cb2 / self.sigma) * grad_nu_sq;
-
-                // Trip term (zero for fully turbulent)
-                let trip = self.trip_term(nu_tilde[idx], wall_distances[idx]);
-
-                // Explicit time integration
-                nu_new[idx] = nu_tilde[idx]
-                    + dt * (production - destruction + diffusion + cross_diffusion + trip);
-
-                // Ensure positive values
-                nu_new[idx] = nu_new[idx].max_scalar(T::ZERO);
-            }
+        let manager = TurbulenceBoundaryManager::try_new(self.nx, self.ny, dx, dy)?;
+        if wall_distances.len() != nu_tilde.len() {
+            return Err(Error::InvalidInput(format!(
+                "SpalartAllmaras::update_with_distance: {} wall distances for {} nodes",
+                wall_distances.len(),
+                nu_tilde.len()
+            )));
         }
-
-        // Update field with efficient slice copy
-        nu_tilde.copy_from_slice(&nu_new);
-
-        // Apply boundary conditions
-        self.apply_boundary_conditions(nu_tilde);
-
-        Ok(())
+        let nx = self.nx;
+        self.integrate(
+            nu_tilde,
+            velocity,
+            molecular_viscosity,
+            |i, j| wall_distances[j * nx + i],
+            &manager,
+            [dx, dy],
+            dt,
+        )
     }
 
     /// Update modified turbulent viscosity field
     ///
-    /// Solves: ∂ν̃/∂t = P - D + (1/σ)∇·[(ν+ν̃)∇ν̃] + (Cb2/σ)|∇ν̃|²
+    /// Solves the equation of [`SpalartAllmaras`] with the distance to the nearest side
+    /// of the grid. An interval longer than the stability limit is divided into equal
+    /// sub-steps.
+    ///
+    /// # Errors
+    /// Rejects a spacing or a step that is not finite and positive, and fields that are
+    /// not finite. The field is unchanged then.
     #[instrument(skip(self, nu_tilde, velocity, molecular_viscosity, dx, dy, dt))]
     pub fn update(
-        &self,
+        &mut self,
         nu_tilde: &mut [T],
         velocity: &[Vector2<T>],
         molecular_viscosity: T,
@@ -124,19 +80,168 @@ impl<T: RealField> SpalartAllmaras<T> {
         dy: T,
         dt: T,
     ) -> Result<()> {
-        // Calculate wall distances
-        let wall_distances = wall_distance_field_2d(self.nx, self.ny, dx, dy);
-
-        // Update with calculated wall distances
-        self.update_with_distance(
+        let manager = TurbulenceBoundaryManager::try_new(self.nx, self.ny, dx, dy)?;
+        self.integrate(
             nu_tilde,
             velocity,
             molecular_viscosity,
-            &wall_distances,
-            dx,
-            dy,
+            |i, j| manager.wall_distance(i, j),
+            &manager,
+            [dx, dy],
             dt,
         )
+    }
+
+    fn integrate(
+        &mut self,
+        nu_tilde: &mut [T],
+        velocity: &[Vector2<T>],
+        molecular_viscosity: T,
+        wall_distance: impl Fn(usize, usize) -> T,
+        manager: &TurbulenceBoundaryManager<T>,
+        [dx, dy]: [T; 2],
+        dt: T,
+    ) -> Result<()> {
+        let grid = Grid {
+            x: UniformAxis::try_new(self.nx, dx)?,
+            y: UniformAxis::try_new(self.ny, dy)?,
+        };
+        let flow = NodalVelocity::new(velocity, self.nx);
+        // The |∇ν̃|² term adds at most c_b2 Γ_f to the diffusive coefficient of a face,
+        // see `SaClosure`.
+        let gradient_margin = T::ONE + self.cb2;
+        let field_bound = |nu_tilde: &[T]| {
+            let [largest] = largest(nu_tilde.len(), |node| [nu_tilde[node]]);
+            (molecular_viscosity + largest) / self.sigma
+        };
+
+        // The closure functions borrow the model, so the row buffers leave it.
+        let mut transport = std::mem::replace(&mut self.transport, ScalarTransport::new(0));
+        let model = &*self;
+        let mut closure = SaClosure {
+            model,
+            velocity,
+            grid: &grid,
+            nu: molecular_viscosity,
+            wall_distance,
+        };
+        let mut integrate = || {
+            let mut steps = SubSteps::try_new(dt)?;
+            loop {
+                let bound = rate_bound(&grid, velocity, field_bound(nu_tilde)) * gradient_margin;
+                let step = steps.next(bound, || {
+                    gradient_margin
+                        * transport.largest_rate::<0, _, _>(
+                            [&*nu_tilde],
+                            &grid,
+                            &flow,
+                            &mut closure,
+                        )
+                })?;
+                transport.advance(
+                    &mut [&mut *nu_tilde],
+                    &grid,
+                    &flow,
+                    &step,
+                    [T::ZERO],
+                    &mut closure,
+                );
+                model.apply_boundary_conditions(manager, nu_tilde);
+                if steps.is_done() {
+                    return Ok(());
+                }
+            }
+        };
+        let result = integrate();
+        self.transport = transport;
+        result
+    }
+}
+
+/// Coefficients of the ν̃ equation.
+///
+/// `c_b2 |∇ν̃|²` uses the mean square of the two one-sided differences of each axis. A
+/// face then contributes `[Γ_f + c_b2 (ν̃_N − ν̃_P)/(2σ)] (ν̃_N − ν̃_P)/(d Δ)` to the
+/// diffusion and the gradient term together. The bracket is positive for `c_b2 < 1` and
+/// at most `(1 + c_b2) Γ_f`, so the sum obeys the maximum principle (Spalart & Allmaras
+/// 1994, appendix, ask for such a positive operator).
+struct SaClosure<'a, T: RealField, X, Y, D> {
+    model: &'a SpalartAllmaras<T>,
+    velocity: &'a [Vector2<T>],
+    grid: &'a Grid<X, Y>,
+    nu: T,
+    wall_distance: D,
+}
+
+impl<T, X, Y, D> Closure<T, 1> for SaClosure<'_, T, X, Y, D>
+where
+    T: RealField,
+    X: Axis<T>,
+    Y: Axis<T>,
+    D: Fn(usize, usize) -> T,
+{
+    fn evaluate(&mut self, j: usize, [nu_tilde]: [&[T]; 1], [row]: &mut [Coefficients<T>; 1]) {
+        let Self {
+            model, grid, nu, ..
+        } = *self;
+        let (nx, ny) = (grid.x.nodes(), grid.y.nodes());
+        let inverse_sigma = T::ONE / model.sigma;
+        for (diffusivity, &value) in row.diffusivity.iter_mut().zip(&nu_tilde[j * nx..][..nx]) {
+            *diffusivity = (nu + value) * inverse_sigma;
+        }
+        if j == 0 || j + 1 == ny {
+            return;
+        }
+
+        let gradient_coefficient = model.cb2 * inverse_sigma;
+        let inverse_kappa_sq = T::ONE / model.kappa_sq;
+        let velocity = Rows::new(self.velocity, nx, j);
+        let field = Rows::new(nu_tilde, nx, j);
+        let (source, sink) = (&mut row.source[..nx], &mut row.sink[..nx]);
+        let (south, north) = (grid.y.face(j - 1), grid.y.face(j));
+        let inverse_height = grid.y.inverse_width(j);
+        for i in 1..nx - 1 {
+            let value = field.here[i];
+            let distance = (self.wall_distance)(i, j).max_scalar(T::from_f64(EPSILON_MIN));
+
+            let vorticity =
+                SpalartAllmaras::vorticity_magnitude(&velocity.velocity_gradient(grid, (i, j)));
+            let s_tilde = model.modified_vorticity(vorticity, value, nu, distance);
+            let fw = model.wall_destruction_function(value, s_tilde, distance);
+            // Beyond this χ, f_t2 is below the round-off of the terms it enters.
+            let ft2 = if value < T::from_f64(9.0) * nu {
+                model.ft2(value, nu)
+            } else {
+                T::ZERO
+            };
+
+            let square = |neighbour: T, weight: T, inverse_distance: T| {
+                let jump = neighbour - value;
+                weight * jump * jump * inverse_distance
+            };
+            let (west, east) = (grid.x.face(i - 1), grid.x.face(i));
+            let squares = (square(
+                field.here[i - 1],
+                T::ONE - west.weight,
+                west.inverse_distance,
+            ) + square(field.here[i + 1], east.weight, east.inverse_distance))
+                * grid.x.inverse_width(i)
+                + (square(
+                    field.south[i],
+                    T::ONE - south.weight,
+                    south.inverse_distance,
+                ) + square(field.north[i], north.weight, north.inverse_distance))
+                    * inverse_height;
+
+            // Both terms change sign for small χ, where f_t2 > 1. The destruction is
+            // linearised about the present ν̃, D ≈ 2Dν̃'/ν̃ − D.
+            let growth = model.cb1 * (T::ONE - ft2) * s_tilde;
+            let decay = (model.cw1 * fw - model.cb1 * inverse_kappa_sq * ft2) * value
+                / (distance * distance);
+            source[i] = (growth.max_scalar(T::ZERO) + <T as NumericElement>::abs(decay)) * value
+                + gradient_coefficient * squares;
+            sink[i] = (-growth).max_scalar(T::ZERO) + (decay + decay).max_scalar(T::ZERO);
+        }
     }
 }
 
@@ -165,7 +270,7 @@ impl<T: RealField> crate::physics::turbulence::TurbulenceModel<T> for SpalartAll
         // For SA model, production is calculated as P = Cb1 * S̃ * ν̃
         // turbulence_variable corresponds to ν̃ (nu_tilde)
         let nu_tilde = turbulence_variable;
-        let vorticity = self.vorticity_magnitude(velocity_gradient);
+        let vorticity = Self::vorticity_magnitude(velocity_gradient);
 
         let s_tilde = self.modified_vorticity(
             vorticity,

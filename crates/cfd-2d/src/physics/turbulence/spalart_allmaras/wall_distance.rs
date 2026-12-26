@@ -16,39 +16,8 @@
 //! monotonically with distance from the nearest boundary on a uniform rectangle.
 
 use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryManager;
-use cfd_core::physics::constants::mathematical::numeric::{THREE, TWO};
-use eunomia::{NumericElement, RealField};
+use eunomia::RealField;
 use tracing::instrument;
-
-/// Compute cube root using Newton-Raphson iteration
-///
-/// Needed because `RealField` trait doesn't provide cbrt directly
-#[instrument(skip(x))]
-pub fn cbrt<T: RealField>(x: T) -> T {
-    const EPSILON_MIN: f64 = 1e-10;
-
-    if <T as NumericElement>::abs(x) < T::from_f64(EPSILON_MIN) {
-        return T::ZERO;
-    }
-
-    // Initial guess: x^(1/3) ≈ x/3
-    let three = T::from_f64(THREE);
-    let two = T::from_f64(TWO);
-
-    let mut guess = x / three;
-
-    // Newton-Raphson: y_{n+1} = (2*y_n + x/y_n²) / 3
-    for _ in 0..10 {
-        let guess_sq = guess * guess;
-        let new_guess = (two * guess + x / guess_sq) / three;
-        if <T as NumericElement>::abs(new_guess - guess) < T::from_f64(1e-10) {
-            break;
-        }
-        guess = new_guess;
-    }
-
-    guess
-}
 
 /// Calculate the rectangular wall-distance field shared with the turbulence
 /// boundary manager.
@@ -61,15 +30,6 @@ pub fn wall_distance_field_2d<T: RealField>(nx: usize, ny: usize, dx: T, dy: T) 
 mod tests {
     use super::*;
     use eunomia::assert_relative_eq;
-
-    #[test]
-    fn test_cbrt_function() {
-        // Test cube root computation
-        assert_relative_eq!(cbrt(8.0_f64), 2.0, epsilon = 1e-8);
-        assert_relative_eq!(cbrt(27.0_f64), 3.0, epsilon = 1e-8);
-        assert_relative_eq!(cbrt(1.0_f64), 1.0, epsilon = 1e-8);
-        assert_eq!(cbrt(0.0_f64), 0.0);
-    }
 
     #[test]
     fn test_wall_distance_field_2d() {

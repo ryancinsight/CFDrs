@@ -65,7 +65,7 @@ fn bench_rans_models(c: &mut Criterion) {
 
         // Spalart-Allmaras model benchmark
         group.bench_function(format!("spalart_allmaras_{}x{}", nx, ny), |b| {
-            let sa_model = SpalartAllmaras::<f64>::new(nx, ny);
+            let mut sa_model = SpalartAllmaras::<f64>::new(nx, ny);
             let mut nu_tilde_field = vec![1e-4; nx * ny];
             let velocity_field = vec![Vector2::new(1.0, 0.0); nx * ny];
 

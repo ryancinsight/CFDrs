@@ -1,24 +1,55 @@
 use super::{
     super::constants::{
-        EPSILON_MIN, SA_CB1, SA_CB2, SA_CT1, SA_CT2, SA_CT3, SA_CT4, SA_CV1, SA_CV2, SA_CW1,
-        SA_CW2, SA_CW3, SA_KAPPA_SQ, SA_SIGMA,
+        EPSILON_MIN, SA_CB1, SA_CB2, SA_CT1, SA_CT2, SA_CT3, SA_CT4, SA_CV1, SA_CV2, SA_CV3,
+        SA_CW1, SA_CW2, SA_CW3, SA_KAPPA_SQ, SA_SIGMA,
     },
-    wall_distance::{self, cbrt},
+    wall_distance,
 };
+use crate::physics::turbulence::boundary_conditions::{
+    TurbulenceBoundaryCondition, TurbulenceBoundaryManager,
+};
+use crate::physics::turbulence::scalar_transport::ScalarTransport;
+use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
 use cfd_core::error::{Error, Result};
-use cfd_core::physics::constants::mathematical::numeric::{ONE, ONE_HALF, TWO};
 use eunomia::{FloatElement, NumericElement, RealField};
 use tracing::instrument;
 
+/// Upper limit of `r` in the wall destruction function (Spalart & Allmaras 1994).
+const R_LIMIT: f64 = 10.0;
+
+/// `x^(-1/6)` for `1 ≤ x ≤ 2`.
+///
+/// Newton's iteration `y ← y (7 − x y⁶)/6` from the quadratic through the values at 1,
+/// 3/2 and 2. The relative error starts below 2e-3 and `e` becomes `3.5 e²`, so three
+/// iterations reach round-off.
+#[inline]
+fn inverse_sixth_root<T: RealField>(x: T) -> T {
+    let t = x - T::ONE;
+    let mut y = T::ONE + t * (T::from_f64(-0.152_26) + T::from_f64(0.043_16) * t);
+    for _ in 0..3 {
+        let cube = y * y * y;
+        y = y * (T::from_f64(7.0) - x * cube * cube) * T::from_f64(1.0 / 6.0);
+    }
+    y
+}
+
 /// Spalart-Allmaras turbulence model
 ///
-/// Solves transport equation for ν̃ (modified turbulent kinematic viscosity):
-/// Dν̃/Dt = Cb1 * S̃ * ν̃ - Cw1 * fw * (ν̃/d)² + (1/σ) * ∇·[(ν + ν̃) ∇ν̃] + Cb2/σ * |∇ν̃|²
+/// Solves the transport equation of the modified viscosity ν̃
+///
+/// ```text
+/// ∂ν̃/∂t + U·∇ν̃ = c_b1 (1 − f_t2) S̃ ν̃ − (c_w1 f_w − c_b1 f_t2/κ²) (ν̃/d)²
+///                + (1/σ) [∇·((ν + ν̃) ∇ν̃) + c_b2 |∇ν̃|²]
+/// ```
 ///
 /// where:
 /// - S̃ = modified vorticity magnitude
 /// - d = distance to nearest wall
-/// - fw = wall destruction function
+/// - f_w = wall destruction function
+/// - f_t2 = laminar suppression function
+///
+/// This is the model of Spalart & Allmaras (1994) without the trip term f_t1, and with
+/// the limiter of S̃ from Allmaras, Johnson & Spalart (2012).
 #[derive(Debug)]
 pub struct SpalartAllmaras<T: RealField> {
     /// Grid dimensions
@@ -38,6 +69,12 @@ pub struct SpalartAllmaras<T: RealField> {
     pub(super) ct4: T,
     pub(super) sigma: T,
     pub(super) kappa_sq: T,
+    pub(super) cv3: T,
+    /// `(1 + c_w3⁻⁶)^{1/6}`
+    fw_scale: T,
+    pub(super) transport: ScalarTransport<T, 1>,
+    /// Boundary condition of each side, see [`Self::set_boundaries`].
+    boundaries: Vec<(String, TurbulenceBoundaryCondition<T>)>,
 }
 
 impl<T: RealField> SpalartAllmaras<T> {
@@ -82,43 +119,73 @@ impl<T: RealField> SpalartAllmaras<T> {
             ct4: T::from_f64(SA_CT4),
             sigma: T::from_f64(SA_SIGMA),
             kappa_sq: T::from_f64(SA_KAPPA_SQ),
+            cv3: T::from_f64(SA_CV3),
+            fw_scale: T::from_f64((1.0 + SA_CW3.powi(-6)).powf(1.0 / 6.0)),
+            transport: ScalarTransport::new(nx),
+            boundaries: ["west", "east", "south", "north"]
+                .map(|side| {
+                    let wall_treatment = WallTreatment::new(WallFunction::LowReynolds);
+                    (
+                        side.to_string(),
+                        TurbulenceBoundaryCondition::Wall { wall_treatment },
+                    )
+                })
+                .into(),
         })
+    }
+
+    /// Set the boundary condition of each side of the grid.
+    ///
+    /// The sides are called `"west"`, `"east"`, `"south"` and `"north"`. A side that
+    /// is not listed keeps the values the caller stores in ν̃. A new model has a wall,
+    /// where ν̃ = 0, on all four sides.
+    pub fn set_boundaries(&mut self, boundaries: Vec<(String, TurbulenceBoundaryCondition<T>)>) {
+        self.boundaries = boundaries;
     }
 
     /// Calculate eddy viscosity from modified viscosity
     ///
     /// νt = ν̃ * fv1
     /// where fv1 = χ³/(χ³ + Cv1³) and χ = ν̃/ν
-    #[instrument(skip(self))]
+    #[inline]
     pub fn eddy_viscosity(&self, nu_tilde: T, molecular_viscosity: T) -> T {
-        let chi = nu_tilde / molecular_viscosity.max_scalar(T::from_f64(EPSILON_MIN));
+        nu_tilde * self.fv1(Self::viscosity_ratio(nu_tilde, molecular_viscosity))
+    }
+
+    /// χ = ν̃/ν
+    #[inline]
+    fn viscosity_ratio(nu_tilde: T, molecular_viscosity: T) -> T {
+        nu_tilde / molecular_viscosity.max_scalar(T::from_f64(EPSILON_MIN))
+    }
+
+    #[inline]
+    fn fv1(&self, chi: T) -> T {
         let chi_cubed = chi * chi * chi;
-        let cv1_cubed = self.cv1 * self.cv1 * self.cv1;
-        let fv1 = chi_cubed / (chi_cubed + cv1_cubed);
-        nu_tilde * fv1
+        chi_cubed / (chi_cubed + self.cv1 * self.cv1 * self.cv1)
     }
 
     /// Calculate vorticity magnitude
     ///
-    /// Ω = √(2 * Ωij * Ωij)
+    /// Ω = √(2 * Ωij * Ωij) = |∂u/∂y − ∂v/∂x|
     /// where Ωij = 0.5 * (∂ui/∂xj - ∂uj/∂xi) is the rotation tensor
-    #[instrument(skip(self))]
-    pub(super) fn vorticity_magnitude(&self, velocity_gradient: &[[T; 2]; 2]) -> T {
-        // Rotation tensor Ωij = 0.5 * (dui/dxj - duj/dxi)
-        // Ω12 = 0.5 * (du/dy - dv/dx)
-        // Ω21 = 0.5 * (dv/dx - du/dy) = -Ω12
-        let omega12 = (velocity_gradient[0][1] - velocity_gradient[1][0]) * T::from_f64(ONE_HALF);
-
-        // For 2D: Ω = √(2 * (Ω12² + Ω21²)) = √(2 * 2 * Ω12²) = 2|Ω12|
-        let two = T::from_f64(TWO);
-        two * <T as NumericElement>::abs(omega12)
+    #[inline]
+    pub(super) fn vorticity_magnitude(velocity_gradient: &[[T; 2]; 2]) -> T {
+        <T as NumericElement>::abs(velocity_gradient[0][1] - velocity_gradient[1][0])
     }
 
     /// Calculate modified vorticity S̃
     ///
-    /// S̃ = Ω + (ν̃/κ²d²) * fv2
-    /// where fv2 = 1 - χ/(1 + χ * fv1)
-    #[instrument(skip(self))]
+    /// ```text
+    /// S̄ = ν̃ fv2/(κ²d²),   fv2 = 1 − χ/(1 + χ fv1)
+    /// S̃ = Ω + S̄                                                   for S̄ ≥ −cv2 Ω
+    /// S̃ = Ω + Ω (cv2² Ω + cv3 S̄) / ((cv3 − 2 cv2) Ω − S̄)          otherwise
+    /// ```
+    ///
+    /// fv2 is negative for 1 ≲ χ ≲ 18. The second branch (Allmaras, Johnson & Spalart
+    /// 2012, eqs. 11-12) continues the first with a continuous slope and keeps
+    /// S̃ ≥ (1 − cv3) Ω ≥ 0. A negative S̃ would turn the production into a sink and
+    /// the destruction into a source.
+    #[inline]
     pub(super) fn modified_vorticity(
         &self,
         vorticity: T,
@@ -126,27 +193,27 @@ impl<T: RealField> SpalartAllmaras<T> {
         molecular_viscosity: T,
         wall_distance: T,
     ) -> T {
-        let chi = nu_tilde / molecular_viscosity.max_scalar(T::from_f64(EPSILON_MIN));
+        // χ/(1 + χ fv1) with the denominator of fv1 = χ³/(χ³ + cv1³) cleared
+        let chi = Self::viscosity_ratio(nu_tilde, molecular_viscosity);
         let chi_cubed = chi * chi * chi;
-        let cv1_cubed = self.cv1 * self.cv1 * self.cv1;
-        let fv1 = chi_cubed / (chi_cubed + cv1_cubed);
+        let shifted = chi_cubed + self.cv1 * self.cv1 * self.cv1;
+        let fv2 = T::ONE - chi * shifted / (shifted + chi * chi_cubed);
+        let distance = wall_distance.max_scalar(T::from_f64(EPSILON_MIN));
+        let s_bar = nu_tilde * fv2 / (self.kappa_sq * distance * distance);
 
-        // fv2 = 1 - χ/(1 + χ * fv1)
-        let one = T::from_f64(ONE);
-        let fv2 = one - chi / (one + chi * fv1);
-
-        // S̃ = Ω + ν̃/(κ²d²) * fv2
-        let d_sq = wall_distance * wall_distance;
-        let modification =
-            (nu_tilde / (self.kappa_sq * d_sq.max_scalar(T::from_f64(EPSILON_MIN)))) * fv2;
-
-        vorticity + modification
+        if s_bar >= -self.cv2 * vorticity {
+            vorticity + s_bar
+        } else {
+            let numerator = self.cv2 * self.cv2 * vorticity + self.cv3 * s_bar;
+            let denominator = (self.cv3 - self.cv2 - self.cv2) * vorticity - s_bar;
+            vorticity + vorticity * numerator / denominator
+        }
     }
 
     /// Calculate production term
     ///
     /// P = Cb1 * S̃ * ν̃
-    #[instrument(skip(self))]
+    #[inline]
     pub fn production(&self, nu_tilde: T, s_tilde: T) -> T {
         self.cb1 * s_tilde * nu_tilde
     }
@@ -154,47 +221,40 @@ impl<T: RealField> SpalartAllmaras<T> {
     /// Calculate wall destruction function fw
     ///
     /// fw = g * [(1 + Cw3⁶)/(g⁶ + Cw3⁶)]^(1/6)
-    /// where g = r + Cw2 * (r⁶ - r) and r = ν̃/(S̃ * κ²d²)
-    #[instrument(skip(self))]
+    /// where g = r + Cw2 * (r⁶ - r) and r = min(ν̃/(S̃ * κ²d²), 10)
+    #[inline]
     pub(super) fn wall_destruction_function(&self, nu_tilde: T, s_tilde: T, wall_distance: T) -> T {
-        let d_sq = wall_distance * wall_distance;
-        let denominator = s_tilde * self.kappa_sq * d_sq;
-
-        // Limit r to prevent division by zero
-        let r = if <T as NumericElement>::abs(denominator) > T::from_f64(EPSILON_MIN) {
+        let denominator = s_tilde * self.kappa_sq * wall_distance * wall_distance;
+        // S̃ = 0 without vorticity, where r is at its limit.
+        let limit = T::from_f64(R_LIMIT);
+        let r = if nu_tilde < limit * denominator {
             nu_tilde / denominator
         } else {
-            T::from_f64(EPSILON_MIN)
+            limit
         };
 
-        // Limit r to reasonable range (prevents numerical issues)
-        let r = r.min_scalar(T::from_f64(10.0));
+        let sixth_power = |x: T| {
+            let cube = x * x * x;
+            cube * cube
+        };
+        let g = r + self.cw2 * (sixth_power(r) - r);
 
-        // g = r + Cw2 * (r⁶ - r)
-        let r_sq = r * r;
-        let r_6 = r_sq * r_sq * r_sq;
-        let g = r + self.cw2 * (r_6 - r);
-
-        // fw = g * [(1 + Cw3⁶)/(g⁶ + Cw3⁶)]^(1/6)
-        let cw3_sq = self.cw3 * self.cw3;
-        let cw3_6 = cw3_sq * cw3_sq * cw3_sq;
-        let g_sq = g * g;
-        let g_6 = g_sq * g_sq * g_sq;
-
-        let one = T::from_f64(ONE);
-        let ratio = (one + cw3_6) / (g_6 + cw3_6);
-
-        // Compute sixth root using helper: x^(1/6) = (x^(1/2))^(1/3)
-        let sqrt_ratio = <T as NumericElement>::sqrt(ratio);
-        let cbrt_sqrt = cbrt(sqrt_ratio);
-
-        g * cbrt_sqrt
+        // With q = min(g/Cw3, Cw3/g) this is
+        // fw = min(g, Cw3) (1 + Cw3⁻⁶)^(1/6) (1 + q⁶)^(-1/6),
+        // where the last root has an argument between 1 and 2.
+        let (small, large) = if g < self.cw3 {
+            (g, self.cw3)
+        } else {
+            (self.cw3, g)
+        };
+        let argument = T::ONE + sixth_power(small / large);
+        small * self.fw_scale * inverse_sixth_root(argument)
     }
 
     /// Calculate destruction term
     ///
     /// D = Cw1 * fw * (ν̃/d)²
-    #[instrument(skip(self))]
+    #[inline]
     pub fn destruction(&self, nu_tilde: T, wall_distance: T, fw: T) -> T {
         let ratio = nu_tilde / wall_distance.max_scalar(T::from_f64(EPSILON_MIN));
         self.cw1 * fw * ratio * ratio
@@ -213,15 +273,11 @@ impl<T: RealField> SpalartAllmaras<T> {
 
     /// Laminar suppression function $f_{t2} = C_{t3} \exp(-C_{t4} \chi^2)$
     ///
-    /// Prevents growth of $\tilde{\nu}$ in laminar regions.
-    /// Uses `cv2` as the negative-SA cutoff: ignored when $\chi < cv2$.
-    #[instrument(skip(self))]
+    /// It makes $\tilde{\nu} = 0$ a stable solution: production is negative for
+    /// $\chi < \sqrt{\ln(C_{t3})/C_{t4}} \approx 0.6$.
+    #[inline]
     pub fn ft2(&self, nu_tilde: T, molecular_viscosity: T) -> T {
-        let chi = nu_tilde / molecular_viscosity.max_scalar(T::from_f64(EPSILON_MIN));
-        // Skip for large chi (fully turbulent) or when chi < cv2 (negative SA guard)
-        if chi < self.cv2 {
-            return T::ZERO;
-        }
+        let chi = Self::viscosity_ratio(nu_tilde, molecular_viscosity);
         self.ct3 * <T as FloatElement>::exp(-self.ct4 * chi * chi)
     }
 
@@ -244,19 +300,13 @@ impl<T: RealField> SpalartAllmaras<T> {
         wall_distance::wall_distance_field_2d(self.nx, self.ny, dx, dy)
     }
 
-    /// Apply boundary conditions
-    #[instrument(skip(self, nu_tilde))]
-    pub(super) fn apply_boundary_conditions(&self, nu_tilde: &mut [T]) {
-        // Wall boundaries: ν̃ = 0
-        for i in 0..self.nx {
-            nu_tilde[i] = T::ZERO; // Bottom wall
-            nu_tilde[(self.ny - 1) * self.nx + i] = T::ZERO; // Top wall
-        }
-
-        for j in 0..self.ny {
-            nu_tilde[j * self.nx] = T::ZERO; // Left wall
-            nu_tilde[j * self.nx + (self.nx - 1)] = T::ZERO; // Right wall
-        }
+    /// Apply the conditions of [`Self::set_boundaries`] on the grid of `manager`.
+    pub(super) fn apply_boundary_conditions(
+        &self,
+        manager: &TurbulenceBoundaryManager<T>,
+        nu_tilde: &mut [T],
+    ) {
+        manager.apply_spalart_allmaras_boundaries(nu_tilde, &self.boundaries);
     }
 }
 
