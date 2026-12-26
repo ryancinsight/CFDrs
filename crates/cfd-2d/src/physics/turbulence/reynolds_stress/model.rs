@@ -15,6 +15,7 @@ use super::super::constants::C_MU;
 use super::PressureStrainModel;
 use super::pressure_strain::SsgConstants;
 use super::tensor::ReynoldsStressTensor;
+use crate::physics::turbulence::scalar_transport::ScalarTransport;
 use eunomia::RealField;
 use leto::Array2;
 
@@ -25,16 +26,19 @@ pub struct ReynoldsStressModel<T: RealField + Copy> {
     pub(super) ny: usize,
     pub(super) wall_distance: Option<Vec<T>>,
     pub(super) c_mu: T,
-    /// Redistribution coefficient $C_1$.
+    /// Redistribution coefficient $C_1$ of
+    /// [`PressureStrainModel::LinearReturnToIsotropy`].
     pub c1: T,
-    pub(super) c1_star: T,
-    pub(super) c2_star: T,
+    /// Constants `C₁` and `C₂` of [`PressureStrainModel::Quadratic`] for `a_ij`.
+    pub(super) quadratic: [T; 2],
     /// Constants of [`PressureStrainModel::SSG`].
     pub(super) ssg: SsgConstants<T>,
     /// Active pressure-strain closure model.
     pub pressure_strain_model: PressureStrainModel,
     pub(super) _wall_reflection: bool,
     pub(super) _curvature_correction: bool,
+    /// Buffers of the time step for `⟨u'u'⟩`, `⟨u'v'⟩`, `⟨v'v'⟩`, `⟨w'w'⟩` and `ε`.
+    pub(super) transport: ScalarTransport<T, 5>,
 }
 
 fn constant<T: RealField + Copy>(v: f64) -> T {
@@ -43,6 +47,9 @@ fn constant<T: RealField + Copy>(v: f64) -> T {
 
 impl<T: RealField + Copy> ReynoldsStressModel<T> {
     /// Construct a new RSTM with literature-calibrated default constants.
+    ///
+    /// The pressure-strain model is [`PressureStrainModel::SSG`], the only one of the
+    /// three with the effect of the mean strain and rotation.
     ///
     /// # Panics
     /// Panics if `nx == 0` or `ny == 0`.
@@ -57,12 +64,12 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             wall_distance: None,
             c_mu: constant(C_MU),
             c1: constant(1.8),
-            c1_star: constant(1.7),
-            c2_star: constant(-1.05),
+            quadratic: [constant(1.7), constant(1.05)],
             ssg: SsgConstants::default(),
-            pressure_strain_model: PressureStrainModel::Quadratic,
+            pressure_strain_model: PressureStrainModel::SSG,
             _wall_reflection: true,
             _curvature_correction: true,
+            transport: ScalarTransport::with_tensor_diffusivity(ny),
         }
     }
 
@@ -118,7 +125,11 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         distance
     }
 
-    /// Initialise a [`ReynoldsStressTensor`] with isotropic turbulence.
+    /// Initialise a [`ReynoldsStressTensor`] with isotropic turbulence, in which the
+    /// three normal stresses are `(2/3)k`.
+    ///
+    /// The components of the dissipation tensor are not stored. They follow from `ε`;
+    /// see [`Self::enable_dissipation_tensor`].
     pub fn initialize_reynolds_stresses(
         &self,
         initial_k: T,
@@ -146,7 +157,7 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             }
         }
 
-        let mut tensor = ReynoldsStressTensor {
+        ReynoldsStressTensor {
             xx,
             xy,
             yy,
@@ -155,12 +166,12 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             epsilon_xx: None,
             epsilon_xy: None,
             epsilon_yy: None,
-        };
-        self.enable_dissipation_tensor(&mut tensor, initial_epsilon);
-        tensor
+        }
     }
 
-    /// Activate anisotropic dissipation tensor components.
+    /// Store the components of the dissipation tensor, `(2/3) ε δ_ij`.
+    ///
+    /// The time step then updates them with the transported `ε`.
     pub fn enable_dissipation_tensor(
         &self,
         tensor: &mut ReynoldsStressTensor<T>,

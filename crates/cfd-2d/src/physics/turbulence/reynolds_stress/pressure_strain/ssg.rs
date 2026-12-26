@@ -18,11 +18,7 @@
 //!
 //! **Reference**: Speziale, Sarkar & Gatski, J. Fluid Mech. 227:245-272 (1991).
 
-use eunomia::RealField;
-
-fn c<T: RealField + Copy>(v: f64) -> T {
-    T::from_f64(v)
-}
+use eunomia::{NumericElement, RealField};
 
 /// Constants of the SSG model for `b_ij = <u_i u_j>/(2k) − δ_ij/3`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,88 +53,65 @@ impl<T: RealField> Default for SsgConstants<T> {
     }
 }
 
-/// Compute `Φ_ij` for the full SSG pressure-strain model.
+/// Compute `Φ_xx`, `Φ_xy` and `Φ_yy` for the full SSG pressure-strain model.
 ///
 /// # Arguments
-/// * `c1` … `c5` — model constants, see [`SsgConstants`]
-/// * `a_xx`, `a_xy`, `a_yy` — anisotropy `b_ij = <u_i u_j>/(2k) − δ_ij/3`
+/// * `constants` — model constants
+/// * `b` — anisotropy `b_ij = <u_i u_j>/(2k) − δ_ij/3`, as `[b_xx, b_xy, b_yy]`
 /// * `k`, `epsilon` — turbulent kinetic energy and its dissipation rate
-/// * `s11`, `s12`, `s22` — mean strain rate
-/// * `w12`, `w21` — mean rotation rate `W_ij = (∂U_i/∂x_j − ∂U_j/∂x_i)/2`
-/// * `i`, `j` — tensor index pair
-#[allow(clippy::too_many_arguments)]
+/// * `velocity_gradient` — `[[∂U/∂x, ∂U/∂y], [∂V/∂x, ∂V/∂y]]`
 #[inline]
-pub fn pressure_strain_ssg<T: RealField + Copy>(
-    c1: T,
-    c1_star: T,
-    c2: T,
-    c3: T,
-    c3_star: T,
-    c4: T,
-    c5: T,
-    a_xx: T,
-    a_xy: T,
-    a_yy: T,
+pub fn pressure_strain_ssg<T: RealField>(
+    constants: &SsgConstants<T>,
+    [xx, xy, yy]: [T; 3],
     k: T,
     epsilon: T,
-    s11: T,
-    s12: T,
-    s22: T,
-    w12: T,
-    w21: T,
-    i: usize,
-    j: usize,
-) -> T {
-    let a_zz = -(a_xx + a_yy);
-    let ii_b = a_xx * a_xx + a_yy * a_yy + a_zz * a_zz + c::<T>(2.0) * a_xy * a_xy;
-    let sqrt_ii_b = ii_b.sqrt();
+    velocity_gradient: &[[T; 2]; 2],
+) -> [T; 3] {
+    let two = T::from_f64(2.0);
+    let half = T::from_f64(0.5);
+    let third = T::from_f64(1.0 / 3.0);
+    let [[s11, u_y], [v_x, s22]] = *velocity_gradient;
+    let (s12, w12) = (half * (u_y + v_x), half * (u_y - v_x));
 
-    // P = -2k b:S
-    let production = c::<T>(-2.0) * k * (a_xx * s11 + a_yy * s22 + c::<T>(2.0) * a_xy * s12);
+    let zz = -(xx + yy);
+    let square = xx * xx + yy * yy + zz * zz + two * xy * xy;
+    // P = −2k b:S for a solenoidal mean flow
+    let b_colon_s = xx * s11 + yy * s22 + two * xy * s12;
+    let production = -two * k * b_colon_s;
 
-    let c1_coeff = -(c1 * epsilon + c1_star * production);
-    let c2_coeff = c2 * epsilon;
-    let c3_coeff = (c3 - c3_star * sqrt_ii_b) * k;
-    let c4_coeff = c4 * k;
-    let c5_coeff = c5 * k;
+    let slow = -(constants.c1 * epsilon + constants.c1_star * production);
+    let quadratic = constants.c2 * epsilon;
+    let isotropic = (constants.c3 - constants.c3_star * <T as NumericElement>::sqrt(square)) * k;
+    let strain = constants.c4 * k;
+    let rotation = constants.c5 * k;
 
-    let one_third = c::<T>(1.0 / 3.0);
-    let two_thirds = c::<T>(2.0 / 3.0);
-
-    match (i, j) {
-        (0, 0) => {
-            let t1 = c1_coeff * a_xx;
-            let b_sq_xx = a_xx * a_xx + a_xy * a_xy;
-            let t2 = c2_coeff * (b_sq_xx - one_third * ii_b);
-            let t3 = c3_coeff * s11;
-            let m_xx = c::<T>(2.0) * (a_xx * s11 + a_xy * s12);
-            let b_colon_s = a_xx * s11 + a_yy * s22 + c::<T>(2.0) * a_xy * s12;
-            let t4 = c4_coeff * (m_xx - two_thirds * b_colon_s);
-            let t5 = c5_coeff * c::<T>(2.0) * a_xy * w12;
-            t1 + t2 + t3 + t4 + t5
-        }
-        (0, 1) | (1, 0) => {
-            let t1 = c1_coeff * a_xy;
-            let b_sq_xy = a_xx * a_xy + a_xy * a_yy;
-            let t2 = c2_coeff * b_sq_xy;
-            let t3 = c3_coeff * s12;
-            let m_xy = a_xx * s12 + a_xy * s22 + a_xy * s11 + a_yy * s12;
-            let b_colon_s = a_xx * s11 + a_yy * s22 + c::<T>(2.0) * a_xy * s12;
-            let t4 = c4_coeff * (m_xy - two_thirds * b_colon_s * T::ZERO); // δ_xy = 0
-            let t5 = c5_coeff * (a_xx * w21 + a_yy * w12);
-            t1 + t2 + t3 + t4 + t5
-        }
-        (1, 1) => {
-            let t1 = c1_coeff * a_yy;
-            let b_sq_yy = a_xy * a_xy + a_yy * a_yy;
-            let t2 = c2_coeff * (b_sq_yy - one_third * ii_b);
-            let t3 = c3_coeff * s22;
-            let m_yy = c::<T>(2.0) * (a_xy * s12 + a_yy * s22);
-            let b_colon_s = a_xx * s11 + a_yy * s22 + c::<T>(2.0) * a_xy * s12;
-            let t4 = c4_coeff * (m_yy - two_thirds * b_colon_s);
-            let t5 = c5_coeff * c::<T>(2.0) * a_xy * w21;
-            t1 + t2 + t3 + t4 + t5
-        }
-        _ => T::ZERO,
-    }
+    let normal = |b: T, s: T, b_dot_b: T, b_dot_s: T, rotated: T| {
+        slow * b
+            + quadratic * (b_dot_b - third * square)
+            + isotropic * s
+            + strain * two * (b_dot_s - third * b_colon_s)
+            + rotation * rotated
+    };
+    [
+        normal(
+            xx,
+            s11,
+            xx * xx + xy * xy,
+            xx * s11 + xy * s12,
+            two * xy * w12,
+        ),
+        slow * xy
+            + quadratic * (xx + yy) * xy
+            + isotropic * s12
+            + strain * ((xx + yy) * s12 + xy * (s11 + s22))
+            + rotation * (yy - xx) * w12,
+        normal(
+            yy,
+            s22,
+            xy * xy + yy * yy,
+            xy * s12 + yy * s22,
+            -two * xy * w12,
+        ),
+    ]
 }

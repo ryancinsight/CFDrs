@@ -207,6 +207,26 @@
   for turbulent flow and for blood models with a variable viscosity. Newtonian
   laminar results are the same (#818).
 
+- [minor] The time step of `ReynoldsStressModel` solves the Reynolds stress
+  equations. All values change (#751, #820):
+  - Production is `P_ij = −R_ik ∂U_j/∂x_k − R_jk ∂U_i/∂x_k` with `P_k = P_ii/2`,
+    from the same function as `production_term`. The normal stresses had no
+    production by normal strain, `P_yy` used the wrong gradient, and `P_k` in the
+    `ε` equation had the wrong sign in simple shear, which made it a sink.
+  - `k` is half the trace with `⟨w'w'⟩ = 2k − ⟨u'u'⟩ − ⟨v'v'⟩`. It was
+    `(⟨u'u'⟩ + ⟨v'v'⟩)/2`, so `k` fell by a third in the first step for every `dt`,
+    and the pressure strain took energy out of the flow.
+  - The dissipation follows the transported `ε`. The model subtracted the initial
+    value for ever, and decaying turbulence reached `k = 0` after 0.36 turnover
+    times.
+  - The linear and the quadratic pressure strain are `−C₁ ε a_ij`, in m²/s³. They
+    lacked a factor `k`: 100 times too strong at `k = 0.01 m²/s²`.
+  - Stresses and `ε` are convected and diffuse with the Daly-Harlow gradient law
+    in divergence form. The former term was a first derivative times `k³/ε²`, and
+    `⟨v'v'⟩` used the gradient of `⟨u'v'⟩`.
+  - A step longer than the stability limit is divided. The normal stresses, `k`
+    and `ε` stay non-negative, and `⟨u'v'⟩² ≤ ⟨u'u'⟩⟨v'v'⟩` holds.
+
 ### Added
 
 - [minor] `WomersleyFlow::complex_impedance` in `cfd-1d`: resistance and
@@ -230,6 +250,10 @@
   side of the grid. The default is a wall on all four sides, as before. `SA_CV3` is
   the second constant of the `S̃` limiter (#812, #818).
 
+- [minor] `ReynoldsStressTensor::zz`, `production::production_tensor` and
+  `diffusion::turbulent_diffusivity` in the `reynolds_stress` module of `cfd-2d`
+  (#751, #820).
+
 ### Breaking
 
 - [major] Every viscosity in the `cfd-2d` trait `TurbulenceModel` is an Aequitas
@@ -252,6 +276,22 @@
 - [major] `SpalartAllmaras::update` and `update_with_distance` in `cfd-2d` take
   `&mut self`. The model keeps its row buffers, so a step no longer allocates
   (#818).
+
+- [major] The `reynolds_stress` module of `cfd-2d` (#751, #820):
+  - `ReynoldsStressModel::update_reynolds_stresses` takes `&mut self`, and
+    `update_reynolds_stresses_optimized` is the same function.
+  - `PressureStrainModel::SSG` is the default; it was `Quadratic`. `Quadratic` is the
+    model of Sarkar & Speziale (1990) for the return to isotropy, with the constants
+    1.7 and 1.05. It has no rapid part and does not suit a sustained mean shear.
+  - `pressure_strain_linear`, `pressure_strain_quadratic` and `pressure_strain_ssg`
+    return the components `xx`, `xy` and `yy` together. The first two take the
+    anisotropy and `ε`, the last one `b_ij`, `k`, `ε` and the velocity gradient.
+  - `turbulent_transport`, `calculate_stress_gradients` and
+    `dissipation_tensor_optimized` are removed. `turbulent_diffusivity` gives the
+    tensor of the gradient law.
+  - `initialize_reynolds_stresses` leaves the fields `epsilon_xx`, `epsilon_xy` and
+    `epsilon_yy` empty. After `enable_dissipation_tensor` each step sets them to
+    `(2/3) ε δ_ij`.
 
 - [major] `cfd-validation` separates the two Taylor-Green cases by type,
   because only the 2D vortex solves the Navier-Stokes equations for `t > 0`

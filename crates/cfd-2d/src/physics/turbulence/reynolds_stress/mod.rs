@@ -7,12 +7,12 @@
 //!   tensor.rs         — ReynoldsStressTensor storage type
 //!   model.rs          — ReynoldsStressModel struct + constructor + initialisation
 //!   production.rs     — P_ij exact production term (not Boussinesq)
-//!   diffusion.rs      — ε_ij dissipation tensor + T_ij turbulent transport
+//!   diffusion.rs      — ε_ij dissipation tensor + diffusivity of T_ij
 //!   curvature.rs      — Suga-Craft (2003) streamline curvature correction
 //!   wall_reflection.rs — Gibson-Launder (1978) wall-reflection correction
 //!   pressure_strain/
 //!     linear.rs       — Rotta (1951) linear return-to-isotropy
-//!     quadratic.rs    — Speziale et al. (1991) quadratic model
+//!     quadratic.rs    — Sarkar & Speziale (1990) quadratic return-to-isotropy
 //!     ssg.rs          — Full SSG model
 //!   transport.rs      — Full time-advancement + TurbulenceModel trait impl
 //! ```
@@ -52,15 +52,19 @@ pub use tensor::ReynoldsStressTensor;
 /// pressure-strain evaluation to dispatch to the correct kernel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PressureStrainModel {
-    /// Linear return-to-isotropy (Rotta, 1951). Φ_ij = −C₁(ε/k) b_ij.
+    /// Linear return-to-isotropy (Rotta, 1951). Φ_ij = −C₁ ε a_ij.
     LinearReturnToIsotropy,
-    /// Quadratic slow + rapid (Speziale, Sarkar & Gatski, 1991).
+    /// Quadratic return-to-isotropy (Sarkar & Speziale, 1990), for turbulence without
+    /// a sustained mean strain.
     Quadratic,
-    /// Full SSG model: non-linear in b_ij with strain and vorticity coupling.
+    /// Full SSG model: non-linear in b_ij with strain and vorticity coupling. The
+    /// default.
     SSG,
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
 
+#[cfg(test)]
+mod reference_tests;
 #[cfg(test)]
 mod tests;

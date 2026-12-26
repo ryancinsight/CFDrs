@@ -1,10 +1,8 @@
 //! Full RSTM time-advancement (transport equations).
 //!
-//! This file owns:
-//! - `update_reynolds_stresses` — primary public entry point (optimised)
-//! - `update_reynolds_stresses_optimized` — block-cached, SIMD-friendly loop
+//! `solver` owns the time step. This file owns:
 //! - Wall boundary condition application
-//! - Velocity/stress gradient helpers
+//! - Velocity gradient and strain/rotation helpers
 //! - Scalar Laplacian helper
 //! - [`TurbulenceModel`] trait implementation for framework compatibility
 //!
@@ -20,11 +18,10 @@
 
 mod solver;
 
-use super::diffusion::{dissipation_tensor, turbulent_transport};
+use super::diffusion::dissipation_tensor;
 use super::model::ReynoldsStressModel;
 use super::production::production_term as prod_term;
 use super::tensor::ReynoldsStressTensor;
-use crate::physics::turbulence::constants::EPSILON_MIN;
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::Result;
 use eunomia::RealField;
@@ -88,19 +85,6 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         dissipation_tensor(rs, i, j, x, y)
     }
 
-    /// Compute the turbulent transport (Daly-Harlow) for a stress component.
-    pub fn turbulent_transport(
-        &self,
-        _rs: &ReynoldsStressTensor<T>,
-        k: T,
-        epsilon: T,
-        stress_gradient: &[[T; 2]; 2],
-        i: usize,
-        j: usize,
-    ) -> T {
-        turbulent_transport(k, epsilon, stress_gradient, i, j)
-    }
-
     /// Compute the 2D velocity gradient tensor via central differences.
     pub fn calculate_velocity_gradients(
         &self,
@@ -141,30 +125,6 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             [[du_dx, s12], [s12, dv_dy]],
             [[T::ZERO, w12], [-w12, T::ZERO]],
         )
-    }
-
-    /// Compute the spatial gradient of a Reynolds stress component.
-    pub fn calculate_stress_gradients(
-        &self,
-        rs: &ReynoldsStressTensor<T>,
-        i: usize,
-        j: usize,
-        dx: T,
-        dy: T,
-    ) -> [[T; 2]; 2] {
-        let half = Self::c(0.5);
-        let dx_inv = T::ONE / dx;
-        let dy_inv = T::ONE / dy;
-        [
-            [
-                dx_inv * (rs.xx[[i + 1, j]] - rs.xx[[i - 1, j]]) * half,
-                dy_inv * (rs.xx[[i, j + 1]] - rs.xx[[i, j - 1]]) * half,
-            ],
-            [
-                dx_inv * (rs.xy[[i + 1, j]] - rs.xy[[i - 1, j]]) * half,
-                dy_inv * (rs.xy[[i, j + 1]] - rs.xy[[i, j - 1]]) * half,
-            ],
-        ]
     }
 
     /// Compute the 5-point Laplacian $\nabla^2 \phi$ for a scalar field.
