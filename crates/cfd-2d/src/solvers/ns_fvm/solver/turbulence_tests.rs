@@ -198,6 +198,53 @@ fn wall_distance_accounts_for_solid_cells() {
     }
 }
 
+/// The change that decides about convergence is that of the fluid cells. `ω` is fixed in a
+/// solid cell at a value far above that of the flow, which used to hide most of the change.
+#[test]
+fn turbulence_change_covers_the_fluid_cells() {
+    let (nx, ny) = (12, 10);
+    let grid = StaggeredGrid2D::new_stretched_y(nx, ny, 3e-3, faces(ny, 1e-3, 0.4));
+    let mut field = FlowField2D::new(nx, ny);
+    field.mu.fill(1e-3);
+    for i in 0..nx {
+        for j in 0..ny {
+            field.mask[(i, j)] = !(3..9).contains(&i) || (3..7).contains(&j);
+        }
+    }
+    for i in 0..=nx {
+        for j in 0..ny {
+            let height = grid.y_center(j) / grid.ly;
+            field.u[(i, j)] = 6.0 * height * (1.0 - height);
+        }
+    }
+    let mut coupling = TurbulenceCoupling::try_new(&grid).expect("valid grid");
+    coupling.prepare(&grid, &field, 1.0).expect("valid grid");
+    let values = |coupling: &TurbulenceCoupling<f64>| -> Vec<[f64; 2]> {
+        (0..nx)
+            .flat_map(|i| (0..ny).map(move |j| (i, j)))
+            .filter(|&cell| field.mask[cell])
+            .map(|(i, j)| coupling.values_in_cell(i, j))
+            .collect()
+    };
+    let mut present = field.clone();
+    for _ in 0..5 {
+        let before = values(&coupling);
+        let change = coupling
+            .update(&grid, &mut present, 1000.0)
+            .expect("finite fields");
+        let after = values(&coupling);
+        let expected = [0, 1]
+            .map(|n| {
+                let cells = before.iter().zip(&after);
+                let moved: f64 = cells.map(|(old, new)| (new[n] - old[n]).abs()).sum();
+                moved / after.iter().map(|new| new[n].abs()).sum::<f64>()
+            })
+            .into_iter()
+            .fold(0.0, f64::max);
+        assert_relative_eq!(change / expected, 1.0, epsilon = 1e-12);
+    }
+}
+
 /// A velocity that is not a number is an error. The result of the model used to be
 /// discarded.
 #[test]

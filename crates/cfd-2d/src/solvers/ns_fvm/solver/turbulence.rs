@@ -202,9 +202,16 @@ impl<T: CfdScalar + Copy + FloatElement> TurbulenceCoupling<T> {
         T::ONE / self.inverse_wall_distance[(j + 1) * self.grid.x.nodes() + i + 1]
     }
 
+    /// `k` and `ω` in a cell.
+    #[cfg(test)]
+    pub(super) fn values_in_cell(&self, i: usize, j: usize) -> [T; 2] {
+        let node = (j + 1) * self.grid.x.nodes() + i + 1;
+        [self.k[node], self.omega[node]]
+    }
+
     /// Advance `k` and `ω` by one sweep on the present velocity field and store `ν_t`.
     ///
-    /// Returns the relative change of the turbulence fields.
+    /// Returns the relative change of the turbulence fields in the fluid cells.
     ///
     /// # Errors
     /// Returns an error if the fields are no longer finite.
