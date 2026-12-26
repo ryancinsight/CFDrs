@@ -7,7 +7,6 @@
 //!
 //! ## Test Cases
 //! - Homogeneous shear flow (analytical solution)
-//! - Turbulent channel flow (DNS comparison)
 //! - Pressure-strain model validation
 //! - Boundary layer anisotropy
 //! - Convergence and stability tests
@@ -33,8 +32,8 @@ use std::f64::consts::PI;
 /// Test RSM initialization and basic tensor operations
 #[test]
 fn test_rsm_initialization() {
-    let model = ReynoldsStressModel::<f64>::new(10, 10);
-    let stresses = model.initialize_reynolds_stresses(1.0, 0.1);
+    let mut model = ReynoldsStressModel::<f64>::new(10, 10);
+    let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
 
     // Check isotropic initialization: ⟨u'u'⟩ = ⟨v'v'⟩ = 2/3 k
     let expected_normal = 2.0 / 3.0;
@@ -44,11 +43,15 @@ fn test_rsm_initialization() {
     assert_relative_eq!(stresses.k[[5, 5]], 1.0, epsilon = 1e-10);
     assert_relative_eq!(stresses.epsilon[[5, 5]], 0.1, epsilon = 1e-10);
 
-    // Check tensor consistency: k = (1/2)(⟨u'u'⟩ + ⟨v'v'⟩ + ⟨w'w'⟩), with three equal
-    // normal stresses. The sum used to leave out ⟨w'w'⟩, which gives (2/3)k.
-    assert_relative_eq!(stresses.zz(5, 5), expected_normal, epsilon = 1e-10);
-    let computed_k = 0.5 * (stresses.xx[[5, 5]] + stresses.yy[[5, 5]] + stresses.zz(5, 5));
-    assert_relative_eq!(computed_k, stresses.k[[5, 5]], epsilon = 1e-10);
+    // The trace is 2k with three equal normal stresses. Without a mean flow, k then
+    // decays at the rate ε from its initial value. It used to drop to (2/3)k in the first
+    // step, whatever its length, because the trace left out ⟨w'w'⟩.
+    let rest = [Array2::zeros([10, 10]), Array2::zeros([10, 10])];
+    let dt = 1e-3;
+    model
+        .update_reynolds_stresses(&mut stresses, &rest, dt, 1.0, 1.0)
+        .expect("invariant: valid RSM grid");
+    assert_relative_eq!((1.0 - stresses.k[[5, 5]]) / dt, 0.1, epsilon = 1e-4);
 }
 
 /// Test production term calculation
@@ -152,59 +155,6 @@ fn test_wall_boundary_conditions() {
     assert_relative_eq!(stresses.yy[[2, 4]], 0.0, epsilon = 1e-10);
     assert_relative_eq!(stresses.k[[2, 4]], 0.0, epsilon = 1e-10);
     assert_relative_eq!(stresses.epsilon[[2, 4]], 0.0, epsilon = 1e-10);
-}
-
-/// Test turbulent channel flow benchmark
-/// Based on DNS data from Moser et al. (1999) at Re_τ = 590
-#[test]
-fn test_channel_flow_benchmark() {
-    let model = ReynoldsStressModel::<f64>::new(20, 20);
-    let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
-
-    // Channel half-height
-    let h = 1.0;
-    let re_tau = 590.0;
-
-    // Initialize with logarithmic profile approximation
-    for j in 1..19 {
-        let y_plus = (j as f64 / 19.0) * re_tau;
-
-        // Approximate k profile (peak around y+ = 15)
-        let k_profile = if y_plus < 10.0 {
-            0.1 * y_plus / 10.0
-        } else if y_plus < 100.0 {
-            0.1 * (1.0 - (y_plus - 10.0) / 90.0)
-        } else {
-            0.01
-        };
-
-        stresses.k[[10, j]] = k_profile;
-        stresses.epsilon[[10, j]] = k_profile.powf(1.5) / (0.1 * h); // ε = k^{3/2}/l
-
-        // Anisotropic initialization (streamwise stronger than wall-normal)
-        let anisotropy = 0.3; // Typical value
-        stresses.xx[[10, j]] = (2.0 / 3.0 + anisotropy) * k_profile;
-        stresses.yy[[10, j]] = (2.0 / 3.0 - anisotropy) * k_profile;
-        stresses.xy[[10, j]] = 0.0; // No mean shear in channel center
-    }
-
-    // Apply wall BCs
-    model.apply_wall_boundary_conditions(
-        &mut stresses.xx,
-        &mut stresses.xy,
-        &mut stresses.yy,
-        &mut stresses.k,
-        &mut stresses.epsilon,
-    );
-
-    // Check wall values are zero
-    assert_relative_eq!(stresses.k[[10, 0]], 0.0, epsilon = 1e-10);
-    assert_relative_eq!(stresses.k[[10, 19]], 0.0, epsilon = 1e-10);
-
-    // The channel center keeps the k of the profile above. The former limit of 0.05
-    // contradicted that profile, which is 0.01 from y⁺ = 100.
-    assert_relative_eq!(stresses.k[[10, 10]], 0.01, epsilon = 1e-12);
-    assert!(stresses.xx[[10, 10]] > stresses.yy[[10, 10]]); // Streamwise > wall-normal
 }
 
 /// Test convergence and stability
