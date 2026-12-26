@@ -2,8 +2,25 @@
 //!
 //! This module provides standard CFD benchmark problems for validating
 //! solver implementations against known solutions.
+//!
+//! # Benchmarks without a verdict
+//!
+//! These have no correct solution yet and are not in [`BenchmarkRunner::default_suite`]. They
+//! return [`Error::NotImplemented`] with the reason, and a report shows them as
+//! [`Verdict::NotValidated`].
+//!
+//! | benchmark | `run` | `validate` | blocked by |
+//! |---|---|---|---|
+//! | [`FlowOverCylinder`] | error | compares given coefficients | #661, #707 |
+//! | [`BifurcationFlow`], [`TrifurcationFlow`] | error | error | #650 |
+//! | [`VenturiFlow`] | error | error | #661 |
+//! | [`SerpentineFlow`] | error | error | #700 |
+//! | [`BifurcationFlow3D`], [`SerpentineFlow3D`] | solves the flow | error | #749 |
+//!
+//! [`VenturiFlow3D`] is not in the suite either. It has a verdict, which is `false`: the
+//! solver does not deliver the configured flow rate.
 
-use cfd_core::error::Result;
+use cfd_core::error::{Error, Result};
 use eunomia::{FloatElement, RealField};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +40,7 @@ pub mod vorticity_stream;
 pub use bifurcation::BifurcationFlow;
 pub use cavity::LidDrivenCavity;
 pub use cylinder::FlowOverCylinder;
-pub use runner::{BenchmarkRunner, ValidationReport};
+pub use runner::{BenchmarkOutcome, BenchmarkRunner, ValidationReport, Verdict};
 pub use serpentine::SerpentineFlow;
 pub use step::BackwardFacingStep;
 pub use threed::*;
@@ -50,6 +67,11 @@ pub trait Benchmark<T: RealField + Copy> {
 
     /// Validate results against reference solution
     fn validate(&self, result: &BenchmarkResult<T>) -> Result<bool>;
+}
+
+/// Error of a benchmark without a correct solution. `blocker` says why and names the issue.
+fn not_implemented(benchmark: &str, blocker: &str) -> Error {
+    Error::NotImplemented(format!("{benchmark}: {blocker}"))
 }
 
 /// Results from running a benchmark

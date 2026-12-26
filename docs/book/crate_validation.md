@@ -10,8 +10,8 @@ Together they confirm solver accuracy, convergence order, and haemodynamic physi
 
 | Example | Validates |
 |---------|-----------|
-| `comprehensive_validation_suite` | End-to-end solver across all supported flow regimes |
-| `richardson_convergence` | Second-order spatial convergence via Richardson extrapolation |
+| `comprehensive_validation_suite` | Lid-driven cavity and backward-facing step against published data; lists the benchmarks without a verdict |
+| `richardson_convergence` | Grid convergence of the lid-driven cavity via Richardson extrapolation |
 | `blood_poiseuille_2d` | 2D Poiseuille blood-flow against Hagen-Poiseuille analytical solution |
 
 Run all three with:

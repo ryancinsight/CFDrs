@@ -1,10 +1,10 @@
-#![cfg_attr(test, expect(clippy::print_stdout, reason = "test/validation output"))]
 //! 3D Serpentine flow benchmark with Dean vortex validation
 //!
-//! Validates 3D Dean vortices and secondary flow effects in
-//! sinuous microchannels with blood rheology.
+//! Runs `SerpentineSolver3D`. Its solution is not validated: the solver reports the
+//! configured pressure drop as that of the solution, and computes the Dean number from the
+//! configuration (#749).
 
-use super::super::{Benchmark, BenchmarkConfig, BenchmarkResult};
+use super::super::{Benchmark, BenchmarkConfig, BenchmarkResult, not_implemented};
 use crate::geometry::threed::Serpentine3D;
 use cfd_3d::serpentine::{SerpentineConfig3D, SerpentineSolver3D};
 use cfd_core::CfdScalar;
@@ -12,7 +12,15 @@ use cfd_core::physics::fluid::blood::CarreauYasudaBlood;
 use cfd_mesh::SerpentineMeshBuilder;
 use eunomia::NumericElement;
 
+/// Why the solution of this flow cannot be validated yet
+const BLOCKER: &str =
+    "the 3D serpentine solver reports the configured pressure drop as that of the solution (#749)";
+
 /// 3D Serpentine Flow benchmark
+///
+/// [`run`](Benchmark::run) solves the flow with `SerpentineSolver3D`, but
+/// [`validate`](Benchmark::validate) returns an error (#749): both metrics follow from the
+/// configuration, not from the solution.
 pub struct SerpentineFlow3D<T: CfdScalar + cfd_mesh::domain::core::Scalar> {
     /// The 3D serpentine geometry
     pub geometry: Serpentine3D<T>,
@@ -31,7 +39,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar> Benchmark<T> for SerpentineF
     }
 
     fn description(&self) -> &'static str {
-        "3D Serpentine Micromixer flow with Dean vortices and blood rheology. Validates Dean number effects and pressure gradients."
+        "3D Serpentine Micromixer flow with Dean vortices and blood rheology. Not validated (#749)."
     }
 
     fn run(&self, _config: &BenchmarkConfig<T>) -> cfd_core::error::Result<BenchmarkResult<T>> {
@@ -71,35 +79,27 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar> Benchmark<T> for SerpentineF
         None
     }
 
-    fn validate(&self, result: &BenchmarkResult<T>) -> cfd_core::error::Result<bool> {
-        // Basic physical sanity checks
-        if let Some(&de) = result.metrics.get("Dean Number") {
-            return Ok(de >= T::ZERO);
-        }
-        Ok(false)
+    /// # Errors
+    /// Always returns [`Error::NotImplemented`](cfd_core::error::Error::NotImplemented).
+    fn validate(&self, _result: &BenchmarkResult<T>) -> cfd_core::error::Result<bool> {
+        Err(not_implemented(self.name(), BLOCKER))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cfd_core::error::Error;
 
+    /// The solver runs, and its result has no verdict.
     #[test]
-    fn test_serpentine_flow_3d() {
-        let geometry = Serpentine3D::new(
-            100e-6, // diameter
-            50e-6,  // amplitude
-            400e-6, // wavelength
-            2,      // periods
-        );
+    fn solution_is_not_validated() {
+        let geometry = Serpentine3D::new(100e-6, 50e-6, 400e-6, 2);
         let benchmark = SerpentineFlow3D::new(geometry);
-        let config = BenchmarkConfig::default();
-
-        let result = benchmark.run(&config).expect("expected value");
-        assert!(benchmark.validate(&result).expect("expected value"));
-        println!(
-            "3D Serpentine Results: De = {:?}",
-            result.metrics.get("Dean Number")
-        );
+        let result = benchmark
+            .run(&BenchmarkConfig::default())
+            .expect("3D serpentine solve failed");
+        let error = benchmark.validate(&result).expect_err("no verdict");
+        assert!(matches!(&error, Error::NotImplemented(reason) if reason.contains("#749")));
     }
 }

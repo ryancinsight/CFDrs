@@ -11,63 +11,58 @@
 
 ## What This Example Demonstrates
 
-A single end-to-end runner that executes every implemented 2D and 3D benchmark
-in `cfd-validation` and emits a unified validation report with convergence
-status and per-benchmark metrics. Mathematical invariants are verified at the
-end of the run.
+A single end-to-end runner that solves the benchmarks of the default suite of
+`cfd-validation`, compares each one with its reference and reports which of them passed:
 
-| Benchmark | Dimension | Notes |
+| Benchmark | Solver | Reference |
 |---|---|---|
-| LidDrivenCavity | 2D | Re = 100 canonical separator |
-| BifurcationFlow | 2D | Symmetric + asymmetric Murray-law split |
-| VenturiFlow | 2D | Bernoulli pressure-drop check |
-| SerpentineFlow | 2D | Dean secondary flow |
-| BifurcationFlow3D | 3D | Casson blood in Y-junction |
-| VenturiFlow3D | 3D | Cavitation number check |
-| SerpentineFlow3D | 3D | Dean number vs threshold |
+| LidDrivenCavity | vorticity and stream function | centreline velocities of Ghia et al. (1982), Re = 100 |
+| BackwardFacingStep | SIMPLE on a staggered grid | reattachment length of Armaly et al. (1983), Re = 100 |
+
+Then it lists the benchmarks that are not in the suite, because no solver gives a correct
+solution for them yet:
+
+| Benchmark | Report | Why |
+|---|---|---|
+| FlowOverCylinder | not validated | the 2D immersed boundary method (#707) and the convection of the SIMPLE solver (#661) are wrong |
+| BifurcationFlow, TrifurcationFlow | not validated | the outlets of the 2D solver close with refinement (#650) |
+| VenturiFlow | not validated | the convection of the SIMPLE solver is wrong (#661) |
+| SerpentineFlow | not validated | the channel of the 2D solver is open at every bend (#700) |
+| BifurcationFlow3D | not validated | the solver finds no flow in the daughters and reports the configured pressure (#749) |
+| SerpentineFlow3D | not validated | the solver reports the configured pressure (#749) |
+| VenturiFlow3D | failed | the solver delivers 26% less flow than configured on this mesh |
 
 ## Key Code Snippet
 
 ```rust,ignore
-use cfd_core::error::Result;
-use cfd_core::physics::fluid::blood::CassonBlood;
-use cfd_validation::benchmarks::{
-    Benchmark, BenchmarkConfig, BenchmarkRunner,
-    BifurcationFlow, BifurcationFlow3D, LidDrivenCavity,
-    SerpentineFlow, SerpentineFlow3D, VenturiFlow, VenturiFlow3D,
-};
+use cfd_validation::benchmarks::{BenchmarkConfig, BenchmarkRunner};
 
-// Heterogeneous benchmark set collected behind Box<dyn Benchmark<f64>>
-// at the non-hot suite-entry boundary (per standards dyn-policy exception).
-let benchmarks: Vec<Box<dyn Benchmark<f64>>> = vec![
-    Box::new(LidDrivenCavity::new(1.0, 1.0, 100.0)),
-    Box::new(BifurcationFlow::symmetric()),
-    Box::new(BifurcationFlow3D::new(CassonBlood::normal_blood())),
-    // ... VenturiFlow, SerpentineFlow, VenturiFlow3D, SerpentineFlow3D ...
-];
+let suite = BenchmarkRunner::default_suite::<f64>();
+let report = BenchmarkRunner::validate_suite(&suite, &BenchmarkConfig::default());
 
-let config = BenchmarkConfig { tolerance: 1e-4, ..Default::default() };
-let results: Vec<_> = benchmarks.iter()
-    .map(|b| b.run(&config))
-    .collect::<Result<Vec<_>>>()?;
-let report = BenchmarkRunner::generate_report(&results);
-
-for r in &report.benchmarks {
-    let converged = r.convergence.last().is_some_and(|&c| c < config.tolerance);
-    println!("- {:<30} [{}]", r.name, if converged { "CONVERGED" } else { "NON-CONVERGED" });
+for outcome in &report.outcomes {
+    // Passed, Failed or NotValidated
+    println!("- {:<30} [{:?}]", outcome.name, outcome.verdict);
 }
+println!("{}", report.summary);
 ```
 
-## Physics Background
+## Validation Criteria
 
-The suite spans canonical fluid-dynamics regimes — lubrication (lid-driven
-cavity), branching-network haemodynamics (Murray- and Hagen-Poiseuille-driven
-bifurcation split), inviscid-recoverable pressure drop (Bernoulli over Venturi
-geometries), and curved-channel secondary flow (Dean vortices). Each benchmark's
-convergence is judged against a tolerance on its last-iteration residual. The
-closing invariant check at line 88 (`All mathematical invariants verified`)
-asserts that the suite's physics laws — mass conservation, Murray's-law flow
-split, and Bernoulli pressure-drop relations — hold across the combined runs.
+A benchmark passes if its solution is converged and agrees with the reference:
+
+- **Cavity**: the root mean square deviation from Ghia's tables is at most 2% of the lid
+  velocity on both centrelines. The convection of the solver is first order, so
+  Re = 400 and 1000 need much finer grids than Re = 100.
+- **Backward-facing step**: the reattachment length is within 30% of the measured one,
+  which is 2.84 ± 0.13 step heights.
+- **3D venturi**: the flow rate is the configured one and conserved, both within 1%. The
+  peak velocity in the throat is one to two times the mean velocity from continuity. The
+  pressure drop is that of a developed flow plus the acceleration, within the uncertainty
+  of this model, which is 9% here.
+
+A benchmark that is not implemented or has no reference is not validated. It is neither
+passed nor failed, and a report that contains one is not a success.
 
 ## Book Chapter
 

@@ -1,33 +1,17 @@
 //! 3D Y-Bifurcation Flow benchmark with blood rheology
 //!
-//! Validates 3D bifurcation flow against Murray's law (Murray 1926) and conservation
-//! laws using a real FEM solve via `BifurcationSolver3D`.
+//! Runs `BifurcationSolver3D`. Its solution is not validated: the solver finds no flow in the
+//! daughters, and reports the configured inlet pressure as that of the solution (#749).
 //!
-//! # Theorem — Junction Mass Conservation (continuity)
+//! # Reference
 //!
-//! For incompressible steady flow at any bifurcation junction,
-//!
-//! ```text
-//! Q_parent = Q_daughter1 + Q_daughter2
-//! ```
-//!
-//! where $Q_i = \int_{A_i} \mathbf{u} \cdot \hat{n} \, dA$.
-//! This is validated as the primary correctness criterion of the FEM solve.
-//!
-//! # Theorem — Murray's Cube Law (Murray 1926)
-//!
-//! For minimum metabolic cost in Hagen–Poiseuille flow,
-//!
-//! ```text
-//! D_parent^3 = D_daughter1^3 + D_daughter2^3
-//! ```
-//!
-//! Relative deviation $|(D_0^3 - D_1^3 - D_2^3)| / D_0^3$ is computed and
-//! must be ≤ 1 % for the benchmark geometry (D_p = 100 µm, D_d = 79.37 µm).
-//!
-//! **Reference**: Murray, C.D. "The Physiological Principle of Minimum Work",
-//! *PNAS* 12(3), 1926, pp. 207–214.
-use super::super::{Benchmark, BenchmarkConfig, BenchmarkResult};
+//! Without sources, `Q_parent = Q_daughter1 + Q_daughter2` at the junction, with
+//! `Q_i = ∫ u · n dA`. For the least metabolic cost of a Hagen-Poiseuille flow the diameters
+//! satisfy `D_parent³ = D_daughter1³ + D_daughter2³` (Murray, "The Physiological Principle of
+//! Minimum Work", PNAS 12(3), 1926, pp. 207-214). The second relation is one of the geometry
+//! and says nothing about the solution.
+
+use super::super::{Benchmark, BenchmarkConfig, BenchmarkResult, not_implemented};
 use crate::geometry::threed::Bifurcation3D;
 use crate::scalar;
 use cfd_3d::bifurcation::{BifurcationConfig3D, BifurcationGeometry3D, BifurcationSolver3D};
@@ -35,7 +19,15 @@ use cfd_core::CfdScalar;
 use cfd_core::physics::fluid::blood::CassonBlood;
 use eunomia::FloatElement;
 
+/// Why the solution of this flow cannot be validated yet
+const BLOCKER: &str = "the 3D bifurcation solver finds no flow in the daughters and reports the configured inlet pressure as that of the solution (#749)";
+
 /// 3D Bifurcation Flow benchmark
+///
+/// [`run`](Benchmark::run) solves the flow with `BifurcationSolver3D`, but
+/// [`validate`](Benchmark::validate) returns an error (#749): the flow in the daughters is
+/// always zero, because the solver looks for outlets that its mesh does not mark, and the
+/// pressure drop contains the configured inlet pressure.
 pub struct BifurcationFlow3D<T: CfdScalar + cfd_mesh::domain::core::Scalar> {
     /// The 3D bifurcation geometry (cfd-validation representation)
     pub geometry: Bifurcation3D<T>,
@@ -56,11 +48,13 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar> Benchmark<T> for Bifurcation
     }
 
     fn description(&self) -> &'static str {
-        "3D Y-Bifurcation flow with non-Newtonian blood rheology (Casson). \
-         Validates mass conservation at junction and Murray's cube law compliance \
-         using a real FEM solve via BifurcationSolver3D."
+        "3D Y-Bifurcation flow with non-Newtonian blood rheology (Casson). Not validated (#749)."
     }
 
+    /// Solve the flow at a rate of `1e-10 m³/s` on a coarse mesh. `config` has no effect.
+    ///
+    /// "Mass Conservation Error" is a flow rate in m³/s, as in the solution of the solver, and
+    /// "Murray Deviation" is a property of the geometry.
     fn run(&self, _config: &BenchmarkConfig<T>) -> cfd_core::error::Result<BenchmarkResult<T>> {
         let mut result = BenchmarkResult::new(self.name());
 
@@ -152,55 +146,34 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar> Benchmark<T> for Bifurcation
         Some(ref_result)
     }
 
-    fn validate(&self, result: &BenchmarkResult<T>) -> cfd_core::error::Result<bool> {
-        // ── Criterion 1: Murray's law deviation < 1 % ──
-        let murray_ok = result
-            .metrics
-            .get("Murray Deviation")
-            .is_some_and(|&dev| scalar::abs(dev) < <T as FloatElement>::from_f64(0.01));
-
-        // ── Criterion 2: Mass conservation error < 2 % (coarse-mesh tolerance) ──
-        let mass_ok = result
-            .metrics
-            .get("Mass Conservation Error")
-            .is_some_and(|&err| scalar::abs(err) < <T as FloatElement>::from_f64(0.02));
-
-        Ok(murray_ok && mass_ok)
+    /// # Errors
+    /// Always returns [`Error::NotImplemented`](cfd_core::error::Error::NotImplemented).
+    fn validate(&self, _result: &BenchmarkResult<T>) -> cfd_core::error::Result<bool> {
+        Err(not_implemented(self.name(), BLOCKER))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::PI;
+    use cfd_core::error::Error;
 
-    /// Symmetric bifurcation with Murray-optimal daughters:
-    ///   D_parent = 100 µm, D_daughter = 100 / 2^(1/3) ≈ 79.37 µm
-    ///   → D_p^3 = 2 · D_d^3  (exact Murray)
+    /// The solver runs, and its result has no verdict.
     #[test]
-    fn test_bifurcation_flow_3d_murray_and_mass() {
+    fn solution_is_not_validated() {
         let d_parent = 100e-6_f64;
-        // Murray-optimal daughter diameter: D_d = D_p / 2^(1/3)
-        let d_daughter = d_parent / (2.0_f64.cbrt());
-        let angle = PI / 6.0; // 30° half-angle
-
         let geometry = Bifurcation3D::symmetric(
-            d_parent,   // d_parent
-            d_daughter, // d_daughter (Murray-optimal)
-            500e-6,     // l_parent: 500 µm
-            500e-6,     // l_daughter: 500 µm
-            angle,      // branching angle
+            d_parent,
+            d_parent / 2.0_f64.cbrt(),
+            500e-6,
+            500e-6,
+            std::f64::consts::PI / 6.0,
         );
-        let fluid = CassonBlood::<f64>::normal_blood();
-        let benchmark = BifurcationFlow3D::new(geometry, fluid);
-        let config = BenchmarkConfig::default();
-
-        let result = benchmark.run(&config).expect("3D bifurcation solve failed");
-        assert!(
-            benchmark.validate(&result).expect("validation error"),
-            "Validation failed: Murray={:?}, MassErr={:?}",
-            result.metrics.get("Murray Deviation"),
-            result.metrics.get("Mass Conservation Error"),
-        );
+        let benchmark = BifurcationFlow3D::new(geometry, CassonBlood::<f64>::normal_blood());
+        let result = benchmark
+            .run(&BenchmarkConfig::default())
+            .expect("3D bifurcation solve failed");
+        let error = benchmark.validate(&result).expect_err("no verdict");
+        assert!(matches!(&error, Error::NotImplemented(reason) if reason.contains("#749")));
     }
 }

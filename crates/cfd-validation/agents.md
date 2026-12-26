@@ -60,19 +60,21 @@ src/
       validation.rs         GCI computation and safety factor
 
   benchmarks/
-    mod.rs
-    ghia_cavity.rs          Ghia et al. (1982) lid-driven cavity: Re = 100,400,1000
-    cylinder.rs             2D cylinder Re = 40 (drag / Strouhal) + Re = 100 (vortex shedding)
+    mod.rs                  Benchmark trait, configuration and result
+    cavity.rs               Lid-driven cavity against Ghia et al. (1982), and their tables
+    vorticity_stream.rs     The same cavity with a history of checkpoints
     step.rs                 Backward-facing step: Armaly et al. (1983) reattachment length
-    bifurcation.rs          2D Y-bifurcation pressure drop vs. 1D H-P
-    serpentine.rs           2D serpentine Dean vortex + pressure drop
-    venturi.rs              2D venturi Bernoulli + cavitation inception
-    trifurcation.rs         2D 1-to-3 uniformity
-    bifurcation_3d.rs       3D bifurcation vs. 1D and analytic
-    trifurcation_3d.rs      3D trifurcation uniformity
-    serpentine_3d.rs        3D serpentine Dean secondary flow
-    venturi_3d.rs           3D venturi pressure distribution
-    mod.rs
+    runner.rs               Default suite, and the report with a verdict for each benchmark
+    cylinder.rs             Schäfer & Turek (1996) reference; no solution (#661, #707)
+    bifurcation.rs          2D Y-bifurcation; no solution (#650)
+    trifurcation.rs         2D 1-to-3 branching; no solution (#650)
+    venturi.rs              2D venturi, continuity and Bernoulli reference; no solution (#661)
+    serpentine.rs           2D serpentine; no solution (#700)
+    threed/
+      venturi.rs            Flow rate, continuity and 1D pressure drop; fails at present
+      bifurcation.rs        Solves, but has no verdict (#749)
+      serpentine.rs         Solves, but has no verdict (#749)
+      taylor_green.rs, forced_turbulence.rs, nufft_coupling.rs
 
   convergence/
     mod.rs
@@ -128,7 +130,7 @@ src/
   benchmarking/
     mod.rs
     performance.rs          Solver throughput benchmarks (cells/second)
-    scaling.rs              Strong / weak scaling (single-node multi-thread)
+    scaling.rs              Strong / weak scaling from execution times that the caller measured
     memory_profiling.rs     Peak RSS, allocation counts, cache miss estimation
 ```
 

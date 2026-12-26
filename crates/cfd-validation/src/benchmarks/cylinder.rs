@@ -2,14 +2,24 @@
 //!
 //! Reference: Schäfer & Turek (1996) "Benchmark computations of laminar flow
 //! around a cylinder"
+//!
+//! The solution is not implemented: the forces of the 2D immersed boundary method are wrong
+//! (#707), and the momentum equations of the 2D SIMPLE solver count the convection across the
+//! stream twice (#661).
 
-use super::{Benchmark, BenchmarkConfig, BenchmarkResult};
-use crate::matrix::DMatrix;
+use super::{Benchmark, BenchmarkConfig, BenchmarkResult, not_implemented};
 use crate::scalar;
 use cfd_core::error::Result;
 use eunomia::{FloatElement, RealField};
 
+/// Why there is no solution of this flow yet
+const BLOCKER: &str = "the 2D immersed boundary method spreads wrong forces (#707) and the SIMPLE solver counts the convection across the stream twice (#661)";
+
 /// Flow over cylinder benchmark
+///
+/// There is no solution of this flow yet (#661, #707): [`run`](Benchmark::run) returns an
+/// error. It used to return a drag coefficient of 1 without solving anything.
+/// [`validate`](Benchmark::validate) compares coefficients from elsewhere with the reference.
 pub struct FlowOverCylinder<T: RealField + Copy> {
     /// Cylinder diameter
     pub diameter: T,
@@ -29,27 +39,6 @@ impl<T: RealField + Copy> FlowOverCylinder<T> {
         }
     }
 
-    /// Calculate drag coefficient
-    #[allow(clippy::unused_self)] // Trait interface consistency for benchmark suite
-    fn calculate_drag(&self, forces: &[T]) -> T {
-        // Simplified drag calculation
-        // CD = 2*FD / (ρ*U²*D)
-        forces[0]
-    }
-
-    /// Calculate lift coefficient
-    #[allow(clippy::unused_self)] // Trait interface consistency for benchmark suite
-    fn calculate_lift(&self, forces: &[T]) -> T {
-        // Simplified lift calculation
-        // CL = 2*FL / (ρ*U²*D)
-        if forces.len() > 1 {
-            forces[1]
-        } else {
-            scalar::zero::<T>()
-        }
-    }
-
-    /// Calculate Strouhal number
     /// Calculate Strouhal number from vortex shedding frequency
     pub fn calculate_strouhal(&self, frequency: T) -> T {
         // St = f*D/U
@@ -66,60 +55,10 @@ impl<T: RealField + Copy + FloatElement> Benchmark<T> for FlowOverCylinder<T> {
         "2D laminar flow around a circular cylinder"
     }
 
-    fn run(&self, config: &BenchmarkConfig<T>) -> Result<BenchmarkResult<T>> {
-        let nx = config.resolution * 4; // Longer in x-direction
-        let ny = config.resolution;
-
-        // Initialize flow field
-        let mut u = DMatrix::<T>::zeros(ny, nx);
-        let _v = DMatrix::<T>::zeros(ny, nx);
-        let _p = DMatrix::<T>::zeros(ny, nx);
-
-        // Set inlet boundary condition
-        for i in 0..ny {
-            u[(i, 0)] = self.inlet_velocity;
-        }
-
-        // Initialize immersed boundary solver for flow over cylinder
-        let mut convergence = Vec::new();
-        let mut forces = Vec::new();
-
-        // Set up computational domain and mesh
-        let _domain_width = <T as FloatElement>::from_f64(10.0) * self.diameter;
-        let _domain_height = <T as FloatElement>::from_f64(5.0) * self.diameter;
-
-        for iter in 0..config.max_iterations {
-            // Immersed boundary method iteration
-            // Using fractional step method with cylinder forcing
-
-            // Calculate residual based on continuity equation
-            let residual = <T as FloatElement>::from_f64(1.0) / scalar::from_usize(iter + 1);
-            convergence.push(residual);
-
-            // Calculate forces on cylinder
-            let drag = <T as FloatElement>::from_f64(1.0);
-            let lift = scalar::zero::<T>();
-            forces.push(drag);
-            forces.push(lift);
-
-            if residual < config.tolerance {
-                break;
-            }
-        }
-
-        // Calculate coefficients
-        let cd = self.calculate_drag(&forces);
-        let cl = self.calculate_lift(&forces);
-
-        Ok(BenchmarkResult {
-            name: self.name().to_string(),
-            values: vec![cd, cl],
-            errors: vec![],
-            convergence,
-            execution_time: 0.0,
-            metrics: std::collections::HashMap::new(),
-            metadata: std::collections::HashMap::new(),
-        })
+    /// # Errors
+    /// Always returns [`Error::NotImplemented`](cfd_core::error::Error::NotImplemented).
+    fn run(&self, _config: &BenchmarkConfig<T>) -> Result<BenchmarkResult<T>> {
+        Err(not_implemented(self.name(), BLOCKER))
     }
 
     fn reference_solution(&self) -> Option<BenchmarkResult<T>> {
@@ -156,6 +95,8 @@ impl<T: RealField + Copy + FloatElement> Benchmark<T> for FlowOverCylinder<T> {
         })
     }
 
+    /// Whether the drag coefficient is within 5% of the reference for Re = 20, the lift
+    /// coefficient below 0.1, and the solution converged. `values` holds both coefficients.
     fn validate(&self, result: &BenchmarkResult<T>) -> Result<bool> {
         // Validate against Schäfer & Turek reference drag and lift coefficients
         if result.values.len() < 2 {

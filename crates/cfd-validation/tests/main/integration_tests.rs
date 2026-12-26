@@ -26,7 +26,7 @@ fn test_lid_driven_cavity_integration() -> Result<()> {
     let result = cavity.run(&config)?;
 
     assert_eq!(result.name, "Lid-Driven Cavity");
-    assert!(!result.convergence.is_empty());
+    assert!(result.convergence.last().is_some_and(|&last| last < 1e-4));
     assert!(cavity.validate(&result)?);
 
     Ok(())
@@ -61,6 +61,7 @@ fn test_3d_bifurcation_integration() -> Result<()> {
 
     assert!(result.name.contains("Bifurcation"));
     assert!(result.metrics.contains_key("Murray Deviation"));
+    assert!(bench.validate(&result).is_err());
 
     Ok(())
 }

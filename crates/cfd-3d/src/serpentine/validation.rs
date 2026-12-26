@@ -87,8 +87,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Serpen
         // Ensure the solver's calculated Dean number aligns with our analytical maximum
         let de_calc = solution.dean_number;
         let de_tolerance = de_exact_max * <T as FloatElement>::from_f64(0.05); // 5% max deviation allowance for local averaging
-        let de_valid =
-            scalar::abs(de_calc - de_exact_max) < de_tolerance || de_calc > scalar::zero::<T>();
+        let de_valid = scalar::abs(de_calc - de_exact_max) < de_tolerance;
 
         // 2. Analytical Pressure Continuity Bounds
         // Curved pipe minimum pressure drop is strictly bounded below by the Hagen-Poiseuille
