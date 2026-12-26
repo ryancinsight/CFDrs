@@ -191,8 +191,19 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
     /// better pressure-velocity coupling at transitional Reynolds numbers.
     ///
     /// The pressure correction then leaves the faces of the solid cells closed. With the
-    /// default treatment it sets a flow through them, which the second correction of an
-    /// iteration amplifies until the solver diverges.
+    /// default treatment it sets a flow through them, and the solver diverges.
+    ///
+    /// # Convergence
+    ///
+    /// Check [`VenturiFlowSolution::converged`]. If it is `false`, the throat and outlet
+    /// values are not usable: they belong to one iteration of an oscillating state that
+    /// does not satisfy continuity. This is common in this mode. A venturi with a throat of
+    /// 0.35 times the inlet width converges for a Newtonian fluid at a Reynolds number of
+    /// 6000 on 24 × 16 cells. On 48 × 32 cells the residual stays between `5e-5` and `9e-2`
+    /// at Reynolds numbers of 300 to 6000, and the flux through the outlet of a Casson fluid
+    /// was as low as half of that at the inlet after 3000 iterations. Too few pressure
+    /// sweeps still lead to divergence, for example `pressure_sweep_cap = Some(40)` on
+    /// 96 × 32 cells.
     pub fn enable_high_re_mode(&mut self) {
         self.solver.enable_turbulence();
         self.solver.enforce_no_penetration_at_masked_faces();
@@ -421,49 +432,54 @@ mod tests {
     use super::*;
     use eunomia::assert_relative_eq;
 
-    /// The high-Re mode on a stretched grid with Newtonian blood at a Reynolds number of
-    /// 6000. The solver used to diverge in this mode with any fluid and velocity. The
-    /// mean throat velocity follows from continuity through the open rows.
+    /// The high-Re mode with Newtonian blood at a Reynolds number of 6000, on a stretched
+    /// grid that is coarse enough for a steady solution. Without closed faces at the solid
+    /// cells the solver diverges here. Continuity fixes the flux through every section.
     #[test]
-    fn high_re_mode_does_not_diverge() {
+    fn high_re_mode_converges_and_conserves_volume() {
         let geometry = VenturiGeometry::<f64>::new(2e-3, 0.7e-3, 4e-3, 2e-3, 2e-3, 6e-3, 1e-3);
-        let (width, velocity) = (geometry.w_inlet, 10.0);
+        let throat = geometry.l_inlet + geometry.l_converge + 0.5 * geometry.l_throat;
+        let (viscosity, density) = (3.5e-3, 1060.0);
+        let velocity = 6000.0 * viscosity / (density * geometry.w_inlet);
         let config = SIMPLEConfig {
-            max_iterations: 400,
+            max_iterations: 1500,
+            tolerance: 1e-5,
             pressure_sweep_cap: Some(40),
             pressure_sor_relaxation: Some(1.7),
             ..SIMPLEConfig::default()
         };
-        let blood = BloodModel::Newtonian(3.5e-3);
+        let blood = BloodModel::Newtonian(viscosity);
         let mut venturi = VenturiSolver2D::new_stretched_with_config(
-            geometry, blood, 1060.0, 48, 32, 0.5, config,
+            geometry, blood, density, 24, 16, 0.5, config,
         );
         venturi.enable_high_re_mode();
         let solution = venturi
             .solve(velocity)
             .expect("the solver must not diverge");
+        assert!(
+            solution.converged,
+            "residual {} after {} iterations",
+            solution.final_residual, solution.iterations
+        );
 
         let (grid, field) = (&venturi.solver.grid, &venturi.solver.field);
+        // Volume flux through the west faces of a column of cells
+        let flux =
+            |i: usize| -> f64 { (0..grid.ny).map(|j| field.u[(i, j)] * grid.dy_at(j)).sum() };
+        let inlet = flux(0);
+        assert_relative_eq!(inlet, velocity * grid.ly, epsilon = 1e-12 * inlet);
         let throat = (0..grid.nx)
-            .find(|&i| grid.x_center(i) > 7e-3)
+            .find(|&i| grid.x_u_face(i) >= throat)
             .expect("the grid contains the throat");
-        let open: f64 = (0..grid.ny)
-            .filter(|&j| field.mask[(throat, j)])
-            .map(|j| grid.dy_at(j))
-            .sum();
-        assert_relative_eq!(
-            solution.u_throat_mean / (velocity * width / open),
-            1.0,
-            epsilon = 0.03
-        );
-        assert!(
-            field
-                .nu_t
-                .iter()
-                .all(|&nu_t| nu_t.is_finite() && nu_t >= 0.0)
-        );
+        for column in [throat, grid.nx] {
+            assert_relative_eq!(flux(column) / inlet, 1.0, epsilon = 1e-4);
+        }
+
         let largest = field.nu_t.iter().fold(0.0_f64, |a, &b| a.max(b));
-        assert!(largest > 3.3e-6, "no turbulence: largest ν_t is {largest}");
+        assert!(
+            largest > 10.0 * viscosity / density,
+            "no turbulence: largest ν_t is {largest}"
+        );
     }
 
     #[test]
