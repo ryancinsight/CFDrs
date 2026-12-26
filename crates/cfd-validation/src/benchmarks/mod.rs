@@ -7,28 +7,18 @@ use cfd_core::error::Result;
 use eunomia::{FloatElement, RealField};
 use serde::{Deserialize, Serialize};
 
-pub mod bifurcation;
 pub mod cavity;
-pub mod cylinder;
 pub mod runner;
-pub mod serpentine;
 pub mod step;
 pub mod threed;
-pub mod trifurcation;
-pub mod venturi;
 pub mod vorticity_stream;
 // NOTE: poiseuille_bifurcation module temporarily disabled due to API compatibility.
 // Awaiting alignment with updated cfd-1d/cfd-2d solver interfaces.
 
-pub use bifurcation::BifurcationFlow;
 pub use cavity::LidDrivenCavity;
-pub use cylinder::FlowOverCylinder;
-pub use runner::{BenchmarkRunner, ValidationReport};
-pub use serpentine::SerpentineFlow;
+pub use runner::{BenchmarkOutcome, BenchmarkRunner, ValidationReport};
 pub use step::BackwardFacingStep;
 pub use threed::*;
-pub use trifurcation::TrifurcationFlow;
-pub use venturi::VenturiFlow;
 pub use vorticity_stream::{
     VorticityStreamCavityBenchmark, VorticityStreamCavityConfig, VorticityStreamCavityHistory,
     VorticityStreamCavityReport,

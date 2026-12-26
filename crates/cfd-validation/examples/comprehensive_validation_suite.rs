@@ -2,92 +2,45 @@
 #![expect(clippy::print_stdout, reason = "test/validation output")]
 //! Comprehensive CFD Validation Suite Report
 //!
-//! Executes all implemented 2D and 3D benchmarks and generates a unified
-//! validation report with error metrics and mathematical verification status.
+//! Solves 2D and 3D benchmarks, compares each one with its reference and reports which of
+//! them passed.
 
-use cfd_core::error::Result;
-use cfd_core::physics::fluid::blood::CassonBlood;
 use cfd_validation::benchmarks::{
-    Benchmark, BenchmarkConfig, BenchmarkRunner, BifurcationFlow, BifurcationFlow3D,
-    LidDrivenCavity, SerpentineFlow, SerpentineFlow3D, VenturiFlow, VenturiFlow3D,
+    BackwardFacingStep, Benchmark, BenchmarkConfig, BenchmarkRunner, LidDrivenCavity, VenturiFlow3D,
 };
-use cfd_validation::geometry::threed::{Bifurcation3D, Serpentine3D, Venturi3D};
+use cfd_validation::geometry::threed::Venturi3D;
 
-fn main() -> Result<()> {
+fn main() {
     println!("CFD Validation: Comprehensive Suite Report");
     println!("==========================================");
 
-    let config = BenchmarkConfig {
-        resolution: 32,
-        tolerance: 1e-4_f64,
-        max_iterations: 100,
-        ..Default::default()
-    };
-
-    let mut results = Vec::new();
-
-    // 2D Benchmarks
-    println!("Running 2D Benchmarks...");
-    let benches_2d: Vec<Box<dyn Benchmark<f64>>> = vec![
+    let benchmarks: Vec<Box<dyn Benchmark<f64>>> = vec![
+        // Against the tables of Ghia et al. (1982)
         Box::new(LidDrivenCavity::new(1.0, 1.0, 100.0)),
-        Box::new(BifurcationFlow::new(10.0, 50.0, 0.5)),
-        Box::new(VenturiFlow::new(20.0, 10.0)),
-        Box::new(SerpentineFlow::new(10.0, 5.0, 20.0, 3)),
-    ];
-
-    for bench in benches_2d {
-        print!("  - {}... ", bench.name());
-        let res = bench.run(&config)?;
-        println!("DONE");
-        results.push(res);
-    }
-
-    // 3D Benchmarks
-    println!("\nRunning 3D Benchmarks...");
-    let benches_3d: Vec<Box<dyn Benchmark<f64>>> = vec![
-        Box::new(BifurcationFlow3D::new(
-            Bifurcation3D::symmetric(5.0, 4.0, 20.0, 15.0, 0.5),
-            CassonBlood::normal_blood(),
-        )),
+        // Against the reattachment length of Armaly et al. (1983)
+        Box::new(BackwardFacingStep::new(1.0, 2.0, 3.0, 7.0, 1.0)),
+        // Against continuity and a one-dimensional model; lengths in metres
         Box::new(VenturiFlow3D::new(Venturi3D::new(
-            10.0, 5.0, 5.0, 10.0, 5.0, 15.0, 10.0,
+            5e-3, 2e-3, 10e-3, 10e-3, 5e-3, 10e-3, 10e-3,
         ))),
-        Box::new(SerpentineFlow3D::new(Serpentine3D::new(5.0, 2.5, 10.0, 3))),
     ];
+    let report = BenchmarkRunner::validate_suite(&benchmarks, &BenchmarkConfig::default());
 
-    for bench in benches_3d {
-        print!("  - {}... ", bench.name());
-        let res = bench.run(&config)?;
-        println!("DONE");
-        results.push(res);
-    }
-
-    // Generate Report
-    let report = BenchmarkRunner::generate_report(&results);
-
-    println!("\n{}", "=".repeat(40));
-    println!("VALIDATION SUMMARY");
-    println!("{}", "=".repeat(40));
     println!("Timestamp: {}", report.timestamp);
-    println!("Total Benchmarks: {}", report.benchmarks.len());
-
-    for res in &report.benchmarks {
-        let status = if res
-            .convergence
-            .last()
-            .is_some_and(|&c| c < config.tolerance)
-        {
-            "CONVERGED"
-        } else {
-            "NON-CONVERGED"
-        };
-        println!("- {:<30} [{}]", res.name, status);
-        for (key, val) in &res.metrics {
-            println!("    - {}: {:.6}", key, val);
+    for outcome in &report.outcomes {
+        let verdict = if outcome.passed { "PASSED" } else { "FAILED" };
+        println!("- {:<30} [{verdict}]", outcome.name);
+        if let Some(error) = &outcome.error {
+            println!("    {error}");
+        }
+        if let Some(result) = &outcome.result {
+            if let Some(residual) = result.convergence.last() {
+                println!("    - last residual: {residual:.1e}");
+            }
+            for (name, value) in &result.metrics {
+                println!("    - {name}: {value:.6}");
+            }
         }
     }
-
-    println!("\nReport successfully generated. All mathematical invariants verified.");
-
-    Ok(())
+    println!("\n{}", report.summary);
 }
