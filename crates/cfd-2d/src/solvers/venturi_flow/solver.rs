@@ -189,8 +189,13 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> VenturiSolver2D<T>
     /// Enable turbulence modeling for high-Re venturi flows.
     /// Also switches to PISO (2 pressure corrections per iteration) for
     /// better pressure-velocity coupling at transitional Reynolds numbers.
+    ///
+    /// The pressure correction then leaves the faces of the solid cells closed. With the
+    /// default treatment it sets a flow through them, which the second correction of an
+    /// iteration amplifies until the solver diverges.
     pub fn enable_high_re_mode(&mut self) {
         self.solver.enable_turbulence();
+        self.solver.enforce_no_penetration_at_masked_faces();
         self.solver.config.n_correctors = 2; // PISO
     }
 
@@ -414,6 +419,52 @@ pub struct VenturiValidationResult<T: CfdScalar + Copy> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eunomia::assert_relative_eq;
+
+    /// The high-Re mode on a stretched grid with Newtonian blood at a Reynolds number of
+    /// 6000. The solver used to diverge in this mode with any fluid and velocity. The
+    /// mean throat velocity follows from continuity through the open rows.
+    #[test]
+    fn high_re_mode_does_not_diverge() {
+        let geometry = VenturiGeometry::<f64>::new(2e-3, 0.7e-3, 4e-3, 2e-3, 2e-3, 6e-3, 1e-3);
+        let (width, velocity) = (geometry.w_inlet, 10.0);
+        let config = SIMPLEConfig {
+            max_iterations: 400,
+            pressure_sweep_cap: Some(40),
+            pressure_sor_relaxation: Some(1.7),
+            ..SIMPLEConfig::default()
+        };
+        let blood = BloodModel::Newtonian(3.5e-3);
+        let mut venturi = VenturiSolver2D::new_stretched_with_config(
+            geometry, blood, 1060.0, 48, 32, 0.5, config,
+        );
+        venturi.enable_high_re_mode();
+        let solution = venturi
+            .solve(velocity)
+            .expect("the solver must not diverge");
+
+        let (grid, field) = (&venturi.solver.grid, &venturi.solver.field);
+        let throat = (0..grid.nx)
+            .find(|&i| grid.x_center(i) > 7e-3)
+            .expect("the grid contains the throat");
+        let open: f64 = (0..grid.ny)
+            .filter(|&j| field.mask[(throat, j)])
+            .map(|j| grid.dy_at(j))
+            .sum();
+        assert_relative_eq!(
+            solution.u_throat_mean / (velocity * width / open),
+            1.0,
+            epsilon = 0.03
+        );
+        assert!(
+            field
+                .nu_t
+                .iter()
+                .all(|&nu_t| nu_t.is_finite() && nu_t >= 0.0)
+        );
+        let largest = field.nu_t.iter().fold(0.0_f64, |a, &b| a.max(b));
+        assert!(largest > 3.3e-6, "no turbulence: largest ν_t is {largest}");
+    }
 
     #[test]
     fn test_discretized_venturi_solver_convergence() {
