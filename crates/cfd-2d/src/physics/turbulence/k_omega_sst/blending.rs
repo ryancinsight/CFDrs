@@ -44,6 +44,7 @@
 //!   Turbulence Model", variant SST-2003.
 
 use super::super::constants::{K_MIN, OMEGA_MIN, SST_BETA_STAR, SST_SIGMA_OMEGA2};
+use super::super::scalar_transport::larger;
 use aequitas::systems::si::quantities::KinematicViscosity;
 use eunomia::{FloatElement, NumericElement, RealField};
 
@@ -96,22 +97,45 @@ pub fn blending_functions_at<T: RealField>(
     molecular_viscosity: KinematicViscosity<T>,
     cross_diffusion: T,
 ) -> (T, T) {
-    let k = k.max_scalar(T::from_f64(K_MIN));
-    let inverse_omega_y = T::ONE / (omega.max_scalar(T::from_f64(OMEGA_MIN)) * y);
+    let inverse_omega = T::ONE / omega.max_scalar(T::from_f64(OMEGA_MIN));
+    let [x1, x2] = blending_arguments(
+        k,
+        inverse_omega,
+        T::ONE / y,
+        molecular_viscosity.into_base(),
+        cross_diffusion,
+    );
+    (switch(x1), switch(x2))
+}
 
-    let turbulent_arg =
+/// The arguments `arg₁⁴` and `arg₂²` of the hyperbolic tangents in `F₁` and `F₂`.
+///
+/// # Arguments
+/// * `k` - Turbulent kinetic energy
+/// * `inverse_omega`, `inverse_y` - `1/ω` and `1/y`, infinite on a wall
+/// * `nu` - Molecular viscosity
+/// * `cross_diffusion` - Signed cross-diffusion, see [`cross_diffusion`]
+#[inline]
+pub(super) fn blending_arguments<T: RealField>(
+    k: T,
+    inverse_omega: T,
+    inverse_y: T,
+    nu: T,
+    cross_diffusion: T,
+) -> [T; 2] {
+    let k = larger(T::from_f64(K_MIN), k);
+    let inverse_omega_y = inverse_omega * inverse_y;
+    let turbulent =
         <T as NumericElement>::sqrt(k) * T::from_f64(1.0 / SST_BETA_STAR) * inverse_omega_y;
-    let viscous_arg = T::from_f64(500.0) * molecular_viscosity.into_base() * inverse_omega_y / y;
+    let viscous = T::from_f64(500.0) * nu * inverse_omega_y * inverse_y;
+    let cross_diffusion = larger(T::from_f64(CROSS_DIFFUSION_FLOOR), cross_diffusion);
+    let outer = T::from_f64(4.0 * SST_SIGMA_OMEGA2) * k * inverse_y * inverse_y / cross_diffusion;
 
-    let cd_kw = cross_diffusion.max_scalar(T::from_f64(CROSS_DIFFUSION_FLOOR));
-    let cross_diffusion_arg = T::from_f64(4.0 * SST_SIGMA_OMEGA2) * k / (cd_kw * y * y);
-    let arg1 = turbulent_arg
-        .max_scalar(viscous_arg)
-        .min_scalar(cross_diffusion_arg);
-    let arg1_squared = arg1 * arg1;
-
-    let arg2 = (T::from_f64(2.0) * turbulent_arg).max_scalar(viscous_arg);
-    (switch(arg1_squared * arg1_squared), switch(arg2 * arg2))
+    let near_wall = larger(turbulent, viscous);
+    let arg1 = if near_wall < outer { near_wall } else { outer };
+    let arg2 = larger(turbulent + turbulent, viscous);
+    let square = arg1 * arg1;
+    [square * square, arg2 * arg2]
 }
 
 /// `tanh(x)` for `x ≥ 0`, to an absolute error of round-off.
@@ -119,7 +143,7 @@ pub fn blending_functions_at<T: RealField>(
 /// `1 − tanh(20)` is 8e-18. Below that, one exponential costs less than the library
 /// function, which also keeps the relative error for small `x`.
 #[inline]
-fn switch<T: RealField>(x: T) -> T {
+pub(super) fn switch<T: RealField>(x: T) -> T {
     if x > T::from_f64(20.0) {
         return T::ONE;
     }

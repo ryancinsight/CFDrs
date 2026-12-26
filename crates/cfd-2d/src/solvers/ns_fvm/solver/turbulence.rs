@@ -38,8 +38,9 @@ pub(super) struct TurbulenceCoupling<T: CfdScalar + Copy> {
     omega: Vec<T>,
     velocity: Vec<Vector2<T>>,
     grid: Grid<CellAxis<T>, CellAxis<T>>,
-    /// Distance of every node from the nearest wall or solid cell.
-    wall_distance: Vec<T>,
+    /// Inverse distance of every node from the nearest wall or solid cell. Infinite on a
+    /// wall and in a solid cell.
+    inverse_wall_distance: Vec<T>,
     /// Nodes in solid cells, with the distance from the surface of the cell at which a
     /// fluid cell next to it has its centre.
     solid: Vec<(usize, T)>,
@@ -78,7 +79,7 @@ impl<T: CfdScalar + Copy + FloatElement> TurbulenceCoupling<T> {
             omega: Vec::new(),
             velocity: vec![Vector2::new(T::ZERO, T::ZERO); nx * ny],
             grid: Self::node_grid(grid)?,
-            wall_distance: Vec::new(),
+            inverse_wall_distance: Vec::new(),
             solid: Vec::new(),
         })
     }
@@ -149,8 +150,9 @@ impl<T: CfdScalar + Copy + FloatElement> TurbulenceCoupling<T> {
             }
         }
 
-        self.wall_distance.clear();
-        self.wall_distance.resize((nx + 2) * (ny + 2), T::ZERO);
+        self.inverse_wall_distance.clear();
+        self.inverse_wall_distance
+            .resize((nx + 2) * (ny + 2), T::INFINITY);
         self.solid.clear();
         for j in 0..ny {
             for i in 0..nx {
@@ -185,19 +187,19 @@ impl<T: CfdScalar + Copy + FloatElement> TurbulenceCoupling<T> {
                         ));
                     }
                 }
-                self.wall_distance[index(i, j)] = nearest;
+                self.inverse_wall_distance[index(i, j)] = T::ONE / nearest;
             }
             // Inlet and outlet nodes
             let row = (j + 1) * (nx + 2);
-            self.wall_distance[row] = self.wall_distance[row + 1];
-            self.wall_distance[row + nx + 1] = self.wall_distance[row + nx];
+            self.inverse_wall_distance[row] = self.inverse_wall_distance[row + 1];
+            self.inverse_wall_distance[row + nx + 1] = self.inverse_wall_distance[row + nx];
         }
     }
 
     /// Distance of a cell centre from the nearest wall.
     #[cfg(test)]
     pub(super) fn wall_distance_of_cell(&self, i: usize, j: usize) -> T {
-        self.wall_distance[(j + 1) * self.grid.x.nodes() + i + 1]
+        T::ONE / self.inverse_wall_distance[(j + 1) * self.grid.x.nodes() + i + 1]
     }
 
     /// Advance `k` and `ω` by one sweep on the present velocity field and store `ν_t`.
@@ -250,7 +252,7 @@ impl<T: CfdScalar + Copy + FloatElement> TurbulenceCoupling<T> {
             &flow,
             &self.grid,
             nu,
-            |node| self.wall_distance[node],
+            |node| self.inverse_wall_distance[node],
         );
         if !<T as NumericElement>::is_finite(change) {
             return Err(Error::Solver(

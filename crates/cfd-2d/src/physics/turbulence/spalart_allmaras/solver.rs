@@ -5,7 +5,7 @@ use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryManager;
 use crate::physics::turbulence::constants::EPSILON_MIN;
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
-    largest, rate_bound,
+    admissible_diffusivity, everywhere, larger, largest_velocity,
 };
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::{Error, Result};
@@ -110,10 +110,6 @@ impl<T: RealField> SpalartAllmaras<T> {
         // The |∇ν̃|² term adds at most c_b2 Γ_f to the diffusive coefficient of a face,
         // see `SaClosure`.
         let gradient_margin = T::ONE + self.cb2;
-        let field_bound = |nu_tilde: &[T]| {
-            let [largest] = largest(nu_tilde.len(), |node| [nu_tilde[node]]);
-            (molecular_viscosity + largest) / self.sigma
-        };
 
         // The closure functions borrow the model, so the row buffers leave it.
         let mut transport = std::mem::replace(&mut self.transport, ScalarTransport::new(0));
@@ -127,17 +123,20 @@ impl<T: RealField> SpalartAllmaras<T> {
         };
         let mut integrate = || {
             let mut steps = SubSteps::try_new(dt)?;
+            let fastest = largest_velocity(velocity);
             loop {
-                let bound = rate_bound(&grid, velocity, field_bound(nu_tilde)) * gradient_margin;
-                let step = steps.next(bound, || {
-                    gradient_margin
-                        * transport.largest_rate::<0, _, _>(
-                            [&*nu_tilde],
-                            &grid,
-                            &flow,
-                            &mut closure,
-                        )
-                })?;
+                let step = steps.next(
+                    |dt| {
+                        let diffusivity =
+                            admissible_diffusivity(&grid, fastest, dt * gradient_margin);
+                        let limit = diffusivity * model.sigma - molecular_viscosity;
+                        everywhere([&*nu_tilde], |[nu_tilde]| nu_tilde <= limit)
+                    },
+                    || {
+                        gradient_margin
+                            * transport.largest_rate([&*nu_tilde], &grid, &flow, &mut closure)
+                    },
+                )?;
                 transport.advance(
                     &mut [&mut *nu_tilde],
                     &grid,
@@ -180,18 +179,25 @@ where
     Y: Axis<T>,
     D: Fn(usize, usize) -> T,
 {
-    fn evaluate(&mut self, j: usize, [nu_tilde]: [&[T]; 1], [row]: &mut [Coefficients<T>; 1]) {
+    fn limiting_diffusivity(&mut self, j: usize, [nu_tilde]: [&[T]; 1], row: &mut Coefficients<T>) {
+        let nx = self.grid.x.nodes();
+        let inverse_sigma = T::ONE / self.model.sigma;
+        for (diffusivity, &value) in row.diffusivity.iter_mut().zip(&nu_tilde[j * nx..][..nx]) {
+            *diffusivity = (self.nu + value) * inverse_sigma;
+        }
+    }
+
+    fn evaluate(&mut self, j: usize, fields: [&[T]; 1], [row]: &mut [Coefficients<T>; 1]) {
+        self.limiting_diffusivity(j, fields, row);
         let Self {
             model, grid, nu, ..
         } = *self;
         let (nx, ny) = (grid.x.nodes(), grid.y.nodes());
-        let inverse_sigma = T::ONE / model.sigma;
-        for (diffusivity, &value) in row.diffusivity.iter_mut().zip(&nu_tilde[j * nx..][..nx]) {
-            *diffusivity = (nu + value) * inverse_sigma;
-        }
         if j == 0 || j + 1 == ny {
             return;
         }
+        let [nu_tilde] = fields;
+        let inverse_sigma = T::ONE / model.sigma;
 
         let gradient_coefficient = model.cb2 * inverse_sigma;
         let inverse_kappa_sq = T::ONE / model.kappa_sq;
@@ -200,20 +206,26 @@ where
         let (source, sink) = (&mut row.source[..nx], &mut row.sink[..nx]);
         let (south, north) = (grid.y.face(j - 1), grid.y.face(j));
         let inverse_height = grid.y.inverse_width(j);
+        // The exponential and the distance have a loop of their own, so that the other one
+        // compiles to vector instructions. The buffers of the row carry them over. Beyond
+        // this χ, f_t2 is below the round-off of the terms it enters.
+        let laminar = T::from_f64(9.0) * nu;
         for i in 1..nx - 1 {
             let value = field.here[i];
-            let distance = (self.wall_distance)(i, j).max_scalar(T::from_f64(EPSILON_MIN));
+            source[i] = larger(T::from_f64(EPSILON_MIN), (self.wall_distance)(i, j));
+            sink[i] = if value < laminar {
+                model.ft2(value, nu)
+            } else {
+                T::ZERO
+            };
+        }
+        for i in 1..nx - 1 {
+            let (value, distance, ft2) = (field.here[i], source[i], sink[i]);
 
             let vorticity =
                 SpalartAllmaras::vorticity_magnitude(&velocity.velocity_gradient(grid, (i, j)));
             let s_tilde = model.modified_vorticity(vorticity, value, nu, distance);
             let fw = model.wall_destruction_function(value, s_tilde, distance);
-            // Beyond this χ, f_t2 is below the round-off of the terms it enters.
-            let ft2 = if value < T::from_f64(9.0) * nu {
-                model.ft2(value, nu)
-            } else {
-                T::ZERO
-            };
 
             let square = |neighbour: T, weight: T, inverse_distance: T| {
                 let jump = neighbour - value;
@@ -238,9 +250,9 @@ where
             let growth = model.cb1 * (T::ONE - ft2) * s_tilde;
             let decay = (model.cw1 * fw - model.cb1 * inverse_kappa_sq * ft2) * value
                 / (distance * distance);
-            source[i] = (growth.max_scalar(T::ZERO) + <T as NumericElement>::abs(decay)) * value
+            source[i] = (larger(growth, T::ZERO) + <T as NumericElement>::abs(decay)) * value
                 + gradient_coefficient * squares;
-            sink[i] = (-growth).max_scalar(T::ZERO) + (decay + decay).max_scalar(T::ZERO);
+            sink[i] = larger(-growth, T::ZERO) + larger(decay + decay, T::ZERO);
         }
     }
 }

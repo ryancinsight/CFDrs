@@ -17,7 +17,7 @@
 //! - Menter, F.R., Kuntz, M. & Langtry, R. (2003). Turbulence,
 //!   Heat and Mass Transfer 4:625-632.
 
-use super::blending::{blend_coefficient, blending_functions_at};
+use super::blending::{blend_coefficient, blending_arguments, switch};
 use super::limiter::limit_production;
 use super::wall::wall_specific_dissipation;
 use crate::physics::turbulence::constants::{
@@ -26,7 +26,8 @@ use crate::physics::turbulence::constants::{
 };
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, FaceVelocity, Grid, LocalStep, NodalVelocity, Rows,
-    ScalarTransport, SubSteps, UniformAxis, largest, rate_bound,
+    ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, everywhere, larger,
+    largest_velocity,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use aequitas::systems::si::quantities::KinematicViscosity;
@@ -70,9 +71,8 @@ fn strain_rate_squared<T: RealField>(gradient: &[[T; 2]; 2]) -> T {
 /// `k/ν_t = max(ω, S F₂/a₁)`, the inverse time scale of the limited viscosity.
 #[inline]
 fn inverse_time_scale<T: RealField>(omega: T, strain_rate_magnitude: T, f2: T) -> T {
-    omega
-        .max_scalar(strain_rate_magnitude * f2 * T::from_f64(1.0 / SST_ALPHA_1))
-        .max_scalar(T::from_f64(OMEGA_MIN))
+    let limited = strain_rate_magnitude * f2 * T::from_f64(1.0 / SST_ALPHA_1);
+    larger(T::from_f64(OMEGA_MIN), larger(limited, omega))
 }
 
 impl<T: RealField> KOmegaSSTModel<T> {
@@ -159,15 +159,16 @@ impl<T: RealField> KOmegaSSTModel<T> {
     /// One sweep towards the steady solution, with the largest stable step at each node.
     ///
     /// The rows `j = 0` and `j = ny − 1` of the grid are walls. The columns `i = 0` and
-    /// `i = nx − 1` keep their values, and so does an interior node without a distance
-    /// from the walls. Returns the larger of the relative changes
-    /// `Σ|φ' − φ| / Σ|φ'|` of the two fields. It is not finite if the fields are not.
+    /// `i = nx − 1` keep their values, and so does an interior node inside a wall. Returns
+    /// the larger of the relative changes `Σ|φ' − φ| / Σ|φ'|` of the two fields. It is not
+    /// finite if the fields are not.
     ///
     /// # Arguments
     /// * `k`, `omega`, `velocity` - Fields at the nodes, `j * nx + i`
     /// * `flow` - Velocity at the faces
     /// * `nu` - Molecular viscosity at a node index
-    /// * `wall_distance` - Distance of a node index from the nearest wall
+    /// * `inverse_wall_distance` - Inverse distance of a node index from the nearest wall,
+    ///   infinite in a wall
     pub(crate) fn relax<X: Axis<T>, Y: Axis<T>>(
         &mut self,
         k: &mut [T],
@@ -176,7 +177,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
         flow: &impl FaceVelocity<T>,
         grid: &Grid<X, Y>,
         nu: impl Fn(usize) -> T,
-        wall_distance: impl Fn(usize) -> T,
+        inverse_wall_distance: impl Fn(usize) -> T,
     ) -> T {
         let nx = self.nx;
         let mut closure = SstClosure {
@@ -184,7 +185,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
             velocity,
             grid,
             nu: &nu,
-            wall_distance: |i, j| wall_distance(j * nx + i),
+            inverse_wall_distance: |i, j| inverse_wall_distance(j * nx + i),
         };
         let change = self.transport.advance(
             &mut [&mut *k, &mut *omega],
@@ -256,8 +257,8 @@ struct SstClosure<'a, T, X, Y, Nu, D> {
     grid: &'a Grid<X, Y>,
     /// Molecular viscosity at a node index.
     nu: Nu,
-    /// Distance of node `(i, j)` from the nearest wall.
-    wall_distance: D,
+    /// Inverse distance of node `(i, j)` from the nearest wall. Not finite in a wall.
+    inverse_wall_distance: D,
 }
 
 /// `ν + σ_k ν_t` and `ν + σ_ω ν_t`.
@@ -292,13 +293,10 @@ where
     ) -> [T; 2] {
         let node = j * self.grid.x.nodes() + i;
         let nu = (self.nu)(node);
-        let (_, f2) = blending_functions_at(
-            k[node],
-            omega[node],
-            (self.wall_distance)(i, j),
-            KinematicViscosity::from_base(nu),
-            T::ZERO,
-        );
+        let inverse_omega = T::ONE / larger(T::from_f64(OMEGA_MIN), omega[node]);
+        let inverse_distance = (self.inverse_wall_distance)(i, j);
+        let [_, x2] = blending_arguments(k[node], inverse_omega, inverse_distance, nu, T::ZERO);
+        let f2 = switch(x2);
         self.f2[node] = f2;
         let nu_t = k[node] / inverse_time_scale(omega[node], strain_rate, f2);
         diffusivities(nu_t, nu, f1)
@@ -313,9 +311,20 @@ where
     Nu: Fn(usize) -> T,
     D: Fn(usize, usize) -> T,
 {
+    /// `ν + k/ω`. The limiter of `ν_t` and `σ_k ≤ 1` lower it, at the cost of the strain
+    /// rate and the blending functions.
+    fn limiting_diffusivity(&mut self, j: usize, [k, omega]: [&[T]; 2], row: &mut Coefficients<T>) {
+        let nx = self.grid.x.nodes();
+        let omega_min = T::from_f64(OMEGA_MIN);
+        let (k, omega) = (&k[j * nx..][..nx], &omega[j * nx..][..nx]);
+        let diffusivity = &mut row.diffusivity[..nx];
+        for i in 0..nx {
+            diffusivity[i] = (self.nu)(j * nx + i) + k[i] / larger(omega_min, omega[i]);
+        }
+    }
+
     fn evaluate(&mut self, j: usize, fields: [&[T]; 2], rows: &mut [Coefficients<T>; 2]) {
         let (nx, ny) = (self.grid.x.nodes(), self.grid.y.nodes());
-        let [k, omega] = fields;
         let [k_row, omega_row] = rows;
         if j == 0 || j + 1 == ny {
             // Next to a wall F₁ = 1, and ν_t ≈ 0.
@@ -326,72 +335,92 @@ where
             return;
         }
 
-        let beta_star = T::from_f64(SST_BETA_STAR);
-        let omega_min = T::from_f64(OMEGA_MIN);
-        let two_sigma_omega2 = T::from_f64(2.0 * SST_SIGMA_OMEGA2);
-        let velocity = Rows::new(self.velocity, nx, j);
-        let (k, omega) = (Rows::new(k, nx, j), Rows::new(omega, nx, j));
         let first = j * nx;
-        for i in 1..nx - 1 {
-            let nu = (self.nu)(first + i);
-            let k_node = k.here[i];
-            let omega_node = omega.here[i].max_scalar(omega_min);
-            let distance = (self.wall_distance)(i, j);
-            if distance <= T::ZERO {
-                let hold = T::from_f64(HOLD_RATE);
-                self.f2[first + i] = T::ONE;
-                for (row, value) in [(&mut *k_row, k_node), (&mut *omega_row, omega_node)] {
-                    row.diffusivity[i] = nu;
-                    row.source[i] = hold * value;
-                    row.sink[i] = hold;
-                }
-                continue;
-            }
-            let inverse_omega = T::ONE / omega_node;
+        let omega_min = T::from_f64(OMEGA_MIN);
+        let velocity = Rows::new(self.velocity, nx, j);
+        let [k, omega] = fields.map(|field| Rows::new(field, nx, j));
+        let k_diffusivity = &mut k_row.diffusivity[..nx];
+        let (k_source, k_sink) = (&mut k_row.source[..nx], &mut k_row.sink[..nx]);
+        let omega_diffusivity = &mut omega_row.diffusivity[..nx];
+        let (omega_source, omega_sink) = (&mut omega_row.source[..nx], &mut omega_row.sink[..nx]);
 
-            // Cross-diffusion keeps its sign; only F1 applies a floor to it.
+        // Three loops, because the first and the last one compile to vector instructions.
+        // The buffers of the row carry the intermediate values between them.
+        //
+        // 1. Strain rate, cross-diffusion and the arguments of the blending functions
+        let two_sigma_omega2 = T::from_f64(2.0 * SST_SIGMA_OMEGA2);
+        for i in 1..nx - 1 {
+            let strain_sq = strain_rate_squared(&velocity.velocity_gradient(self.grid, (i, j)));
             let k_gradient = k.gradient(self.grid, (i, j), |&k| k);
             let omega_gradient = omega.gradient(self.grid, (i, j), |&omega| omega);
+            let inverse_omega = T::ONE / larger(omega_min, omega.here[i]);
+            // Cross-diffusion keeps its sign; only F₁ applies a floor to it.
             let cross_diffusion = two_sigma_omega2
                 * (k_gradient[0] * omega_gradient[0] + k_gradient[1] * omega_gradient[1])
                 * inverse_omega;
-            let (f1, f2) = blending_functions_at(
-                k_node,
-                omega_node,
-                distance,
-                KinematicViscosity::from_base(nu),
+            let [x1, x2] = blending_arguments(
+                k.here[i],
+                inverse_omega,
+                (self.inverse_wall_distance)(i, j),
+                (self.nu)(first + i),
                 cross_diffusion,
             );
-            self.f2[first + i] = f2;
+            k_source[i] = strain_sq;
+            omega_source[i] = cross_diffusion;
+            k_sink[i] = x1;
+            omega_sink[i] = x2;
+        }
 
-            let strain_sq = strain_rate_squared(&velocity.velocity_gradient(self.grid, (i, j)));
+        // 2. Blending functions F₁ and F₂
+        let f2 = &mut self.f2[first..][..nx];
+        for i in 1..nx - 1 {
+            k_sink[i] = switch(k_sink[i]);
+            f2[i] = switch(omega_sink[i]);
+        }
+
+        for (side, next) in [(0, 1), (nx - 1, nx - 2)] {
+            let strain_rate = <T as NumericElement>::sqrt(k_source[next]);
+            [k_diffusivity[side], omega_diffusivity[side]] =
+                self.edge((side, j), fields, strain_rate, k_sink[next]);
+        }
+
+        // 3. Coefficients
+        let f2 = &self.f2[first..][..nx];
+        let beta_star = T::from_f64(SST_BETA_STAR);
+        for i in 1..nx - 1 {
+            let (strain_sq, cross_diffusion, f1) = (k_source[i], omega_source[i], k_sink[i]);
+            let (k, omega) = (k.here[i], larger(omega_min, omega.here[i]));
+            let nu = (self.nu)(first + i);
             let strain_rate = <T as NumericElement>::sqrt(strain_sq);
-            let k_over_nu_t = inverse_time_scale(omega_node, strain_rate, f2);
-            let nu_t = k_node / k_over_nu_t;
-            [k_row.diffusivity[i], omega_row.diffusivity[i]] = diffusivities(nu_t, nu, f1);
+            let k_over_nu_t = inverse_time_scale(omega, strain_rate, f2[i]);
+            let nu_t = k / k_over_nu_t;
+            [k_diffusivity[i], omega_diffusivity[i]] = diffusivities(nu_t, nu, f1);
 
             // Limited production per unit eddy viscosity, P̃/ν_t. It is finite where k
             // and ν_t vanish.
-            let production_rate = limit_production(strain_sq, k_over_nu_t, omega_node, beta_star);
-            k_row.source[i] = nu_t * production_rate;
-            k_row.sink[i] = beta_star * omega_node;
+            let production_rate = limit_production(strain_sq, k_over_nu_t, omega, beta_star);
+            k_source[i] = nu_t * production_rate;
+            k_sink[i] = beta_star * omega;
 
             // The sink βω² is linearised about the present ω, βω² ≈ 2βω·ω' − βω², and a
             // negative cross-diffusion is a sink proportional to ω'.
-            let beta_omega = blend_coefficient(SST_BETA_1, SST_BETA_2, f1) * omega_node;
+            let beta_omega = blend_coefficient(SST_BETA_1, SST_BETA_2, f1) * omega;
             let gamma = blend_coefficient(SST_GAMMA_1, SST_GAMMA_2, f1);
             let cross_diffusion = (T::ONE - f1) * cross_diffusion;
-            omega_row.source[i] = gamma * production_rate
-                + beta_omega * omega_node
-                + cross_diffusion.max_scalar(T::ZERO);
-            omega_row.sink[i] =
-                beta_omega + beta_omega + (-cross_diffusion).max_scalar(T::ZERO) * inverse_omega;
+            omega_source[i] =
+                gamma * production_rate + beta_omega * omega + larger(cross_diffusion, T::ZERO);
+            omega_sink[i] = beta_omega + beta_omega + larger(-cross_diffusion, T::ZERO) / omega;
+        }
 
-            for (at_edge, side) in [(i == 1, 0), (i + 2 == nx, nx - 1)] {
-                if at_edge {
-                    [k_row.diffusivity[side], omega_row.diffusivity[side]] =
-                        self.edge((side, j), fields, strain_rate, f1);
-                }
+        // The model holds the values inside a wall.
+        let hold = T::from_f64(HOLD_RATE);
+        for i in 1..nx - 1 {
+            if !<T as NumericElement>::is_finite((self.inverse_wall_distance)(i, j)) {
+                let nu = (self.nu)(first + i);
+                [k_diffusivity[i], omega_diffusivity[i]] = [nu; 2];
+                [k_source[i], omega_source[i]] =
+                    [hold * k.here[i], hold * larger(omega_min, omega.here[i])];
+                [k_sink[i], omega_sink[i]] = [hold; 2];
             }
         }
     }
@@ -463,16 +492,18 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
         let viscosity = molecular_viscosity.into_base();
         let nu = |_| viscosity;
         // Channel geometry: walls at y = 0 and y = H.
-        let wall_distance = |_, j: usize| T::from_f64(j.min(ny - 1 - j) as f64) * dy;
+        let inverse_wall_distance =
+            |_, j: usize| T::ONE / (T::from_f64(j.min(ny - 1 - j) as f64) * dy);
 
         let mut steps = SubSteps::try_new(dt)?;
+        let fastest = largest_velocity(velocity);
         loop {
             let mut closure = SstClosure {
                 f2: &mut self.f2,
                 velocity,
                 grid: &grid,
                 nu,
-                wall_distance,
+                inverse_wall_distance,
             };
             if nx < 3 || ny < 3 {
                 // Without interior nodes there is nothing to transport.
@@ -481,15 +512,16 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
                 }
             }
             // σ_ω ≤ σ_k ≤ 1 and ν_t ≤ k/ω, so the k equation limits the step.
-            let omega_min = T::from_f64(OMEGA_MIN);
-            let [nu_t] = largest(
-                k.len(),
-                |node| [k[node] / omega[node].max_scalar(omega_min)],
-            );
-            let step = steps.next(rate_bound(&grid, velocity, viscosity + nu_t), || {
-                self.transport
-                    .largest_rate::<0, _, _>([&*k, &*omega], &grid, &flow, &mut closure)
-            })?;
+            let step = steps.next(
+                |dt| {
+                    let limit = admissible_diffusivity(&grid, fastest, dt) - viscosity;
+                    everywhere([&*k, &*omega], |[k, omega]| k <= limit * omega)
+                },
+                || {
+                    self.transport
+                        .largest_rate([&*k, &*omega], &grid, &flow, &mut closure)
+                },
+            )?;
             self.transport.advance(
                 &mut [&mut *k, &mut *omega],
                 &grid,

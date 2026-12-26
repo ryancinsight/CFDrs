@@ -13,7 +13,7 @@ use crate::physics::turbulence::constants::{
 };
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
-    largest, rate_bound,
+    admissible_diffusivity, everywhere, larger, largest_velocity,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
@@ -220,7 +220,6 @@ impl<T: RealField> KEpsilonModel<T> {
         production: impl Fn(&[[T; 2]; 2], T) -> T,
     ) -> Result<()> {
         let flow = NodalVelocity::new(velocity, self.nx);
-        let eps_min = T::from_f64(EPSILON_MIN);
         let nu = molecular_viscosity.into_base();
         let largest_c_mu = if REALIZABLE {
             T::from_f64(1.0 / REALIZABLE_A0)
@@ -239,16 +238,22 @@ impl<T: RealField> KEpsilonModel<T> {
             production,
         };
         let mut steps = SubSteps::try_new(dt)?;
+        let fastest = largest_velocity(velocity);
+        // σ_k ≤ σ_ε, so the k equation limits the step.
+        let scale = largest_c_mu * closure.inverse_sigma[0];
         loop {
-            // σ_k ≤ σ_ε, so the k equation limits the step.
-            let [squares] = largest(k.len(), |node| {
-                [k[node] * k[node] / epsilon[node].max_scalar(eps_min)]
-            });
-            let diffusivity = nu + largest_c_mu * squares * closure.inverse_sigma[0];
-            let step = steps.next(rate_bound(grid, velocity, diffusivity), || {
-                self.transport
-                    .largest_rate::<0, _, _>([&*k, &*epsilon], grid, &flow, &mut closure)
-            })?;
+            let step = steps.next(
+                |dt| {
+                    let limit = admissible_diffusivity(grid, fastest, dt) - nu;
+                    everywhere([&*k, &*epsilon], |[k, epsilon]| {
+                        scale * k * k <= limit * epsilon
+                    })
+                },
+                || {
+                    self.transport
+                        .largest_rate([&*k, &*epsilon], grid, &flow, &mut closure)
+                },
+            )?;
             self.transport.advance(
                 &mut [&mut *k, &mut *epsilon],
                 grid,
@@ -285,6 +290,31 @@ struct KEpsilonClosure<'a, T, X, Y, P, const REALIZABLE: bool> {
     production: P,
 }
 
+impl<T, X, Y, P, const REALIZABLE: bool> KEpsilonClosure<'_, T, X, Y, P, REALIZABLE>
+where
+    T: RealField,
+    X: Axis<T>,
+    Y: Axis<T>,
+{
+    /// Set the realizable `C_μ` of row `j`. The edges of the grid take the velocity
+    /// gradient of the nearest interior node.
+    #[inline]
+    fn set_c_mu(&mut self, j: usize, [k, epsilon]: [&[T]; 2]) {
+        if REALIZABLE {
+            let (nx, ny) = (self.grid.x.nodes(), self.grid.y.nodes());
+            let interior = j.clamp(1, ny - 2);
+            let velocity = Rows::new(self.velocity, nx, interior);
+            let c_mu = &mut self.c_mu[..nx];
+            for i in 1..nx - 1 {
+                let gradient = velocity.velocity_gradient(self.grid, (i, interior));
+                c_mu[i] = realizable::local_c_mu(&gradient, k[i], epsilon[i]);
+            }
+            c_mu[0] = c_mu[1];
+            c_mu[nx - 1] = c_mu[nx - 2];
+        }
+    }
+}
+
 impl<T, X, Y, P, const REALIZABLE: bool> Closure<T, 2>
     for KEpsilonClosure<'_, T, X, Y, P, REALIZABLE>
 where
@@ -293,50 +323,62 @@ where
     Y: Axis<T>,
     P: Fn(&[[T; 2]; 2], T) -> T,
 {
-    /// The first and the last row take the velocity gradient of the nearest interior
-    /// node. Only the realizable `C_μ` uses it there.
     fn evaluate(&mut self, j: usize, [k, epsilon]: [&[T]; 2], rows: &mut [Coefficients<T>; 2]) {
         let (nx, ny) = (self.grid.x.nodes(), self.grid.y.nodes());
-        let eps_min = T::from_f64(EPSILON_MIN);
-        let interior = j.clamp(1, ny - 2);
-        let velocity = Rows::new(self.velocity, nx, interior);
+        let floor = T::from_f64(EPSILON_MIN);
         let (k, epsilon) = (&k[j * nx..][..nx], &epsilon[j * nx..][..nx]);
-        let c_mu = &mut self.c_mu[..nx];
-        if REALIZABLE {
-            for i in 1..nx - 1 {
-                let gradient = velocity.velocity_gradient(self.grid, (i, interior));
-                c_mu[i] = realizable::local_c_mu(&gradient, k[i], epsilon[i]);
-            }
-            c_mu[0] = c_mu[1];
-            c_mu[nx - 1] = c_mu[nx - 2];
-        }
+        self.set_c_mu(j, [k, epsilon]);
+        let c_mu = &self.c_mu[..nx];
 
+        // The buffers of the sources hold ν_t and ε/k until the second loop.
         let [k_row, epsilon_row] = rows;
         let k_diffusivity = &mut k_row.diffusivity[..nx];
         let epsilon_diffusivity = &mut epsilon_row.diffusivity[..nx];
-        let viscosity = |i: usize| c_mu[i] * k[i] * k[i] / epsilon[i].max_scalar(eps_min);
-        for i in [0, nx - 1] {
-            let nu_t = viscosity(i);
+        let (k_source, k_sink) = (&mut k_row.source[..nx], &mut k_row.sink[..nx]);
+        for i in 0..nx {
+            // One division for ν_t = C_μ k²/ε and ε/k
+            let (safe_k, safe_epsilon) = (larger(floor, k[i]), larger(floor, epsilon[i]));
+            let inverse = T::ONE / (safe_k * safe_epsilon);
+            let nu_t = c_mu[i] * k[i] * k[i] * (safe_k * inverse);
             k_diffusivity[i] = self.nu + nu_t * self.inverse_sigma[0];
             epsilon_diffusivity[i] = self.nu + nu_t * self.inverse_sigma[1];
+            k_source[i] = nu_t;
+            k_sink[i] = epsilon[i] * (safe_epsilon * inverse);
         }
-        let (k_source, k_sink) = (&mut k_row.source[..nx], &mut k_row.sink[..nx]);
+        if j == 0 || j + 1 == ny {
+            return;
+        }
+
+        let velocity = Rows::new(self.velocity, nx, j);
         let epsilon_source = &mut epsilon_row.source[..nx];
         let epsilon_sink = &mut epsilon_row.sink[..nx];
         for i in 1..nx - 1 {
-            let nu_t = viscosity(i);
-            k_diffusivity[i] = self.nu + nu_t * self.inverse_sigma[0];
-            epsilon_diffusivity[i] = self.nu + nu_t * self.inverse_sigma[1];
-            let gradient = velocity.velocity_gradient(self.grid, (i, interior));
-            let production = (self.production)(&gradient, nu_t);
             // The sinks are ε = (ε/k) k in the k equation, and in the ε equation
             // C_ε2 ε²/k, linearised about the present ε.
-            let frequency = epsilon[i] / k[i].max_scalar(eps_min);
+            let frequency = k_sink[i];
+            let gradient = velocity.velocity_gradient(self.grid, (i, j));
+            let production = (self.production)(&gradient, k_source[i]);
             let decay = self.c2 * frequency;
             k_source[i] = production;
-            k_sink[i] = frequency;
             epsilon_source[i] = self.c1 * frequency * production + decay * epsilon[i];
             epsilon_sink[i] = decay + decay;
+        }
+    }
+
+    fn limiting_diffusivity(
+        &mut self,
+        j: usize,
+        [k, epsilon]: [&[T]; 2],
+        row: &mut Coefficients<T>,
+    ) {
+        let nx = self.grid.x.nodes();
+        let floor = T::from_f64(EPSILON_MIN);
+        let (k, epsilon) = (&k[j * nx..][..nx], &epsilon[j * nx..][..nx]);
+        self.set_c_mu(j, [k, epsilon]);
+        let (c_mu, diffusivity) = (&self.c_mu[..nx], &mut row.diffusivity[..nx]);
+        for i in 0..nx {
+            let nu_t = c_mu[i] * k[i] * k[i] / larger(floor, epsilon[i]);
+            diffusivity[i] = self.nu + nu_t * self.inverse_sigma[0];
         }
     }
 }

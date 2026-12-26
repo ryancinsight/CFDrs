@@ -99,6 +99,13 @@ pub(crate) trait Closure<T, const N: usize> {
     /// step. The rows `j − 1`, `j` and `j + 1` hold these values. The first and the last
     /// row need the diffusivity only.
     fn evaluate(&mut self, j: usize, fields: [&[T]; N], row: &mut [Coefficients<T>; N]);
+
+    /// Set the diffusivity of the scalar that limits the step at the nodes of row `j`, or
+    /// an upper bound of it that costs less.
+    ///
+    /// The search for a stable step needs nothing else. Values that are not finite must
+    /// stay so.
+    fn limiting_diffusivity(&mut self, j: usize, fields: [&[T]; N], row: &mut Coefficients<T>);
 }
 
 /// Velocity normal to the faces of the grid.
@@ -147,20 +154,22 @@ impl<T: RealField> FaceVelocity<T> for NodalVelocity<'_, T> {
 
 /// Step length of a node from its transport rate `Λ`.
 pub(crate) trait StepLength<T> {
-    /// Whether the change of the field is of interest.
-    const MONITORED: bool;
+    /// Whether the step differs between the nodes. The solution is then a steady one, and
+    /// the change of the field tells how close it is.
+    const LOCAL: bool;
 
-    fn at(&self, rate: impl FnOnce() -> T) -> T;
+    /// Step of a node with the given rate, which is meaningless for a global step.
+    fn at(&self, rate: T) -> T;
 }
 
 /// The same step everywhere, for a solution that is accurate in time.
 pub(crate) struct GlobalStep<T>(pub(crate) T);
 
 impl<T: Copy> StepLength<T> for GlobalStep<T> {
-    const MONITORED: bool = false;
+    const LOCAL: bool = false;
 
     #[inline]
-    fn at(&self, _rate: impl FnOnce() -> T) -> T {
+    fn at(&self, _rate: T) -> T {
         self.0
     }
 }
@@ -178,11 +187,11 @@ impl LocalStep {
 }
 
 impl<T: RealField> StepLength<T> for LocalStep {
-    const MONITORED: bool = true;
+    const LOCAL: bool = true;
 
     #[inline]
-    fn at(&self, rate: impl FnOnce() -> T) -> T {
-        T::from_f64(Self::RELAXATION) / rate()
+    fn at(&self, rate: T) -> T {
+        T::from_f64(Self::RELAXATION) / rate
     }
 }
 
@@ -264,18 +273,23 @@ impl<T: RealField> SubSteps<T> {
     /// at every node.
     ///
     /// # Arguments
-    /// * `bound` - Upper bound of `Λ`
-    /// * `largest` - Largest `Λ`, evaluated only if the bound does not admit one step
+    /// * `admits` - Cheap test whether one step of the given length is stable. It may
+    ///   reject a stable step, and it must reject fields that are not finite.
+    /// * `largest` - Largest `Λ`, evaluated only if the test rejects the remaining time
     ///
     /// # Errors
     /// Returns an error if a rate is not finite, which means that the fields are not, or
     /// if the interval takes more than a million steps.
-    pub(crate) fn next(&mut self, bound: T, largest: impl FnOnce() -> T) -> Result<GlobalStep<T>> {
-        let count = |rate: T| <T as NumericElement>::to_f64(self.remaining * rate).ceil();
-        let mut steps = count(bound);
-        if steps > 1.0 {
-            steps = count(largest());
-        }
+    pub(crate) fn next(
+        &mut self,
+        admits: impl FnOnce(T) -> bool,
+        largest: impl FnOnce() -> T,
+    ) -> Result<GlobalStep<T>> {
+        let steps = if admits(self.remaining) {
+            1.0
+        } else {
+            <T as NumericElement>::to_f64(self.remaining * largest()).ceil()
+        };
         if !steps.is_finite() {
             return Err(Error::InvalidInput(
                 "scalar transport: velocity, viscosity or turbulence field is not finite"
@@ -297,31 +311,32 @@ impl<T: RealField> SubSteps<T> {
     }
 }
 
-/// Largest `value(i)` for `i < count` in each component, and at least zero. Not finite
-/// if a value is not.
+/// Largest component of `measure` over the items, and at least zero. Not finite if a
+/// value is not.
 #[inline]
-pub(crate) fn largest<T: RealField, const M: usize>(
-    count: usize,
-    value: impl Fn(usize) -> [T; M],
+pub(crate) fn largest<V, T: RealField, const M: usize>(
+    items: &[V],
+    measure: impl Fn(&V) -> [T; M],
 ) -> [T; M] {
     const LANES: usize = 4;
     // The maximum passes over NaN and the sum does not. The lanes keep the reduction
     // from waiting for the previous value.
     let (mut maximum, mut sum) = ([[T::ZERO; M]; LANES], [[T::ZERO; M]; LANES]);
-    let blocks = count / LANES;
-    let mut include = |lane: usize, value: [T; M]| {
+    let mut include = |lane: usize, item: &V| {
+        let value = measure(item);
         for c in 0..M {
             maximum[lane][c] = larger(value[c], maximum[lane][c]);
             sum[lane][c] += value[c];
         }
     };
-    for block in 0..blocks {
-        for lane in 0..LANES {
-            include(lane, value(block * LANES + lane));
-        }
+    let blocks = items.chunks_exact(LANES);
+    for item in blocks.remainder() {
+        include(0, item);
     }
-    for i in blocks * LANES..count {
-        include(0, value(i));
+    for block in blocks {
+        for (lane, item) in block.iter().enumerate() {
+            include(lane, item);
+        }
     }
     std::array::from_fn(|c| {
         let [mut largest, mut total] = [T::ZERO; 2];
@@ -337,31 +352,55 @@ pub(crate) fn largest<T: RealField, const M: usize>(
     })
 }
 
-/// Upper bound of the transport rate `Λ` on a uniform grid from the largest nodal
-/// velocity components and an upper bound of the diffusivity.
-pub(crate) fn rate_bound<T: RealField>(
-    grid: &Grid<UniformAxis<T>, UniformAxis<T>>,
-    velocity: &[Vector2<T>],
-    diffusivity: T,
-) -> T {
+/// Largest magnitude of each velocity component. Not finite if a value is not.
+pub(crate) fn largest_velocity<T: RealField>(velocity: &[Vector2<T>]) -> [T; 2] {
     let abs = <T as NumericElement>::abs;
-    let [u, v] = largest(velocity.len(), |node| {
-        [abs(velocity[node][0]), abs(velocity[node][1])]
-    });
+    largest(velocity, |velocity| [abs(velocity[0]), abs(velocity[1])])
+}
+
+/// Diffusivity below which a step of length `dt` is stable on a uniform grid, from the
+/// largest nodal velocity components.
+///
+/// `Λ ≤ 2 (u/Δx + v/Δy) + 2 Γ (1/Δx² + 1/Δy²)`. The result is negative if the velocity
+/// alone exceeds the limit, and NaN if it is not finite.
+pub(crate) fn admissible_diffusivity<T: RealField>(
+    grid: &Grid<UniformAxis<T>, UniformAxis<T>>,
+    [u, v]: [T; 2],
+    dt: T,
+) -> T {
     let (x, y) = (grid.x.inverse_width(1), grid.y.inverse_width(1));
-    let rate = u * x + v * y + diffusivity * (x * x + y * y);
-    rate + rate
+    let advection = u * x + v * y;
+    (T::from_f64(0.5) / dt - advection) / (x * x + y * y)
+}
+
+/// Whether `condition` holds at every node. It stops at the first block of nodes that
+/// contains an exception.
+#[inline]
+pub(crate) fn everywhere<T: Copy, const M: usize>(
+    fields: [&[T]; M],
+    condition: impl Fn([T; M]) -> bool,
+) -> bool {
+    const BLOCK: usize = 256;
+    let count = fields[0].len();
+    (0..count).step_by(BLOCK).all(|first| {
+        let length = BLOCK.min(count - first);
+        let block = fields.map(|field| &field[first..][..length]);
+        // Without an exit inside the block the compiler can compare several nodes at once.
+        (0..length).fold(true, |holds, node| {
+            holds & condition(block.map(|field| field[node]))
+        })
+    })
 }
 
 /// The larger of two numbers, compiled to one instruction. Returns `b` if `a` is NaN.
 #[inline]
-fn larger<T: PartialOrd>(a: T, b: T) -> T {
+pub(crate) fn larger<T: PartialOrd>(a: T, b: T) -> T {
     if a > b { a } else { b }
 }
 
 /// The smaller of two numbers, compiled to one instruction. Returns `b` if `a` is NaN.
 #[inline]
-fn smaller<T: PartialOrd>(a: T, b: T) -> T {
+pub(crate) fn smaller<T: PartialOrd>(a: T, b: T) -> T {
     if a < b { a } else { b }
 }
 
@@ -440,8 +479,6 @@ impl<T: RealField> FaceRow<T> {
 /// Row buffers of one scalar.
 #[derive(Debug, Clone)]
 struct ScalarRows<T> {
-    /// Faces between the nodes of the present row.
-    row: FaceRow<T>,
     south: FaceRow<T>,
     north: FaceRow<T>,
     /// Old values of the row south of the present one.
@@ -454,6 +491,8 @@ struct ScalarRows<T> {
 #[derive(Debug, Clone)]
 pub(crate) struct ScalarTransport<T, const N: usize> {
     scalars: [ScalarRows<T>; N],
+    /// Faces between the nodes of the present row, for one scalar after the other.
+    row: FaceRow<T>,
     /// Coefficients at the present row and at the one north of it.
     present: [Coefficients<T>; N],
     next: [Coefficients<T>; N],
@@ -461,6 +500,8 @@ pub(crate) struct ScalarTransport<T, const N: usize> {
     row_velocity: Vec<T>,
     south_velocity: Vec<T>,
     north_velocity: Vec<T>,
+    /// Transport rates of the interior nodes of the present row.
+    rates: Vec<T>,
 }
 
 impl<T: RealField, const N: usize> ScalarTransport<T, N> {
@@ -470,23 +511,25 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         let coefficients = || std::array::from_fn(|_| Coefficients::new(nx));
         Self {
             scalars: std::array::from_fn(|_| ScalarRows {
-                row: FaceRow::new(nx.saturating_sub(1)),
                 south: FaceRow::new(interior),
                 north: FaceRow::new(interior),
                 below: vec![T::ZERO; nx],
                 here: vec![T::ZERO; nx],
             }),
+            row: FaceRow::new(nx.saturating_sub(1)),
             present: coefficients(),
             next: coefficients(),
             row_velocity: vec![T::ZERO; nx.saturating_sub(1)],
             south_velocity: vec![T::ZERO; interior],
             north_velocity: vec![T::ZERO; interior],
+            rates: vec![T::ZERO; interior],
         }
     }
 
-    /// Largest transport rate `Λ` of scalar `LIMITING` at the interior nodes. Not finite
-    /// if the velocity or the diffusivity is not.
-    pub(crate) fn largest_rate<const LIMITING: usize, X: Axis<T>, Y: Axis<T>>(
+    /// Largest transport rate `Λ` at the interior nodes for the diffusivity of
+    /// [`Closure::limiting_diffusivity`]. Not finite if the velocity or the diffusivity is
+    /// not.
+    pub(crate) fn largest_rate<X: Axis<T>, Y: Axis<T>>(
         &mut self,
         fields: [&[T]; N],
         grid: &Grid<X, Y>,
@@ -498,20 +541,22 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         if nx < 3 || ny < 3 {
             return rate;
         }
-        closure.evaluate(0, fields, &mut self.next);
+        // The buffers of the first scalar serve whichever limits the step.
+        closure.limiting_diffusivity(0, fields, &mut self.next[0]);
         for j in 0..ny - 1 {
             std::mem::swap(&mut self.present, &mut self.next);
-            closure.evaluate(j + 1, fields, &mut self.next);
+            closure.limiting_diffusivity(j + 1, fields, &mut self.next[0]);
             self.set_velocity(flow, j);
-            self.set_conductance(LIMITING, grid, j);
+            self.set_conductance(0, grid, j);
             if j > 0 {
-                let [row] = largest(nx - 2, |i| [self.rate(LIMITING, grid, i + 1, j)]);
+                self.set_rates(0, grid, j);
+                let [row] = largest(&self.rates, |&rate| [rate]);
                 if !<T as NumericElement>::is_finite(row) {
                     return row;
                 }
                 rate = larger(row, rate);
             }
-            self.shift(LIMITING);
+            self.shift(0);
             std::mem::swap(&mut self.south_velocity, &mut self.north_velocity);
         }
         rate
@@ -520,7 +565,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
     /// Advance the fields by one step. Only interior nodes change.
     ///
     /// Returns the largest `Σ|φ' − φ| / Σ|φ'|` over the interior nodes among the fields
-    /// if the step is monitored, and zero otherwise. The change is not finite if a new
+    /// for a local step, and zero otherwise. The change is not finite if a new
     /// value is not.
     ///
     /// # Arguments
@@ -568,7 +613,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
                 if j > 0 {
                     let row = &mut fields[n][j * nx + 1..][..nx - 2];
                     self.update_row(n, row, grid, j, step, floor[n]);
-                    if S::MONITORED {
+                    if S::LOCAL {
                         for (&new, &old) in row.iter().zip(&self.scalars[n].here[1..]) {
                             change[n] += <T as NumericElement>::abs(new - old);
                             total[n] += <T as NumericElement>::abs(new);
@@ -582,8 +627,9 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
             }
             std::mem::swap(&mut self.south_velocity, &mut self.north_velocity);
         }
-        if S::MONITORED {
-            let [largest] = largest(N, |n| [change[n] / total[n]]);
+        if S::LOCAL {
+            let changes: [T; N] = std::array::from_fn(|n| change[n] / total[n]);
+            let [largest] = largest(&changes, |&change| [change]);
             largest
         } else {
             T::ZERO
@@ -608,7 +654,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         rows.north
             .set_conductance([&present[1..], &self.next[n].diffusivity[1..]], |_| face);
         if j > 0 {
-            rows.row
+            self.row
                 .set_conductance([present, &present[1..]], |i| grid.x.face(i));
         }
     }
@@ -652,7 +698,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
             let old = &rows.here[..nx];
             let from = |i: usize| &old[i..];
             let geometry = |i| grid.x.face(i);
-            let (row, velocity) = (&mut rows.row, &self.row_velocity);
+            let (row, velocity) = (&mut self.row, &self.row_velocity);
             let first = [from(0), from(0), from(1), from(2)];
             row.set_flux::<false, true>(0..1, velocity, first, geometry);
             let middle = [from(0), from(1), from(2), from(3)];
@@ -669,25 +715,29 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
 
     /// New values of the interior nodes of row `j`.
     #[inline]
-    fn update_row<X: Axis<T>, Y: Axis<T>>(
-        &self,
+    fn update_row<X: Axis<T>, Y: Axis<T>, S: StepLength<T>>(
+        &mut self,
         n: usize,
         new: &mut [T],
         grid: &Grid<X, Y>,
         j: usize,
-        step: &impl StepLength<T>,
+        step: &S,
         floor: T,
     ) {
+        if S::LOCAL {
+            self.set_rates(n, grid, j);
+        }
         let count = new.len();
         let rows = &self.scalars[n];
         let old = &rows.here[1..][..count];
         let source = &self.present[n].source[1..][..count];
         let sink = &self.present[n].sink[1..][..count];
-        let flux = &rows.row.flux[..=count];
+        let flux = &self.row.flux[..=count];
         let velocity = &self.row_velocity[..=count];
         let (south_flux, north_flux) = (&rows.south.flux[..count], &rows.north.flux[..count]);
         let south_velocity = &self.south_velocity[..count];
         let north_velocity = &self.north_velocity[..count];
+        let rates = &self.rates[..count];
         let inverse_height = grid.y.inverse_width(j);
         for i in 0..count {
             let phi = old[i];
@@ -695,7 +745,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
                 * grid.x.inverse_width(i + 1)
                 + (south_flux[i] - north_flux[i] + phi * (north_velocity[i] - south_velocity[i]))
                     * inverse_height;
-            let dt = step.at(|| self.rate(n, grid, i + 1, j));
+            let dt = step.at(rates[i]);
             let value = (phi + dt * (gain + source[i])) / (T::ONE + dt * sink[i]);
             // A value that is not a number stays one.
             new[i] = larger(floor, value);
@@ -709,20 +759,23 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         std::mem::swap(&mut rows.south, &mut rows.north);
     }
 
-    /// Transport rate of node `(i, j)`, whose faces are in the buffers.
+    /// Transport rates `Λ` of the interior nodes of row `j`, whose faces are in the buffers.
     #[inline]
-    fn rate<X: Axis<T>, Y: Axis<T>>(&self, n: usize, grid: &Grid<X, Y>, i: usize, j: usize) -> T {
+    fn set_rates<X: Axis<T>, Y: Axis<T>>(&mut self, n: usize, grid: &Grid<X, Y>, j: usize) {
+        let ScalarRows { south, north, .. } = &self.scalars[n];
+        let along = &self.row.conductance;
+        // Slices of a common length, for vector instructions
+        let count = self.rates.len();
+        let (u_west, u_east) = (&self.row_velocity[..count], &self.row_velocity[1..=count]);
+        let (west, east) = (&along[..count], &along[1..=count]);
+        let (v_south, v_north) = (&self.south_velocity[..count], &self.north_velocity[..count]);
+        let (south, north) = (&south.conductance[..count], &north.conductance[..count]);
+        let inverse_height = grid.y.inverse_width(j);
         let abs = <T as NumericElement>::abs;
-        let rows = &self.scalars[n];
-        (abs(self.row_velocity[i - 1])
-            + abs(self.row_velocity[i])
-            + rows.row.conductance[i - 1]
-            + rows.row.conductance[i])
-            * grid.x.inverse_width(i)
-            + (abs(self.south_velocity[i - 1])
-                + abs(self.north_velocity[i - 1])
-                + rows.south.conductance[i - 1]
-                + rows.north.conductance[i - 1])
-                * grid.y.inverse_width(j)
+        for (i, rate) in self.rates.iter_mut().enumerate() {
+            *rate = (abs(u_west[i]) + abs(u_east[i]) + west[i] + east[i])
+                * grid.x.inverse_width(i + 1)
+                + (abs(v_south[i]) + abs(v_north[i]) + south[i] + north[i]) * inverse_height;
+        }
     }
 }

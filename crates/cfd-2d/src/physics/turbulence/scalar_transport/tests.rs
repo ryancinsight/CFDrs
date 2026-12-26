@@ -5,7 +5,8 @@
 
 use super::{
     Axis, CellAxis, Closure, Coefficients, FaceVelocity, GlobalStep, Grid, LocalStep,
-    NodalVelocity, ScalarTransport, SubSteps, UniformAxis, largest, rate_bound,
+    NodalVelocity, ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, everywhere,
+    largest, largest_velocity,
 };
 use eunomia::assert_relative_eq;
 use leto::geometry::Vector2;
@@ -35,6 +36,12 @@ impl Closure<f64, 1> for Given {
             .copy_from_slice(&self.diffusivity[nodes.clone()]);
         row.source.copy_from_slice(&self.source[nodes.clone()]);
         row.sink.copy_from_slice(&self.sink[nodes]);
+    }
+
+    fn limiting_diffusivity(&mut self, j: usize, _: [&[f64]; 1], row: &mut Coefficients<f64>) {
+        let nx = row.diffusivity.len();
+        row.diffusivity
+            .copy_from_slice(&self.diffusivity[j * nx..][..nx]);
     }
 }
 
@@ -235,7 +242,7 @@ fn transport_conserves_the_integral() {
         let mut transport = ScalarTransport::<_, 1>::new(nodes);
         fill_images(&mut phi);
         let (start, initial) = (integral(&phi), phi.clone());
-        let rate = transport.largest_rate::<0, _, _>([&phi], &grid, &flow, &mut closure);
+        let rate = transport.largest_rate([&phi], &grid, &flow, &mut closure);
         let step = GlobalStep(1.0 / rate);
         for _ in 0..200 {
             transport.advance(
@@ -279,7 +286,7 @@ fn transport_is_monotone_at_the_stability_limit() {
         let (sources, sinks) = (random(5.0), random(1e6));
         let flow = FaceField(|i, j| u[j * nx + i] - 1.0, |i, j| v[j * nx + i] - 1.0);
         let mut plain = Given::without_sources(diffusivity.clone());
-        let rate = transport.largest_rate::<0, _, _>([&phi], &grid, &flow, &mut plain);
+        let rate = transport.largest_rate([&phi], &grid, &flow, &mut plain);
         let step = GlobalStep(1.0 / rate);
 
         let mut moved = phi.clone();
@@ -399,7 +406,9 @@ fn sub_steps_respect_the_stability_limit() {
     let mut steps = SubSteps::try_new(1.0).expect("valid interval");
     let (mut time, mut count, mut rate) = (0.0, 0, 3.5);
     while !steps.is_done() {
-        let GlobalStep(step) = steps.next(1e9, || rate).expect("finite rate");
+        let GlobalStep(step) = steps
+            .next(|step| step * rate * 1.2 <= 1.0, || rate)
+            .expect("finite rate");
         assert!(step * rate <= 1.0 + 1e-15);
         time += step;
         count += 1;
@@ -409,7 +418,7 @@ fn sub_steps_respect_the_stability_limit() {
     assert!(count > 4);
 
     let GlobalStep(step) = SubSteps::try_new(0.1)
-        .and_then(|mut steps| steps.next(2.0, || unreachable!()))
+        .and_then(|mut steps| steps.next(|step| step * 2.0 <= 1.0, || unreachable!()))
         .expect("finite rate");
     assert_relative_eq!(step, 0.1, epsilon = 1e-17);
 
@@ -418,14 +427,17 @@ fn sub_steps_respect_the_stability_limit() {
     }
     for rate in [f64::NAN, f64::INFINITY, 1e7] {
         let mut steps = SubSteps::try_new(1.0).expect("valid interval");
-        assert!(steps.next(rate, || rate).is_err(), "rate {rate}");
+        assert!(
+            steps.next(|step| step * rate <= 1.0, || rate).is_err(),
+            "rate {rate}"
+        );
     }
 }
 
-/// The cheap bound is not below the largest rate, and both report a field that is not
-/// finite.
+/// The admission test accepts no step beyond the stability limit, accepts one within a
+/// quarter of it, and rejects fields that are not finite.
 #[test]
-fn rate_bound_covers_the_largest_rate() {
+fn admitted_steps_are_stable() {
     let (nx, ny) = (9, 7);
     let mut noise = Noise(3);
     let mut random =
@@ -441,25 +453,45 @@ fn rate_bound_covers_the_largest_rate() {
         x: UniformAxis::try_new(nx, 0.1).expect("valid axis"),
         y: UniformAxis::try_new(ny, 0.2).expect("valid axis"),
     };
-    let rates = |velocity: &[Vector2<f64>], closure: &mut Given| {
-        let [highest] = largest(nx * ny, |k| [closure.diffusivity[k]]);
+    let field = vec![1.0; nx * ny];
+    let rate = |velocity: &[Vector2<f64>], closure: &mut Given| {
         let flow = NodalVelocity::new(velocity, nx);
-        let rate = ScalarTransport::new(nx).largest_rate::<0, _, _>(
-            [&vec![1.0; nx * ny]],
-            &grid,
-            &flow,
-            closure,
-        );
-        (rate, rate_bound(&grid, velocity, highest))
+        ScalarTransport::new(nx).largest_rate([&field], &grid, &flow, closure)
     };
-    let (rate, bound) = rates(&velocity, &mut closure);
-    assert!(rate <= bound && bound < 4.0 * rate, "{rate} and {bound}");
+    let admits = |velocity: &[Vector2<f64>], closure: &Given, dt: f64| {
+        let limit = admissible_diffusivity(&grid, largest_velocity(velocity), dt);
+        everywhere([&closure.diffusivity], |[gamma]| gamma <= limit)
+    };
+    let largest_rate = rate(&velocity, &mut closure);
+    assert!(admits(&velocity, &closure, 0.25 / largest_rate));
+    assert!(!admits(&velocity, &closure, 1.0 / largest_rate));
 
     velocity[3 * nx + 4] = Vector2::new(f64::NAN, 0.0);
-    let (rate, bound) = rates(&velocity, &mut closure);
-    assert!(rate.is_nan() && bound.is_nan());
+    assert!(rate(&velocity, &mut closure).is_nan());
+    assert!(!admits(&velocity, &closure, 0.0));
     velocity[3 * nx + 4] = Vector2::zeros();
-    closure.diffusivity[2 * nx + 1] = f64::INFINITY;
-    let (rate, bound) = rates(&velocity, &mut closure);
-    assert!(!rate.is_finite() && !bound.is_finite());
+    for value in [f64::NAN, f64::INFINITY] {
+        closure.diffusivity[2 * nx + 1] = value;
+        assert!(!rate(&velocity, &mut closure).is_finite());
+        assert!(!admits(&velocity, &closure, 1e-9));
+    }
+}
+
+/// The blocks and lanes of the reductions leave out no item.
+#[test]
+fn reductions_visit_every_item() {
+    for count in [1, 3, 4, 7, 255, 256, 257, 600] {
+        for position in 0..count {
+            let mut items = vec![-1.0; count];
+            items[position] = 2.0;
+            assert_eq!(
+                largest(&items, |&item| [item, -item]),
+                [2.0, if count > 1 { 1.0 } else { 0.0 }]
+            );
+            assert!(!everywhere([&items], |[item]| item < 0.0));
+            items[position] = f64::NAN;
+            assert!(!largest(&items, |&item| [item])[0].is_finite());
+        }
+        assert!(everywhere([&vec![-1.0; count]], |[item]| item < 0.0));
+    }
 }
