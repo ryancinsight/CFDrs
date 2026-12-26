@@ -30,7 +30,7 @@
 //! ## References
 //! - Rhie, C.M. & Chow, W.L. (1983). *AIAA Journal*, 21(11), 1525–1532.
 
-use super::solver::SimplecPimpleSolver;
+use super::solver::{SimplecPimpleCache, SimplecPimpleSolver};
 use crate::fields::SimulationFields;
 use crate::grid::StructuredGrid2D;
 use crate::grid::array2d::Array2D;
@@ -166,12 +166,7 @@ pub(super) fn solve_pressure_correction_with_caches<
     pressure_solver: &PressureCorrectionSolver<T>,
     momentum_solver: &MomentumSolver<T>,
     rhie_chow: Option<&RhieChowInterpolation<T>>,
-    vel_field_cache: &std::cell::RefCell<Option<crate::fields::Field2D<Vector2<T>>>>,
-    cons_vel_cache: &std::cell::RefCell<Option<Array2D<Vector2<T>>>>,
-    u_face_cache: &std::cell::RefCell<Option<Array2D<T>>>,
-    v_face_cache: &std::cell::RefCell<Option<Array2D<T>>>,
-    d_x_cache: &std::cell::RefCell<Option<Array2D<T>>>,
-    d_y_cache: &std::cell::RefCell<Option<Array2D<T>>>,
+    cache: &mut SimplecPimpleCache<T>,
     fields: &mut SimulationFields<T>,
     dt: T,
     face_dt: Option<T>,
@@ -180,7 +175,7 @@ pub(super) fn solve_pressure_correction_with_caches<
     output_correction: &mut Array2D<T>,
 ) -> cfd_core::error::Result<()> {
     if let Some(rhie_chow) = rhie_chow {
-        let mut vfc = vel_field_cache.borrow_mut();
+        let vfc = &mut cache.vel_field;
         if vfc.as_ref().is_none_or(|v| {
             let (nx, ny) = v.dimensions();
             nx != grid.nx || ny != grid.ny
@@ -193,7 +188,7 @@ pub(super) fn solve_pressure_correction_with_caches<
         }
         let velocity_field = vfc.as_mut().expect("expected value");
 
-        let mut cvc = cons_vel_cache.borrow_mut();
+        let cvc = &mut cache.cons_vel;
         if cvc
             .as_ref()
             .is_none_or(|v| v.rows() != grid.nx || v.cols() != grid.ny)
@@ -202,7 +197,7 @@ pub(super) fn solve_pressure_correction_with_caches<
         }
         let consistent_velocity = cvc.as_mut().expect("expected value");
 
-        let mut ufc = u_face_cache.borrow_mut();
+        let ufc = &mut cache.u_face;
         if ufc
             .as_ref()
             .is_none_or(|v| v.rows() != grid.nx - 1 || v.cols() != grid.ny)
@@ -211,7 +206,7 @@ pub(super) fn solve_pressure_correction_with_caches<
         }
         let u_face = ufc.as_mut().expect("expected value");
 
-        let mut vfc_out = v_face_cache.borrow_mut();
+        let vfc_out = &mut cache.v_face;
         if vfc_out
             .as_ref()
             .is_none_or(|v| v.rows() != grid.nx || v.cols() != grid.ny - 1)
@@ -220,7 +215,7 @@ pub(super) fn solve_pressure_correction_with_caches<
         }
         let v_face = vfc_out.as_mut().expect("expected value");
 
-        let mut dxc = d_x_cache.borrow_mut();
+        let dxc = &mut cache.d_x;
         if dxc
             .as_ref()
             .is_none_or(|v| v.rows() != grid.nx - 1 || v.cols() != grid.ny)
@@ -229,7 +224,7 @@ pub(super) fn solve_pressure_correction_with_caches<
         }
         let d_x = dxc.as_mut().expect("expected value");
 
-        let mut dyc = d_y_cache.borrow_mut();
+        let dyc = &mut cache.d_y;
         if dyc
             .as_ref()
             .is_none_or(|v| v.rows() != grid.nx || v.cols() != grid.ny - 1)

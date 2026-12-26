@@ -29,7 +29,7 @@ use crate::scalar;
 /// Poisson equation solver
 pub struct PoissonSolver<T: CfdScalar + EunomiaRealField + Copy> {
     config: FdmConfig<T>,
-    matrix_builder: core::cell::RefCell<Option<SparseMatrixBuilder<T>>>,
+    matrix_builder: melinoe::reentrant::GuardedCell<SparseMatrixBuilder<T>>,
 }
 
 impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> Default for PoissonSolver<T> {
@@ -90,7 +90,7 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> PoissonSolver<T> {
         let _ = one;
         Ok(Self {
             config,
-            matrix_builder: core::cell::RefCell::new(None),
+            matrix_builder: melinoe::reentrant::GuardedCell::new(SparseMatrixBuilder::new(0, 0)),
         })
     }
 
@@ -113,49 +113,36 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> PoissonSolver<T> {
         neumann_boundaries: &HashMap<(usize, usize), T>,
     ) -> Result<HashMap<(usize, usize), T>> {
         let n = grid.nx() * grid.ny();
-        let mut matrix_builder = self
-            .matrix_builder
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(|| SparseMatrixBuilder::new(n, n));
         let zero: T = scalar::zero();
-        let one: T = scalar::one();
         let mut rhs = Array1::from_elem([n], zero);
 
-        // Build system matrix and RHS vector
-        for (linear_idx, (i, j)) in grid.iter().enumerate() {
-            if let Some(boundary_value) = dirichlet_boundaries.get(&(i, j)).copied() {
-                // Dirichlet boundary condition: φ = boundary_value
-                matrix_builder.add_entry(linear_idx, linear_idx, one)?;
-                rhs[linear_idx] = boundary_value;
-            } else if let Some(gradient) = neumann_boundaries.get(&(i, j)).copied() {
-                // Neumann boundary condition: ∂φ/∂n = gradient
-                self.add_neumann_bc(
-                    &mut matrix_builder,
+        let matrix = match self.matrix_builder.enter(|matrix_builder| {
+            self.assemble_matrix(
+                matrix_builder,
+                &mut rhs,
+                grid,
+                n,
+                source,
+                dirichlet_boundaries,
+                neumann_boundaries,
+            )
+        }) {
+            Ok(result) => result?,
+            Err(_reentered) => {
+                let mut local_builder = SparseMatrixBuilder::new(n, n);
+                self.assemble_matrix(
+                    &mut local_builder,
                     &mut rhs,
                     grid,
-                    i,
-                    j,
-                    linear_idx,
-                    gradient,
-                )?;
-            } else {
-                // Interior point: discretize Laplacian
-                self.add_laplacian_stencil(
-                    &mut matrix_builder,
-                    &mut rhs,
-                    grid,
-                    i,
-                    j,
-                    linear_idx,
+                    n,
                     source,
-                )?;
+                    dirichlet_boundaries,
+                    neumann_boundaries,
+                )?
             }
-        }
+        };
 
         // Solve the linear system
-        let matrix = matrix_builder.build()?;
-        *self.matrix_builder.borrow_mut() = Some(SparseMatrixBuilder::new(n, n));
         let solution = solve_gauss_seidel(&matrix, &rhs, &self.config, "Poisson")?;
 
         // Convert solution back to grid coordinates
@@ -165,6 +152,38 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> PoissonSolver<T> {
         }
 
         Ok(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble_matrix(
+        &self,
+        matrix_builder: &mut SparseMatrixBuilder<T>,
+        rhs: &mut Array1<T>,
+        grid: &StructuredGrid2D<T>,
+        n: usize,
+        source: &HashMap<(usize, usize), T>,
+        dirichlet_boundaries: &HashMap<(usize, usize), T>,
+        neumann_boundaries: &HashMap<(usize, usize), T>,
+    ) -> Result<cfd_math::SparseMatrix<T>> {
+        matrix_builder.reset(n, n);
+        let one: T = scalar::one();
+
+        // Build system matrix and RHS vector
+        for (linear_idx, (i, j)) in grid.iter().enumerate() {
+            if let Some(boundary_value) = dirichlet_boundaries.get(&(i, j)).copied() {
+                // Dirichlet boundary condition: φ = boundary_value
+                matrix_builder.add_entry(linear_idx, linear_idx, one)?;
+                rhs[linear_idx] = boundary_value;
+            } else if let Some(gradient) = neumann_boundaries.get(&(i, j)).copied() {
+                // Neumann boundary condition: ∂φ/∂n = gradient
+                self.add_neumann_bc(matrix_builder, rhs, grid, i, j, linear_idx, gradient)?;
+            } else {
+                // Interior point: discretize Laplacian
+                self.add_laplacian_stencil(matrix_builder, rhs, grid, i, j, linear_idx, source)?;
+            }
+        }
+
+        matrix_builder.build_reuse()
     }
 
     /// Add Neumann boundary condition
@@ -344,5 +363,63 @@ mod tests {
         let mut config = FdmConfig::<f64>::default();
         config.base.convergence.tolerance = f64::NAN;
         let _ = PoissonSolver::new(config);
+    }
+
+    /// **Reuse**: a single solver handles repeated solves and changing grid
+    /// sizes through the cached `GuardedCell<SparseMatrixBuilder>`.
+    #[test]
+    fn poisson_reuses_builder_across_grid_sizes() {
+        let solver = PoissonSolver::<f64>::new(FdmConfig::<f64>::default());
+        let empty = HashMap::new();
+
+        for (nx, ny) in [(4, 4), (6, 5), (3, 3)] {
+            let grid = StructuredGrid2D::new(nx, ny, 0.0, 1.0, 0.0, 1.0).expect("valid grid");
+            let mut bcs = HashMap::new();
+            for i in 0..nx {
+                bcs.insert((i, 0), 2.0);
+                bcs.insert((i, ny - 1), 2.0);
+            }
+            for j in 0..ny {
+                bcs.insert((0, j), 2.0);
+                bcs.insert((nx - 1, j), 2.0);
+            }
+            let sol = solver.solve(&grid, &empty, &bcs).expect("solve succeeds");
+            assert_eq!(sol.len(), nx * ny);
+            for &val in sol.values() {
+                assert!(
+                    (val - 2.0).abs() < 1e-4,
+                    "constant Dirichlet field expected, got {val} on {nx}x{ny}"
+                );
+            }
+        }
+    }
+
+    /// **Re-entry**: when `matrix_builder` is already active on this thread,
+    /// `solve_with_neumann` falls back to a local builder and succeeds.
+    #[test]
+    fn poisson_handles_reentered_builder_fallback() {
+        let solver = PoissonSolver::<f64>::new(FdmConfig::<f64>::default());
+        let grid = StructuredGrid2D::new(4, 4, 0.0, 1.0, 0.0, 1.0).expect("valid grid");
+        let empty = HashMap::new();
+        let mut bcs = HashMap::new();
+        for i in 0..4 {
+            bcs.insert((i, 0), 5.0);
+            bcs.insert((i, 3), 5.0);
+        }
+        for j in 0..4 {
+            bcs.insert((0, j), 5.0);
+            bcs.insert((3, j), 5.0);
+        }
+
+        let sol = solver
+            .matrix_builder
+            .enter(|_| solver.solve(&grid, &empty, &bcs))
+            .expect("outer enter succeeds")
+            .expect("re-entrant solve succeeds via local builder");
+        assert_eq!(sol.len(), 16);
+        for &val in sol.values() {
+            assert!((val - 5.0).abs() < 1e-4, "expected 5.0, got {val}");
+        }
+        assert!(!solver.matrix_builder.is_active());
     }
 }

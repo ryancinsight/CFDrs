@@ -4,16 +4,16 @@
 //! and other fluid mechanical quantities.
 //!
 //! The parallel writes are routed through the branded Melinoe partition
-//! seam (`melinoe::brand_scope` + `moirai::par_partition_for_each`): the
-//! disjoint shards carry compile-time write-capability evidence, so a
+//! seam (`melinoe::brand_scope` + `moirai::par_partition_for_each_with_policy`):
+//! the disjoint shards carry compile-time write-capability evidence, so a
 //! concurrent write to overlapping cells is a type error, not a race
 //! (ATLAS-THEMIS-MELINOE-ADOPTION-001).
 
 use eunomia::{NumericElement, RealField};
 use leto::geometry::Vector3;
 use melinoe::MelinoeCell;
-use moirai::ParallelSlice;
-use moirai::melinoe_ext::par_partition_for_each;
+use moirai::melinoe_ext::par_partition_for_each_with_policy;
+use moirai::{Adaptive, ParallelSlice};
 
 use super::fields::VelocityField;
 
@@ -26,36 +26,10 @@ impl FlowOperations {
     pub fn vorticity<T: RealField + NumericElement + Copy + Send + Sync>(
         velocity: &VelocityField<T>,
     ) -> Vec<Vector3<T>> {
-        let (nx, ny, nz) = velocity.dimensions;
-        let mut vorticity = vec![Vector3::zeros(); nx * ny * nz];
-
-        // Branded parallel write: the buffer is reborrowed as a
-        // `&mut [MelinoeCell]` (zero cost — transparent layout), partitioned
-        // into disjoint shards, and each shard is written independently on
-        // the Moirai pool. The brand fuses the shards to one scope; overlap
-        // would fail to typecheck.
-        melinoe::brand_scope(|_token| {
-            // SAFETY: MelinoeCell<T> is repr(transparent) over UnsafeCell<T>
-            // over T, so &mut [T] and &mut [MelinoeCell<T>] share the layout.
-            // The unique &mut borrow guarantees no aliasing for the duration.
-            let cells: &mut [MelinoeCell<'_, Vector3<T>>] = unsafe {
-                std::slice::from_raw_parts_mut(
-                    vorticity.as_mut_ptr().cast::<MelinoeCell<'_, Vector3<T>>>(),
-                    vorticity.len(),
-                )
-            };
-            par_partition_for_each(cells, 4096, |start, mut shard| {
-                for (offset, cell) in shard.iter_mut().enumerate() {
-                    let idx = start + offset;
-                    let k = idx / (nx * ny);
-                    let j = (idx % (nx * ny)) / nx;
-                    let i = idx % nx;
-                    *cell = vorticity_at_point(velocity, i, j, k, nx, ny, nz);
-                }
-            });
-        });
-
-        vorticity
+        let half = half::<T>();
+        branded_fill_grid(velocity, |idx, i, j, k, nx, ny, nz, plane| {
+            vorticity_at_point(velocity, idx, i, j, k, nx, ny, nz, plane, half)
+        })
     }
 
     /// Calculate divergence field
@@ -63,57 +37,29 @@ impl FlowOperations {
     pub fn divergence<T: RealField + NumericElement + Copy + Send + Sync>(
         velocity: &VelocityField<T>,
     ) -> Vec<T> {
-        let (nx, ny, nz) = velocity.dimensions;
-        let mut divergence = vec![<T as NumericElement>::ZERO; nx * ny * nz];
-        let two = two::<T>();
-
-        melinoe::brand_scope(|_token| {
-            // SAFETY: MelinoeCell<T> is repr(transparent) over UnsafeCell<T>
-            // over T, so &mut [T] and &mut [MelinoeCell<T>] share the layout.
-            let cells: &mut [MelinoeCell<'_, T>] = unsafe {
-                std::slice::from_raw_parts_mut(
-                    divergence.as_mut_ptr().cast::<MelinoeCell<'_, T>>(),
-                    divergence.len(),
-                )
+        let half = half::<T>();
+        branded_fill_grid(velocity, |idx, i, j, k, nx, ny, nz, plane| {
+            // Central differences with boundary handling
+            let dudx = if i > 0 && i < nx - 1 {
+                (velocity.components[idx + 1].x - velocity.components[idx - 1].x) * half
+            } else {
+                <T as NumericElement>::ZERO
             };
-            par_partition_for_each(cells, 4096, |start, mut shard| {
-                for (offset, cell) in shard.iter_mut().enumerate() {
-                    let idx = start + offset;
-                    let k = idx / (nx * ny);
-                    let j = (idx % (nx * ny)) / nx;
-                    let i = idx % nx;
 
-                    // Central differences with boundary handling
-                    let dudx = if i > 0 && i < nx - 1 {
-                        let idx_plus = k * nx * ny + j * nx + (i + 1);
-                        let idx_minus = k * nx * ny + j * nx + (i - 1);
-                        (velocity.components[idx_plus].x - velocity.components[idx_minus].x) / two
-                    } else {
-                        <T as NumericElement>::ZERO
-                    };
+            let dvdy = if j > 0 && j < ny - 1 {
+                (velocity.components[idx + nx].y - velocity.components[idx - nx].y) * half
+            } else {
+                <T as NumericElement>::ZERO
+            };
 
-                    let dvdy = if j > 0 && j < ny - 1 {
-                        let idx_plus = k * nx * ny + (j + 1) * nx + i;
-                        let idx_minus = k * nx * ny + (j - 1) * nx + i;
-                        (velocity.components[idx_plus].y - velocity.components[idx_minus].y) / two
-                    } else {
-                        <T as NumericElement>::ZERO
-                    };
+            let dwdz = if k > 0 && k < nz - 1 {
+                (velocity.components[idx + plane].z - velocity.components[idx - plane].z) * half
+            } else {
+                <T as NumericElement>::ZERO
+            };
 
-                    let dwdz = if k > 0 && k < nz - 1 {
-                        let idx_plus = (k + 1) * nx * ny + j * nx + i;
-                        let idx_minus = (k - 1) * nx * ny + j * nx + i;
-                        (velocity.components[idx_plus].z - velocity.components[idx_minus].z) / two
-                    } else {
-                        <T as NumericElement>::ZERO
-                    };
-
-                    *cell = dudx + dvdy + dwdz;
-                }
-            });
-        });
-
-        divergence
+            dudx + dvdy + dwdz
+        })
     }
 
     /// Calculate kinetic energy field
@@ -130,17 +76,98 @@ impl FlowOperations {
             .map_collect(|v| half * v.norm_squared())
     }
 
-    /// Calculate enstrophy field
+    /// Calculate enstrophy field (`0.5 * |curl(velocity)|^2`)
+    ///
+    /// Fuses the curl evaluation and squared-norm reduction into a single
+    /// branded parallel pass, avoiding an intermediate `Vec<Vector3<T>>`
+    /// allocation.
     #[must_use]
     pub fn enstrophy<T: RealField + NumericElement + Copy + Send + Sync>(
         velocity: &VelocityField<T>,
     ) -> Vec<T> {
-        let vorticity = Self::vorticity(velocity);
         let half = half::<T>();
-
-        // Use parallel iteration for better performance
-        vorticity.par().map_collect(|w| half * w.norm_squared())
+        branded_fill_grid(velocity, |idx, i, j, k, nx, ny, nz, plane| {
+            let w = vorticity_at_point(velocity, idx, i, j, k, nx, ny, nz, plane, half);
+            half * w.norm_squared()
+        })
     }
+}
+
+#[inline]
+fn checked_grid_dims<T: NumericElement>(
+    velocity: &VelocityField<T>,
+) -> (usize, usize, usize, usize, usize) {
+    let (nx, ny, nz) = velocity.dimensions;
+    let plane = nx
+        .checked_mul(ny)
+        .expect("velocity field plane size overflow");
+    let len = plane
+        .checked_mul(nz)
+        .expect("velocity field cell count overflow");
+    assert!(
+        velocity.components.len() >= len,
+        "velocity field buffer has {} elements, expected at least {len}",
+        velocity.components.len()
+    );
+    (nx, ny, nz, plane, len)
+}
+
+/// Fill a newly allocated `Vec<Out>` across disjoint branded Melinoe shards
+/// without an upfront zero-fill pass.
+///
+/// The `Out: Copy` bound guarantees no destructor exists if `f` unwinds while
+/// `out.len()` is still `0`.
+#[inline]
+fn branded_fill_grid<T, Out, F>(velocity: &VelocityField<T>, f: F) -> Vec<Out>
+where
+    T: NumericElement,
+    Out: Copy + Send,
+    F: Fn(usize, usize, usize, usize, usize, usize, usize, usize) -> Out + Send + Sync,
+{
+    let (nx, ny, nz, plane, len) = checked_grid_dims(velocity);
+    let mut out = Vec::<Out>::with_capacity(len);
+
+    if len > 0 {
+        // Branded parallel write directly into uninitialized spare capacity:
+        // skips a full-buffer zero-fill before every slot is overwritten.
+        // The brand fuses disjoint shards to one scope so overlap would
+        // fail to typecheck.
+        melinoe::brand_scope(|_token| {
+            let cells = MelinoeCell::from_mut_slice(&mut out.spare_capacity_mut()[..len]);
+            par_partition_for_each_with_policy::<Adaptive, _, _>(
+                cells,
+                4096,
+                |start, mut shard| {
+                    let mut k = start / plane;
+                    let rem = start - k * plane;
+                    let mut j = rem / nx;
+                    let mut i = rem - j * nx;
+                    for (idx, cell) in (start..).zip(shard.iter_mut()) {
+                        cell.write(f(idx, i, j, k, nx, ny, nz, plane));
+                        i += 1;
+                        if i == nx {
+                            i = 0;
+                            j += 1;
+                            if j == ny {
+                                j = 0;
+                                k += 1;
+                            }
+                        }
+                    }
+                },
+            );
+        });
+        // SAFETY: every slot in `0..len` was unconditionally initialized by
+        // `cell.write(...)` across the disjoint shards covering `0..len`, and
+        // `par_partition_for_each_with_policy` returned without panic. (On
+        // panic, `out` keeps `len == 0` and frees cleanly; `Out: Copy`
+        // guarantees no destructor.)
+        unsafe {
+            out.set_len(len);
+        }
+    }
+
+    out
 }
 
 #[inline]
@@ -154,65 +181,42 @@ fn half<T: NumericElement>() -> T {
 }
 
 // Helper function for vorticity calculation at a point
-#[allow(clippy::similar_names)] // CFD derivatives use standard notation: dudx, dvdy, etc.
+#[allow(clippy::similar_names, clippy::too_many_arguments)] // CFD derivatives use standard notation: dudx, dvdy, etc.
 fn vorticity_at_point<T: RealField + NumericElement + Copy>(
     velocity: &VelocityField<T>,
+    idx: usize,
     i: usize,
     j: usize,
     k: usize,
     nx: usize,
     ny: usize,
     nz: usize,
+    plane: usize,
+    half: T,
 ) -> Vector3<T> {
-    let two = two::<T>();
-
     // Calculate velocity gradients using central differences
-    let dvdz = if k > 0 && k < nz - 1 {
-        let idx_plus = (k + 1) * nx * ny + j * nx + i;
-        let idx_minus = (k - 1) * nx * ny + j * nx + i;
-        (velocity.components[idx_plus].y - velocity.components[idx_minus].y) / two
+    let (dwdy, dudy) = if j > 0 && j < ny - 1 {
+        let plus = &velocity.components[idx + nx];
+        let minus = &velocity.components[idx - nx];
+        ((plus.z - minus.z) * half, (plus.x - minus.x) * half)
     } else {
-        <T as NumericElement>::ZERO
+        (<T as NumericElement>::ZERO, <T as NumericElement>::ZERO)
     };
 
-    let dwdy = if j > 0 && j < ny - 1 {
-        let idx_plus = k * nx * ny + (j + 1) * nx + i;
-        let idx_minus = k * nx * ny + (j - 1) * nx + i;
-        (velocity.components[idx_plus].z - velocity.components[idx_minus].z) / two
+    let (dvdz, dudz) = if k > 0 && k < nz - 1 {
+        let plus = &velocity.components[idx + plane];
+        let minus = &velocity.components[idx - plane];
+        ((plus.y - minus.y) * half, (plus.x - minus.x) * half)
     } else {
-        <T as NumericElement>::ZERO
+        (<T as NumericElement>::ZERO, <T as NumericElement>::ZERO)
     };
 
-    let dudz = if k > 0 && k < nz - 1 {
-        let idx_plus = (k + 1) * nx * ny + j * nx + i;
-        let idx_minus = (k - 1) * nx * ny + j * nx + i;
-        (velocity.components[idx_plus].x - velocity.components[idx_minus].x) / two
+    let (dwdx, dvdx) = if i > 0 && i < nx - 1 {
+        let plus = &velocity.components[idx + 1];
+        let minus = &velocity.components[idx - 1];
+        ((plus.z - minus.z) * half, (plus.y - minus.y) * half)
     } else {
-        <T as NumericElement>::ZERO
-    };
-
-    let dwdx = if i > 0 && i < nx - 1 {
-        let idx_plus = k * nx * ny + j * nx + (i + 1);
-        let idx_minus = k * nx * ny + j * nx + (i - 1);
-        (velocity.components[idx_plus].z - velocity.components[idx_minus].z) / two
-    } else {
-        <T as NumericElement>::ZERO
-    };
-
-    let dvdx = if i > 0 && i < nx - 1 {
-        let idx_plus = k * nx * ny + j * nx + (i + 1);
-        let idx_minus = k * nx * ny + j * nx + (i - 1);
-        (velocity.components[idx_plus].y - velocity.components[idx_minus].y) / two
-    } else {
-        <T as NumericElement>::ZERO
-    };
-
-    let dudy = if j > 0 && j < ny - 1 {
-        let idx_plus = k * nx * ny + (j + 1) * nx + i;
-        let idx_minus = k * nx * ny + (j - 1) * nx + i;
-        (velocity.components[idx_plus].x - velocity.components[idx_minus].x) / two
-    } else {
-        <T as NumericElement>::ZERO
+        (<T as NumericElement>::ZERO, <T as NumericElement>::ZERO)
     };
 
     // Vorticity = curl(velocity)
@@ -274,5 +278,176 @@ mod tests {
         let energy = FlowOperations::kinetic_energy(&velocity);
 
         assert_eq!(energy, vec![24.5]);
+    }
+
+    #[test]
+    fn non_cubic_grid_incremental_indexing_matches_linear_coordinates() {
+        let (nx, ny, nz) = (5, 4, 3);
+        let velocity = velocity_field((nx, ny, nz), |i, j, k| {
+            Vector3::new(
+                2.0 * i as f64 + 3.0 * j as f64,
+                4.0 * j as f64 - k as f64,
+                5.0 * k as f64 + i as f64,
+            )
+        });
+
+        let divergence = FlowOperations::divergence(&velocity);
+        let vorticity = FlowOperations::vorticity(&velocity);
+
+        for k in 1..(nz - 1) {
+            for j in 1..(ny - 1) {
+                for i in 1..(nx - 1) {
+                    let idx = k * nx * ny + j * nx + i;
+                    assert!((divergence[idx] - 11.0).abs() < 1e-12);
+                    assert!((vorticity[idx].x - 1.0).abs() < 1e-12);
+                    assert!((vorticity[idx].y - (-1.0)).abs() < 1e-12);
+                    assert!((vorticity[idx].z - (-3.0)).abs() < 1e-12);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multi_chunk_grid_matches_linear_curl_and_divergence() {
+        // 17^3 = 4913 > chunk_size 4096, ensuring the second shard starts at
+        // a non-zero boundary point (i=16, j=2, k=14, idx=4096).
+        let (nx, ny, nz) = (17, 17, 17);
+        let velocity = velocity_field((nx, ny, nz), |i, j, k| {
+            Vector3::new(
+                2.0 * i as f64 + 3.0 * j as f64,
+                4.0 * j as f64 - k as f64,
+                5.0 * k as f64 + i as f64,
+            )
+        });
+
+        let divergence = FlowOperations::divergence(&velocity);
+        let vorticity = FlowOperations::vorticity(&velocity);
+        let plane = nx * ny;
+
+        // Check every cell — interior, faces, edges, corners, and the shard seam.
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let idx = k * plane + j * nx + i;
+                    let ix = i > 0 && i < nx - 1;
+                    let iy = j > 0 && j < ny - 1;
+                    let iz = k > 0 && k < nz - 1;
+                    let expected_div = if ix { 2.0 } else { 0.0 }
+                        + if iy { 4.0 } else { 0.0 }
+                        + if iz { 5.0 } else { 0.0 };
+                    let expected_wx = if iz { 1.0 } else { 0.0 };
+                    let expected_wy = if ix { -1.0 } else { 0.0 };
+                    let expected_wz = if iy { -3.0 } else { 0.0 };
+                    assert!(
+                        (divergence[idx] - expected_div).abs() < 1e-12,
+                        "div mismatch at ({i},{j},{k}) idx={idx}"
+                    );
+                    assert!(
+                        (vorticity[idx].x - expected_wx).abs() < 1e-12
+                            && (vorticity[idx].y - expected_wy).abs() < 1e-12
+                            && (vorticity[idx].z - expected_wz).abs() < 1e-12,
+                        "vorticity mismatch at ({i},{j},{k}) idx={idx}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_and_singleton_grids_return_without_division_by_zero() {
+        let empty = velocity_field((0, 5, 5), |_, _, _| Vector3::zeros());
+        assert!(FlowOperations::divergence(&empty).is_empty());
+        assert!(FlowOperations::vorticity(&empty).is_empty());
+
+        let single = velocity_field((1, 1, 1), |_, _, _| Vector3::new(1.0, 2.0, 3.0));
+        assert_eq!(FlowOperations::divergence(&single), vec![0.0]);
+        assert_eq!(FlowOperations::vorticity(&single), vec![Vector3::zeros()]);
+        assert_eq!(FlowOperations::enstrophy(&single), vec![0.0]);
+        assert!(FlowOperations::enstrophy(&empty).is_empty());
+    }
+
+    #[test]
+    fn fused_enstrophy_matches_half_vorticity_norm_squared() {
+        let (nx, ny, nz) = (17, 17, 17);
+        let velocity = velocity_field((nx, ny, nz), |i, j, k| {
+            Vector3::new(
+                2.0 * i as f64 + 3.0 * j as f64,
+                4.0 * j as f64 - k as f64,
+                5.0 * k as f64 + i as f64,
+            )
+        });
+
+        let vorticity = FlowOperations::vorticity(&velocity);
+        let enstrophy = FlowOperations::enstrophy(&velocity);
+        assert_eq!(enstrophy.len(), vorticity.len());
+        for (idx, (e, w)) in enstrophy.iter().zip(vorticity.iter()).enumerate() {
+            let expected = 0.5 * w.norm_squared();
+            assert!(
+                (e - expected).abs() < 1e-12,
+                "enstrophy mismatch at idx={idx}: got {e}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "velocity field buffer has 2 elements, expected at least 8")]
+    fn vorticity_panics_on_short_velocity_buffer() {
+        let velocity = VelocityField {
+            components: vec![Vector3::<f64>::zeros(); 2],
+            dimensions: (2, 2, 2),
+        };
+        let _ = FlowOperations::vorticity(&velocity);
+    }
+
+    #[test]
+    #[should_panic(expected = "velocity field buffer has 2 elements, expected at least 8")]
+    fn divergence_panics_on_short_velocity_buffer() {
+        let velocity = VelocityField {
+            components: vec![Vector3::<f64>::zeros(); 2],
+            dimensions: (2, 2, 2),
+        };
+        let _ = FlowOperations::divergence(&velocity);
+    }
+
+    #[test]
+    #[should_panic(expected = "velocity field buffer has 2 elements, expected at least 8")]
+    fn enstrophy_panics_on_short_velocity_buffer() {
+        let velocity = VelocityField {
+            components: vec![Vector3::<f64>::zeros(); 2],
+            dimensions: (2, 2, 2),
+        };
+        let _ = FlowOperations::enstrophy(&velocity);
+    }
+
+    #[test]
+    #[should_panic(expected = "velocity field plane size overflow")]
+    fn dimension_plane_overflow_panics_even_with_zero_nz() {
+        let velocity = VelocityField {
+            components: Vec::<Vector3<f64>>::new(),
+            dimensions: (usize::MAX, 2, 0),
+        };
+        let _ = FlowOperations::vorticity(&velocity);
+    }
+
+    #[test]
+    #[should_panic(expected = "velocity field cell count overflow")]
+    fn dimension_len_overflow_panics() {
+        let velocity = VelocityField {
+            components: Vec::<Vector3<f64>>::new(),
+            dimensions: (usize::MAX, 1, 2),
+        };
+        let _ = FlowOperations::divergence(&velocity);
+    }
+
+    #[test]
+    fn branded_fill_grid_unwinds_cleanly_on_closure_panic() {
+        let velocity = velocity_field((17, 17, 17), |_, _, _| Vector3::zeros());
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            super::branded_fill_grid(&velocity, |idx, _, _, _, _, _, _, _| -> f64 {
+                assert!(idx != 4097, "boom inside second shard");
+                idx as f64
+            })
+        }));
+        assert!(res.is_err());
     }
 }

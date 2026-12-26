@@ -251,6 +251,7 @@ impl<T: CfdScalar + Copy + FloatElement> MomentumSolver<T> {
                     .take()
                     .unwrap_or_else(|| SparseMatrixBuilder::new(n, n)),
             };
+            builder.reset(n, n);
             let mut rhs = Array1::from_elem([n], scalar::zero::<T>());
             let mask_data = fields.mask.data.as_slice();
             let ap_data = coeffs.ap.data.as_slice();
@@ -327,15 +328,16 @@ impl<T: CfdScalar + Copy + FloatElement> MomentumSolver<T> {
                 &self.grid,
             )?;
 
+            let matrix_result = builder.build_reuse();
             match component {
                 MomentumComponent::U => {
-                    self.matrix_u = Some(builder.build()?);
-                    self.matrix_builder_u = Some(SparseMatrixBuilder::new(n, n));
+                    self.matrix_builder_u = Some(builder);
+                    self.matrix_u = Some(matrix_result?);
                     self.rhs_u = Some(rhs);
                 }
                 MomentumComponent::V => {
-                    self.matrix_v = Some(builder.build()?);
-                    self.matrix_builder_v = Some(SparseMatrixBuilder::new(n, n));
+                    self.matrix_builder_v = Some(builder);
+                    self.matrix_v = Some(matrix_result?);
                     self.rhs_v = Some(rhs);
                 }
             }

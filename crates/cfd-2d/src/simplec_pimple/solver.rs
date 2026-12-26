@@ -54,6 +54,30 @@ struct SolidPressureLayers<T> {
     updates: Vec<((usize, usize), T)>,
 }
 
+pub(super) struct SimplecPimpleCache<T: CfdScalar + Copy> {
+    pub(super) u_face: Option<crate::grid::array2d::Array2D<T>>,
+    pub(super) v_face: Option<crate::grid::array2d::Array2D<T>>,
+    pub(super) d_x: Option<crate::grid::array2d::Array2D<T>>,
+    pub(super) d_y: Option<crate::grid::array2d::Array2D<T>>,
+    pub(super) vel_field: Option<crate::fields::Field2D<Vector2<T>>>,
+    pub(super) cons_vel: Option<crate::grid::array2d::Array2D<Vector2<T>>>,
+    solid_pressure_layers: Option<SolidPressureLayers<T>>,
+}
+
+impl<T: CfdScalar + Copy> SimplecPimpleCache<T> {
+    fn new() -> Self {
+        Self {
+            u_face: None,
+            v_face: None,
+            d_x: None,
+            d_y: None,
+            vel_field: None,
+            cons_vel: None,
+            solid_pressure_layers: None,
+        }
+    }
+}
+
 /// SIMPLEC/PIMPLE pressure-velocity coupling solver
 ///
 /// This solver extends the basic SIMPLE algorithm with:
@@ -70,14 +94,7 @@ pub struct SimplecPimpleSolver<T: CfdScalar + Copy> {
     pub(super) u_corrected_workspace: Array2D<Vector2<T>>,
     pub(super) p_workspace: Array2D<T>,
     pub(super) p_correction_workspace: Array2D<T>,
-    pub(super) _u_face_cache: std::cell::RefCell<Option<crate::grid::array2d::Array2D<T>>>,
-    pub(super) _v_face_cache: std::cell::RefCell<Option<crate::grid::array2d::Array2D<T>>>,
-    pub(super) _d_x_cache: std::cell::RefCell<Option<crate::grid::array2d::Array2D<T>>>,
-    pub(super) _d_y_cache: std::cell::RefCell<Option<crate::grid::array2d::Array2D<T>>>,
-    pub(super) _vel_field_cache: std::cell::RefCell<Option<crate::fields::Field2D<Vector2<T>>>>,
-    pub(super) _cons_vel_cache:
-        std::cell::RefCell<Option<crate::grid::array2d::Array2D<Vector2<T>>>>,
-    _solid_pressure_layers: std::cell::RefCell<Option<SolidPressureLayers<T>>>,
+    pub(super) cache: melinoe::reentrant::GuardedCell<SimplecPimpleCache<T>>,
     /// Steady-state residual of each step of the last `solve_adaptive` march.
     pub(super) residual_history: Vec<T>,
 }
@@ -169,13 +186,7 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
             u_corrected_workspace: Array2D::new(grid_nx, grid_ny, Vector2::zeros()),
             p_workspace: Array2D::new(grid_nx, grid_ny, scalar::zero()),
             p_correction_workspace: Array2D::new(grid_nx, grid_ny, scalar::zero()),
-            _u_face_cache: std::cell::RefCell::new(None),
-            _v_face_cache: std::cell::RefCell::new(None),
-            _d_x_cache: std::cell::RefCell::new(None),
-            _d_y_cache: std::cell::RefCell::new(None),
-            _vel_field_cache: std::cell::RefCell::new(None),
-            _cons_vel_cache: std::cell::RefCell::new(None),
-            _solid_pressure_layers: std::cell::RefCell::new(None),
+            cache: melinoe::reentrant::GuardedCell::new(SimplecPimpleCache::new()),
             residual_history: Vec::new(),
         })
     }
@@ -223,105 +234,110 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
         let ny = self.grid.ny;
 
         let mask = fields.mask.as_slice();
-        let mut layers_cache = self._solid_pressure_layers.borrow_mut();
-        if layers_cache
-            .as_ref()
-            .is_none_or(|cached| cached.mask.as_ref() != mask)
-        {
-            let mut valid = mask.to_vec();
-            let mut queued = vec![false; nx * ny];
-            let mut frontier = Vec::new();
-            for j in 0..ny {
-                for i in 0..nx {
-                    if valid[i * ny + j] {
-                        frontier.push((i, j));
-                    }
-                }
-            }
-
-            let mut layers = Vec::new();
-            // Discover synchronous distance layers once per mask. A layer is
-            // updated from the fluid cells and every earlier layer, matching
-            // the former full-grid sweep exactly.
-            while !frontier.is_empty() {
-                let mut candidates = Vec::new();
-                for &(i, j) in &frontier {
-                    let neighbors = [
-                        (i.checked_sub(1), Some(j)),
-                        (i.checked_add(1).filter(|&next_i| next_i < nx), Some(j)),
-                        (Some(i), j.checked_sub(1)),
-                        (Some(i), j.checked_add(1).filter(|&next_j| next_j < ny)),
-                    ];
-                    for (maybe_i, maybe_j) in neighbors {
-                        let (Some(candidate_i), Some(candidate_j)) = (maybe_i, maybe_j) else {
-                            continue;
-                        };
-                        let candidate_idx = candidate_i * ny + candidate_j;
-                        if !valid[candidate_idx] && !queued[candidate_idx] {
-                            queued[candidate_idx] = true;
-                            candidates.push((candidate_i, candidate_j));
+        self.cache
+            .enter(|cache| {
+                let layers_cache = &mut cache.solid_pressure_layers;
+                if layers_cache
+                    .as_ref()
+                    .is_none_or(|cached| cached.mask.as_ref() != mask)
+                {
+                    let mut valid = mask.to_vec();
+                    let mut queued = vec![false; nx * ny];
+                    let mut frontier = Vec::new();
+                    for j in 0..ny {
+                        for i in 0..nx {
+                            if valid[i * ny + j] {
+                                frontier.push((i, j));
+                            }
                         }
                     }
+
+                    let mut layers = Vec::new();
+                    // Discover synchronous distance layers once per mask. A layer is
+                    // updated from the fluid cells and every earlier layer, matching
+                    // the former full-grid sweep exactly.
+                    while !frontier.is_empty() {
+                        let mut candidates = Vec::new();
+                        for &(i, j) in &frontier {
+                            let neighbors = [
+                                (i.checked_sub(1), Some(j)),
+                                (i.checked_add(1).filter(|&next_i| next_i < nx), Some(j)),
+                                (Some(i), j.checked_sub(1)),
+                                (Some(i), j.checked_add(1).filter(|&next_j| next_j < ny)),
+                            ];
+                            for (maybe_i, maybe_j) in neighbors {
+                                let (Some(candidate_i), Some(candidate_j)) = (maybe_i, maybe_j)
+                                else {
+                                    continue;
+                                };
+                                let candidate_idx = candidate_i * ny + candidate_j;
+                                if !valid[candidate_idx] && !queued[candidate_idx] {
+                                    queued[candidate_idx] = true;
+                                    candidates.push((candidate_i, candidate_j));
+                                }
+                            }
+                        }
+
+                        if candidates.is_empty() {
+                            break;
+                        }
+
+                        candidates.sort_unstable_by_key(|&(i, j)| j * nx + i);
+                        layers.push(candidates.clone().into_boxed_slice());
+                        for &(i, j) in &candidates {
+                            valid[i * ny + j] = true;
+                        }
+                        frontier = candidates;
+                    }
+
+                    *layers_cache = Some(SolidPressureLayers {
+                        mask: mask.to_vec().into_boxed_slice(),
+                        layers: layers.into_boxed_slice(),
+                        valid: mask.to_vec().into_boxed_slice(),
+                        updates: Vec::new(),
+                    });
                 }
 
-                if candidates.is_empty() {
-                    break;
-                }
+                let cached = layers_cache
+                    .as_mut()
+                    .expect("invariant: pressure layers are initialized above");
+                cached.valid.copy_from_slice(mask);
+                for layer in &cached.layers {
+                    cached.updates.clear();
+                    for &(i, j) in layer {
+                        let mut sum: T = scalar::zero();
+                        let mut count = 0;
 
-                candidates.sort_unstable_by_key(|&(i, j)| j * nx + i);
-                layers.push(candidates.clone().into_boxed_slice());
-                for &(i, j) in &candidates {
-                    valid[i * ny + j] = true;
-                }
-                frontier = candidates;
-            }
+                        if i > 0 && cached.valid[(i - 1) * ny + j] {
+                            sum += fields.p.at(i - 1, j);
+                            count += 1;
+                        }
+                        if i < nx - 1 && cached.valid[(i + 1) * ny + j] {
+                            sum += fields.p.at(i + 1, j);
+                            count += 1;
+                        }
+                        if j > 0 && cached.valid[i * ny + j - 1] {
+                            sum += fields.p.at(i, j - 1);
+                            count += 1;
+                        }
+                        if j < ny - 1 && cached.valid[i * ny + j + 1] {
+                            sum += fields.p.at(i, j + 1);
+                            count += 1;
+                        }
 
-            *layers_cache = Some(SolidPressureLayers {
-                mask: mask.to_vec().into_boxed_slice(),
-                layers: layers.into_boxed_slice(),
-                valid: mask.to_vec().into_boxed_slice(),
-                updates: Vec::new(),
-            });
-        }
+                        if count > 0 {
+                            cached
+                                .updates
+                                .push(((i, j), sum / scalar::from_usize(count)));
+                        }
+                    }
 
-        let cached = layers_cache
-            .as_mut()
-            .expect("invariant: pressure layers are initialized above");
-        cached.valid.copy_from_slice(mask);
-        for layer in &cached.layers {
-            cached.updates.clear();
-            for &(i, j) in layer {
-                let mut sum: T = scalar::zero();
-                let mut count = 0;
-
-                if i > 0 && cached.valid[(i - 1) * ny + j] {
-                    sum += fields.p.at(i - 1, j);
-                    count += 1;
+                    for &((i, j), value) in &cached.updates {
+                        fields.p.set(i, j, value);
+                        cached.valid[i * ny + j] = true;
+                    }
                 }
-                if i < nx - 1 && cached.valid[(i + 1) * ny + j] {
-                    sum += fields.p.at(i + 1, j);
-                    count += 1;
-                }
-                if j > 0 && cached.valid[i * ny + j - 1] {
-                    sum += fields.p.at(i, j - 1);
-                    count += 1;
-                }
-                if j < ny - 1 && cached.valid[i * ny + j + 1] {
-                    sum += fields.p.at(i, j + 1);
-                    count += 1;
-                }
-
-                if count > 0 {
-                    cached
-                        .updates
-                        .push(((i, j), sum / scalar::from_usize(count)));
-                }
-            }
-
-            for &((i, j), value) in &cached.updates {
-                fields.p.set(i, j, value);
-                cached.valid[i * ny + j] = true;
-            }
-        }
+            })
+            .expect("SimplecPimpleSolver cache must not be re-entered");
     }
 }

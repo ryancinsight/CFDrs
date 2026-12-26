@@ -27,6 +27,51 @@ use eunomia::FloatElement;
 use leto::{Array1, geometry::Vector2};
 use std::fmt::Debug;
 
+/// Reusable workspaces and cached linear-operator state for
+/// [`PressureCorrectionSolver`], gated by a single panic-safe
+/// [`melinoe::GuardedCell`].
+pub(super) struct PressureSolverCache<T: CfdScalar + Copy> {
+    pub(super) amg_preconditioner: Option<AlgebraicMultigrid<T>>,
+    pub(super) amg_matrix_values: Option<Vec<T>>,
+    pub(super) laplacian: Option<cfd_math::sparse::SparseMatrix<T>>,
+    pub(super) rhs: Option<Array1<T>>,
+    pub(super) solution: Option<Array1<T>>,
+    pub(super) matrix_builder: Option<SparseMatrixBuilder<T>>,
+    pub(super) face_matrix_mask: Option<Vec<bool>>,
+    pub(super) face_matrix_dirichlet: Option<[bool; 4]>,
+}
+
+impl<T: CfdScalar + Copy> Default for PressureSolverCache<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: CfdScalar + Copy> PressureSolverCache<T> {
+    pub(super) const fn new() -> Self {
+        Self {
+            amg_preconditioner: None,
+            amg_matrix_values: None,
+            laplacian: None,
+            rhs: None,
+            solution: None,
+            matrix_builder: None,
+            face_matrix_mask: None,
+            face_matrix_dirichlet: None,
+        }
+    }
+
+    pub(super) fn reset_matrix_builder_mut(
+        slot: &mut Option<SparseMatrixBuilder<T>>,
+        rows: usize,
+        cols: usize,
+    ) -> &mut SparseMatrixBuilder<T> {
+        let builder = slot.get_or_insert_with(|| SparseMatrixBuilder::new(rows, cols));
+        builder.reset(rows, cols);
+        builder
+    }
+}
+
 /// Pressure correction solver supporting multiple linear solver backends
 pub struct PressureCorrectionSolver<T: CfdScalar + Copy> {
     pub(super) grid: StructuredGrid2D<T>,
@@ -37,15 +82,7 @@ pub struct PressureCorrectionSolver<T: CfdScalar + Copy> {
     /// the three stored solver objects collapse to the configuration they all
     /// carried; `solver_type` still selects the recurrence.
     pub(super) linear_solver_config: IterativeSolverConfig<T>,
-    pub(super) _amg_preconditioner: std::cell::RefCell<Option<AlgebraicMultigrid<T>>>,
-    pub(super) _amg_matrix_values: std::cell::RefCell<Option<Vec<T>>>,
-    pub(super) _laplacian_cache: std::cell::RefCell<Option<cfd_math::sparse::SparseMatrix<T>>>,
-    pub(super) _rhs_cache: std::cell::RefCell<Option<Array1<T>>>,
-    pub(super) _solution_cache: std::cell::RefCell<Option<Array1<T>>>,
-    pub(super) _p_correction_cache: std::cell::RefCell<Option<Array2D<T>>>,
-    pub(super) _matrix_builder_cache: std::cell::RefCell<Option<SparseMatrixBuilder<T>>>,
-    pub(super) _face_matrix_mask: std::cell::RefCell<Option<Vec<bool>>>,
-    pub(super) _face_matrix_dirichlet: std::cell::RefCell<Option<[bool; 4]>>,
+    pub(super) cache: melinoe::GuardedCell<PressureSolverCache<T>>,
 }
 
 impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
@@ -68,15 +105,7 @@ impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
             grid,
             solver_type,
             linear_solver_config,
-            _amg_preconditioner: std::cell::RefCell::new(None),
-            _amg_matrix_values: std::cell::RefCell::new(None),
-            _laplacian_cache: std::cell::RefCell::new(None),
-            _rhs_cache: std::cell::RefCell::new(None),
-            _solution_cache: std::cell::RefCell::new(None),
-            _p_correction_cache: std::cell::RefCell::new(None),
-            _matrix_builder_cache: std::cell::RefCell::new(None),
-            _face_matrix_mask: std::cell::RefCell::new(None),
-            _face_matrix_dirichlet: std::cell::RefCell::new(None),
+            cache: melinoe::GuardedCell::new(PressureSolverCache::new()),
         })
     }
 

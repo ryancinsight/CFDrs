@@ -43,6 +43,8 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
     /// Dispatch a linear solve to the configured solver backend
     pub(super) fn dispatch_solve(
         &self,
+        amg_cache: &mut Option<AlgebraicMultigrid<T>>,
+        amg_matrix_values: &mut Option<Vec<T>>,
         matrix: &cfd_math::sparse::SparseMatrix<T>,
         rhs: &Array1<T>,
         solution: &mut Array1<T>,
@@ -53,11 +55,8 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
         // Re-computing algebraic multigrid transfer operators (R, P) takes O(N) but with a large constant.
         // For pressure Poisson equations on fixed grid topologies, the non-zero pattern remains invariant
         // while coefficients change slowly. We exactly recompute A_c = R A_f P without graph re-coarsening.
-        let mut amg_cache = self._amg_preconditioner.borrow_mut();
         let matrix_values_unchanged = amg_cache.is_some()
-            && self
-                ._amg_matrix_values
-                .borrow()
+            && amg_matrix_values
                 .as_deref()
                 .is_some_and(|cached| cached == matrix.values());
         let amg_setup_allowed = matrix.nrows() < AMG_SETUP_MATRIX_SIZE_LIMIT;
@@ -87,7 +86,7 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
                     })?;
             }
             if amg_cache.is_some() {
-                *self._amg_matrix_values.borrow_mut() = Some(matrix.values().to_vec());
+                *amg_matrix_values = Some(matrix.values().to_vec());
             }
         }
 
@@ -248,154 +247,158 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
             }
         };
 
-        let mut rhs = self
-            ._rhs_cache
-            .borrow_mut()
-            .take()
-            .filter(|vector| vector.shape()[0] == system_size)
-            .unwrap_or_else(|| Array1::from_elem([system_size], scalar::zero::<T>()));
-        rhs.fill(scalar::zero::<T>());
+        self.cache
+            .enter(|cache| -> cfd_core::error::Result<()> {
+                let rhs = match &mut cache.rhs {
+                    Some(vector) if vector.shape()[0] == system_size => vector,
+                    slot => slot.insert(Array1::from_elem([system_size], scalar::zero::<T>())),
+                };
+                rhs.fill(scalar::zero::<T>());
 
-        let coeff = rho / dt;
+                let coeff = rho / dt;
 
-        let two =
-            <T as FloatElement>::from_f64(cfd_core::physics::constants::mathematical::numeric::TWO);
+                let two = <T as FloatElement>::from_f64(
+                    cfd_core::physics::constants::mathematical::numeric::TWO,
+                );
 
-        let mask = fields.mask.as_slice();
-        let matrix_cache_valid = self._laplacian_cache.borrow().as_ref().is_some_and(|_| {
-            self._face_matrix_mask
-                .borrow()
-                .as_deref()
-                .is_some_and(|cached| cached == mask)
-                && self
-                    ._face_matrix_dirichlet
-                    .borrow()
-                    .is_some_and(|cached| cached == dirichlet_sides)
-        });
+                let mask = fields.mask.as_slice();
+                let matrix_cache_valid = cache.laplacian.is_some()
+                    && cache
+                        .face_matrix_mask
+                        .as_deref()
+                        .is_some_and(|cached| cached == mask)
+                    && cache
+                        .face_matrix_dirichlet
+                        .is_some_and(|cached| cached == dirichlet_sides);
 
-        if !matrix_cache_valid {
-            let mut builder = self.take_matrix_builder(system_size, system_size);
-            let dx2_inv = scalar::one::<T>() / (dx * dx);
-            let dy2_inv = scalar::one::<T>() / (dy * dy);
+                if !matrix_cache_valid {
+                    let builder = super::pressure::PressureSolverCache::reset_matrix_builder_mut(
+                        &mut cache.matrix_builder,
+                        system_size,
+                        system_size,
+                    );
+                    let dx2_inv = scalar::one::<T>() / (dx * dx);
+                    let dy2_inv = scalar::one::<T>() / (dy * dy);
 
-            for i in 1..nx - 1 {
-                for j in 1..ny - 1 {
-                    let idx = (i - 1) * (ny - 2) + (j - 1);
-                    if Some(idx) == reference_idx {
-                        continue;
-                    }
-                    let row_idx = map_index(idx).expect("row index must exist");
+                    for i in 1..nx - 1 {
+                        for j in 1..ny - 1 {
+                            let idx = (i - 1) * (ny - 2) + (j - 1);
+                            if Some(idx) == reference_idx {
+                                continue;
+                            }
+                            let row_idx = map_index(idx).expect("row index must exist");
 
-                    if !fields.mask.at(i, j) {
-                        builder.add_entry(row_idx, row_idx, scalar::one::<T>())?;
-                        continue;
-                    }
+                            if !fields.mask.at(i, j) {
+                                builder.add_entry(row_idx, row_idx, scalar::one::<T>())?;
+                                continue;
+                            }
 
-                    let mut ap = scalar::zero::<T>();
+                            let mut ap = scalar::zero::<T>();
 
-                    // West neighbour
-                    if i > 1 && fields.mask.at(i - 1, j) {
-                        ap += dx2_inv;
-                        let ni = idx - (ny - 2);
-                        if let Some(ci) = map_index(ni) {
-                            builder.add_entry(row_idx, ci, -dx2_inv)?;
+                            // West neighbour
+                            if i > 1 && fields.mask.at(i - 1, j) {
+                                ap += dx2_inv;
+                                let ni = idx - (ny - 2);
+                                if let Some(ci) = map_index(ni) {
+                                    builder.add_entry(row_idx, ci, -dx2_inv)?;
+                                }
+                            } else if i == 1 && dirichlet_sides[0] {
+                                ap += dx2_inv;
+                            }
+                            // East neighbour
+                            if i < nx - 2 && fields.mask.at(i + 1, j) {
+                                ap += dx2_inv;
+                                let ni = idx + (ny - 2);
+                                if let Some(ci) = map_index(ni) {
+                                    builder.add_entry(row_idx, ci, -dx2_inv)?;
+                                }
+                            } else if i == nx - 2 && dirichlet_sides[1] {
+                                ap += dx2_inv;
+                            }
+                            // South neighbour
+                            if j > 1 && fields.mask.at(i, j - 1) {
+                                ap += dy2_inv;
+                                let ni = idx - 1;
+                                if let Some(ci) = map_index(ni) {
+                                    builder.add_entry(row_idx, ci, -dy2_inv)?;
+                                }
+                            } else if j == 1 && dirichlet_sides[2] {
+                                ap += dy2_inv;
+                            }
+                            // North neighbour
+                            if j < ny - 2 && fields.mask.at(i, j + 1) {
+                                ap += dy2_inv;
+                                let ni = idx + 1;
+                                if let Some(ci) = map_index(ni) {
+                                    builder.add_entry(row_idx, ci, -dy2_inv)?;
+                                }
+                            } else if j == ny - 2 && dirichlet_sides[3] {
+                                ap += dy2_inv;
+                            }
+
+                            builder.add_entry(row_idx, row_idx, ap)?;
                         }
-                    } else if i == 1 && dirichlet_sides[0] {
-                        ap += dx2_inv;
-                    }
-                    // East neighbour
-                    if i < nx - 2 && fields.mask.at(i + 1, j) {
-                        ap += dx2_inv;
-                        let ni = idx + (ny - 2);
-                        if let Some(ci) = map_index(ni) {
-                            builder.add_entry(row_idx, ci, -dx2_inv)?;
-                        }
-                    } else if i == nx - 2 && dirichlet_sides[1] {
-                        ap += dx2_inv;
-                    }
-                    // South neighbour
-                    if j > 1 && fields.mask.at(i, j - 1) {
-                        ap += dy2_inv;
-                        let ni = idx - 1;
-                        if let Some(ci) = map_index(ni) {
-                            builder.add_entry(row_idx, ci, -dy2_inv)?;
-                        }
-                    } else if j == 1 && dirichlet_sides[2] {
-                        ap += dy2_inv;
-                    }
-                    // North neighbour
-                    if j < ny - 2 && fields.mask.at(i, j + 1) {
-                        ap += dy2_inv;
-                        let ni = idx + 1;
-                        if let Some(ci) = map_index(ni) {
-                            builder.add_entry(row_idx, ci, -dy2_inv)?;
-                        }
-                    } else if j == ny - 2 && dirichlet_sides[3] {
-                        ap += dy2_inv;
                     }
 
-                    builder.add_entry(row_idx, row_idx, ap)?;
+                    let matrix = builder.build_reuse()?;
+                    cache.laplacian = Some(matrix);
+                    cache.face_matrix_mask = Some(mask.to_vec());
+                    cache.face_matrix_dirichlet = Some(dirichlet_sides);
                 }
-            }
 
-            let matrix = builder.build()?;
-            self.reset_matrix_builder_cache(system_size, system_size);
-            *self._laplacian_cache.borrow_mut() = Some(matrix.clone());
-            *self._face_matrix_mask.borrow_mut() = Some(mask.to_vec());
-            *self._face_matrix_dirichlet.borrow_mut() = Some(dirichlet_sides);
-        }
-
-        for i in 1..nx - 1 {
-            for j in 1..ny - 1 {
-                let idx = (i - 1) * (ny - 2) + (j - 1);
-                if Some(idx) == reference_idx || !fields.mask.at(i, j) {
-                    continue;
+                for i in 1..nx - 1 {
+                    for j in 1..ny - 1 {
+                        let idx = (i - 1) * (ny - 2) + (j - 1);
+                        if Some(idx) == reference_idx || !fields.mask.at(i, j) {
+                            continue;
+                        }
+                        let row_idx = map_index(idx).expect("row index must exist");
+                        let div_u = (fields.u.at(i + 1, j) - fields.u.at(i - 1, j)) / (two * dx)
+                            + (fields.v.at(i, j + 1) - fields.v.at(i, j - 1)) / (two * dy);
+                        rhs[row_idx] = -coeff * div_u;
+                    }
                 }
-                let row_idx = map_index(idx).expect("row index must exist");
-                let div_u = (fields.u.at(i + 1, j) - fields.u.at(i - 1, j)) / (two * dx)
-                    + (fields.v.at(i, j + 1) - fields.v.at(i, j - 1)) / (two * dy);
-                rhs[row_idx] = -coeff * div_u;
-            }
-        }
 
-        let rhs_norm =
-            norm_l2(&rhs.view()).expect("invariant: pressure RHS Leto vector has a valid layout");
-        tracing::debug!(
-            cached = matrix_cache_valid,
-            system_size,
-            rhs_norm = ?rhs_norm,
-            "Pressure Solve"
-        );
-        let mut p_correction_vec = self
-            ._solution_cache
-            .borrow_mut()
-            .take()
-            .filter(|vector| vector.shape()[0] == system_size)
-            .unwrap_or_else(|| Array1::from_elem([system_size], scalar::zero::<T>()));
-        p_correction_vec.fill(scalar::zero::<T>());
-        {
-            // The topology is immutable after the first assembly. Borrowing it
-            // in place avoids cloning every pressure matrix on the hot path;
-            // the prior clone copied all sparse values for every SIMPLE
-            // correction even though only the right-hand side changes.
-            let matrix_cache = self._laplacian_cache.borrow();
-            let matrix = matrix_cache
-                .as_ref()
-                .expect("invariant: pressure matrix is cached after assembly");
-            self.dispatch_solve(matrix, &rhs, &mut p_correction_vec)?;
+                let rhs_norm = norm_l2(&rhs.view())
+                    .expect("invariant: pressure RHS Leto vector has a valid layout");
+                tracing::debug!(
+                    cached = matrix_cache_valid,
+                    system_size,
+                    rhs_norm = ?rhs_norm,
+                    "Pressure Solve"
+                );
+                let p_correction_vec = match &mut cache.solution {
+                    Some(vector) if vector.shape()[0] == system_size => vector,
+                    slot => slot.insert(Array1::from_elem([system_size], scalar::zero::<T>())),
+                };
+                p_correction_vec.fill(scalar::zero::<T>());
+                let matrix = cache
+                    .laplacian
+                    .as_ref()
+                    .expect("invariant: pressure matrix is cached after assembly");
+                self.dispatch_solve(
+                    &mut cache.amg_preconditioner,
+                    &mut cache.amg_matrix_values,
+                    matrix,
+                    rhs,
+                    p_correction_vec,
+                )?;
 
-            self.scatter_correction(
-                &p_correction_vec,
-                reference_idx,
-                &map_index,
-                boundary_conditions,
-                output_correction,
-            )?;
-        }
+                self.scatter_correction(
+                    p_correction_vec,
+                    reference_idx,
+                    &map_index,
+                    boundary_conditions,
+                    output_correction,
+                )?;
 
-        *self._rhs_cache.borrow_mut() = Some(rhs);
-        *self._solution_cache.borrow_mut() = Some(p_correction_vec);
-
-        Ok(())
+                Ok(())
+            })
+            .map_err(|_| {
+                cfd_core::error::Error::InvalidConfiguration(
+                    "re-entrant pressure solver access".to_string(),
+                )
+            })
+            .and_then(|res| res)
     }
 }

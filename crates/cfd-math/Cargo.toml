@@ -19,6 +19,7 @@ eunomia.workspace = true
 leto.workspace = true
 leto-ops.workspace = true
 moirai.workspace = true
+melinoe.workspace = true
 hermes-simd.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
