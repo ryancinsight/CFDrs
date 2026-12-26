@@ -7,7 +7,7 @@ use crate::grid::array2d::Array2D;
 use crate::physics::momentum::validate_boundary_consistency;
 use crate::scalar;
 use cfd_core::CfdScalar;
-use cfd_math::sparse::{SparseMatrix, SparseMatrixBuilder};
+use cfd_math::sparse::SparseMatrix;
 use eunomia::{FloatElement, NumericElement};
 use leto::Array1;
 use leto_ops::norm_l2;
@@ -198,155 +198,161 @@ impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
             (n - 1, Some(ref_idx))
         };
 
-        let mut rhs = self
-            ._rhs_cache
-            .borrow_mut()
-            .take()
-            .filter(|vector| vector.shape()[0] == system_size)
-            .unwrap_or_else(|| Array1::from_elem([system_size], scalar::zero::<T>()));
-        rhs.fill(scalar::zero::<T>());
+        self.cache
+            .enter(|cache| -> cfd_core::error::Result<()> {
+                let rhs = match &mut cache.rhs {
+                    Some(vector) if vector.shape()[0] == system_size => vector,
+                    slot => slot.insert(Array1::from_elem([system_size], scalar::zero::<T>())),
+                };
+                rhs.fill(scalar::zero::<T>());
 
-        let dx2_inv = scalar::one::<T>() / (dx * dx);
-        let dy2_inv = scalar::one::<T>() / (dy * dy);
+                let dx2_inv = scalar::one::<T>() / (dx * dx);
+                let dy2_inv = scalar::one::<T>() / (dy * dy);
 
-        let mut max_residual = scalar::zero::<T>();
+                let mut max_residual = scalar::zero::<T>();
 
-        for i in 1..nx - 1 {
-            for j in 1..ny - 1 {
-                let idx = (i - 1) * (ny - 2) + (j - 1);
-                if Some(idx) == reference_idx {
-                    continue;
-                }
-                let row_idx = map_pressure_index(idx, reference_idx)
-                    .expect("invariant: non-reference pressure row has a system index");
-
-                if fields.mask.at(i, j) {
-                    let div_u = (u_face[(i, j)] - u_face[(i - 1, j)]) / dx
-                        + (v_face[(i, j)] - v_face[(i, j - 1)]) / dy;
-                    rhs[row_idx] = -div_u;
-
-                    let abs_rhs = NumericElement::abs(rhs[row_idx]);
-                    if abs_rhs > max_residual {
-                        max_residual = abs_rhs;
-                    }
-                }
-            }
-        }
-
-        tracing::debug!(
-            "Pressure Solve (faces): n={n}, rhs_norm={:?}, max_residual={max_residual:?}",
-            norm_l2(&rhs.view())
-                .expect("invariant: face-pressure RHS Leto vector has a valid layout")
-        );
-
-        let mask_matches = self
-            ._face_matrix_mask
-            .borrow()
-            .as_deref()
-            .is_some_and(|mask| mask == fields.mask.as_slice());
-        let boundary_matches = self
-            ._face_matrix_dirichlet
-            .borrow()
-            .as_ref()
-            .is_some_and(|cached| *cached == dirichlet);
-        let mut matrix = if mask_matches && boundary_matches {
-            self._laplacian_cache.borrow_mut().take().ok_or_else(|| {
-                cfd_core::error::Error::InvalidConfiguration(
-                    "face-pressure matrix metadata has no cached matrix".to_string(),
-                )
-            })?
-        } else {
-            let mut builder = self.take_matrix_builder(system_size, system_size);
-            for i in 1..nx - 1 {
-                for j in 1..ny - 1 {
-                    let idx = (i - 1) * (ny - 2) + (j - 1);
-                    if Some(idx) == reference_idx {
-                        continue;
-                    }
-                    let row_idx = map_pressure_index(idx, reference_idx)
-                        .expect("invariant: non-reference pressure row has a system index");
-                    let row = face_pressure_row(
-                        i,
-                        j,
-                        idx,
-                        nx,
-                        ny,
-                        dx2_inv,
-                        dy2_inv,
-                        d_x,
-                        d_y,
-                        &fields.mask,
-                        dirichlet,
-                        reference_idx,
-                    );
-                    if row.fluid {
-                        for (column, value) in row.neighbors.iter().flatten().copied() {
-                            builder.add_entry(row_idx, column, value)?;
+                for i in 1..nx - 1 {
+                    for j in 1..ny - 1 {
+                        let idx = (i - 1) * (ny - 2) + (j - 1);
+                        if Some(idx) == reference_idx {
+                            continue;
                         }
-                        builder.add_entry(row_idx, row_idx, row.diagonal)?;
-                    } else {
-                        builder.add_entry(row_idx, row_idx, row.diagonal)?;
+                        let row_idx = map_pressure_index(idx, reference_idx)
+                            .expect("invariant: non-reference pressure row has a system index");
+
+                        if fields.mask.at(i, j) {
+                            let div_u = (u_face[(i, j)] - u_face[(i - 1, j)]) / dx
+                                + (v_face[(i, j)] - v_face[(i, j - 1)]) / dy;
+                            rhs[row_idx] = -div_u;
+
+                            let abs_rhs = NumericElement::abs(rhs[row_idx]);
+                            if abs_rhs > max_residual {
+                                max_residual = abs_rhs;
+                            }
+                        }
                     }
                 }
-            }
-            self.reset_matrix_builder_cache(system_size, system_size);
-            let matrix = builder.build()?;
-            *self._face_matrix_mask.borrow_mut() = Some(fields.mask.as_slice().to_vec());
-            *self._face_matrix_dirichlet.borrow_mut() = Some(dirichlet);
-            matrix
-        };
 
-        if mask_matches && boundary_matches {
-            for i in 1..nx - 1 {
-                for j in 1..ny - 1 {
-                    let idx = (i - 1) * (ny - 2) + (j - 1);
-                    if Some(idx) == reference_idx {
-                        continue;
+                tracing::debug!(
+                    "Pressure Solve (faces): n={n}, rhs_norm={:?}, max_residual={max_residual:?}",
+                    norm_l2(&rhs.view())
+                        .expect("invariant: face-pressure RHS Leto vector has a valid layout")
+                );
+
+                let mask_matches = cache
+                    .face_matrix_mask
+                    .as_deref()
+                    .is_some_and(|mask| mask == fields.mask.as_slice());
+                let boundary_matches = cache
+                    .face_matrix_dirichlet
+                    .as_ref()
+                    .is_some_and(|cached| *cached == dirichlet);
+                let matrix = if mask_matches && boundary_matches {
+                    let matrix = cache.laplacian.as_mut().ok_or_else(|| {
+                        cfd_core::error::Error::InvalidConfiguration(
+                            "face-pressure matrix metadata has no cached matrix".to_string(),
+                        )
+                    })?;
+                    for i in 1..nx - 1 {
+                        for j in 1..ny - 1 {
+                            let idx = (i - 1) * (ny - 2) + (j - 1);
+                            if Some(idx) == reference_idx {
+                                continue;
+                            }
+                            let row_idx = map_pressure_index(idx, reference_idx)
+                                .expect("invariant: non-reference pressure row has a system index");
+                            let row = face_pressure_row(
+                                i,
+                                j,
+                                idx,
+                                nx,
+                                ny,
+                                dx2_inv,
+                                dy2_inv,
+                                d_x,
+                                d_y,
+                                &fields.mask,
+                                dirichlet,
+                                reference_idx,
+                            );
+                            set_face_matrix_row(matrix, row_idx, &row)?;
+                        }
                     }
-                    let row_idx = map_pressure_index(idx, reference_idx)
-                        .expect("invariant: non-reference pressure row has a system index");
-                    let row = face_pressure_row(
-                        i,
-                        j,
-                        idx,
-                        nx,
-                        ny,
-                        dx2_inv,
-                        dy2_inv,
-                        d_x,
-                        d_y,
-                        &fields.mask,
-                        dirichlet,
-                        reference_idx,
+                    matrix
+                } else {
+                    let builder = super::pressure::PressureSolverCache::reset_matrix_builder_mut(
+                        &mut cache.matrix_builder,
+                        system_size,
+                        system_size,
                     );
-                    set_face_matrix_row(&mut matrix, row_idx, &row)?;
-                }
-            }
-        }
+                    for i in 1..nx - 1 {
+                        for j in 1..ny - 1 {
+                            let idx = (i - 1) * (ny - 2) + (j - 1);
+                            if Some(idx) == reference_idx {
+                                continue;
+                            }
+                            let row_idx = map_pressure_index(idx, reference_idx)
+                                .expect("invariant: non-reference pressure row has a system index");
+                            let row = face_pressure_row(
+                                i,
+                                j,
+                                idx,
+                                nx,
+                                ny,
+                                dx2_inv,
+                                dy2_inv,
+                                d_x,
+                                d_y,
+                                &fields.mask,
+                                dirichlet,
+                                reference_idx,
+                            );
+                            if row.fluid {
+                                for (column, value) in row.neighbors.iter().flatten().copied() {
+                                    builder.add_entry(row_idx, column, value)?;
+                                }
+                                builder.add_entry(row_idx, row_idx, row.diagonal)?;
+                            } else {
+                                builder.add_entry(row_idx, row_idx, row.diagonal)?;
+                            }
+                        }
+                    }
+                    let matrix = builder.build_reuse()?;
+                    cache.face_matrix_mask = Some(fields.mask.as_slice().to_vec());
+                    cache.face_matrix_dirichlet = Some(dirichlet);
+                    cache.laplacian.insert(matrix)
+                };
 
-        let mut p_correction_vec = self
-            ._solution_cache
-            .borrow_mut()
-            .take()
-            .filter(|vector| vector.shape()[0] == matrix.nrows())
-            .unwrap_or_else(|| Array1::from_elem([matrix.nrows()], scalar::zero::<T>()));
-        p_correction_vec.fill(scalar::zero::<T>());
-        let solve_result = self.dispatch_solve(&matrix, &rhs, &mut p_correction_vec);
-        *self._laplacian_cache.borrow_mut() = Some(matrix);
-        solve_result?;
+                let nrows = matrix.nrows();
+                let p_correction_vec = match &mut cache.solution {
+                    Some(vector) if vector.shape()[0] == nrows => vector,
+                    slot => slot.insert(Array1::from_elem([nrows], scalar::zero::<T>())),
+                };
+                p_correction_vec.fill(scalar::zero::<T>());
+                self.dispatch_solve(
+                    &mut cache.amg_preconditioner,
+                    &mut cache.amg_matrix_values,
+                    matrix,
+                    rhs,
+                    p_correction_vec,
+                )?;
 
-        self.scatter_correction(
-            &p_correction_vec,
-            reference_idx,
-            &|idx| map_pressure_index(idx, reference_idx),
-            Some(boundary_conditions),
-            output_correction,
-        )?;
+                self.scatter_correction(
+                    p_correction_vec,
+                    reference_idx,
+                    &|idx| map_pressure_index(idx, reference_idx),
+                    Some(boundary_conditions),
+                    output_correction,
+                )?;
 
-        *self._rhs_cache.borrow_mut() = Some(rhs);
-        *self._solution_cache.borrow_mut() = Some(p_correction_vec);
-
-        Ok(())
+                Ok(())
+            })
+            .map_err(|_| {
+                cfd_core::error::Error::InvalidConfiguration(
+                    "re-entrant pressure solver access".to_string(),
+                )
+            })
+            .and_then(|res| res)
     }
 
     /// Scatter solution vector back to 2D grid with appropriate boundary conditions
@@ -435,18 +441,6 @@ impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
         }
 
         Ok(())
-    }
-
-    pub(super) fn take_matrix_builder(&self, rows: usize, cols: usize) -> SparseMatrixBuilder<T> {
-        self._matrix_builder_cache
-            .borrow_mut()
-            .take()
-            .filter(|builder| builder.num_rows() == rows && builder.num_cols() == cols)
-            .unwrap_or_else(|| SparseMatrixBuilder::new(rows, cols))
-    }
-
-    pub(super) fn reset_matrix_builder_cache(&self, rows: usize, cols: usize) {
-        *self._matrix_builder_cache.borrow_mut() = Some(SparseMatrixBuilder::new(rows, cols));
     }
 }
 

@@ -65,7 +65,7 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
 
         // Update Rhie-Chow old velocity buffer for transient correction
         if let Some(ref mut rhie_chow) = self.rhie_chow {
-            let mut u_old_cache = self._vel_field_cache.borrow_mut();
+            let u_old_cache = &mut self.cache.get_mut().vel_field;
             if u_old_cache.as_ref().is_none_or(|v| {
                 let (nx, ny) = v.dimensions();
                 nx != self.grid.nx || ny != self.grid.ny

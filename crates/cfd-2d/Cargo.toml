@@ -28,6 +28,7 @@ thiserror.workspace = true
 anyhow.workspace = true
 serde = { workspace = true, features = ["derive"] }
 moirai.workspace = true
+melinoe.workspace = true
 eunomia.workspace = true
 leto.workspace = true
 leto-ops.workspace = true

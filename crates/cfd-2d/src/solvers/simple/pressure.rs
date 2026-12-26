@@ -52,10 +52,10 @@ impl<T: CfdScalar + EunomiaRealField + Copy + std::fmt::Debug + FloatElement> Si
             let du_data = d_u.data.as_slice();
             let dv_data = d_v.data.as_slice();
             let rho_data = fields.density.data.as_slice();
-            let mut matrix_builder = self
+            let matrix_builder = self
                 .matrix_builder
-                .take()
-                .unwrap_or_else(|| SparseMatrixBuilder::new(n, n));
+                .get_or_insert_with(|| SparseMatrixBuilder::new(n, n));
+            matrix_builder.reset(n, n);
             for j in 1..ny - 1 {
                 for i in 1..nx - 1 {
                     let idx = j * nx + i;
@@ -148,7 +148,8 @@ impl<T: CfdScalar + EunomiaRealField + Copy + std::fmt::Debug + FloatElement> Si
                     }
 
                     let idx = j * nx + i;
-                    let mut neighbor_indices = Vec::with_capacity(2);
+                    let mut neighbor_indices = [0usize; 4];
+                    let mut neighbor_len = 0usize;
 
                     if i == 0
                         && let Some(bc) = boundary_conditions.get("west")
@@ -158,14 +159,9 @@ impl<T: CfdScalar + EunomiaRealField + Copy + std::fmt::Debug + FloatElement> Si
                             rhs[idx] = scalar::zero::<T>();
                             continue;
                         }
-                        neighbor_indices.push(pressure_neighbor_for_side(
-                            "west",
-                            i,
-                            j,
-                            nx,
-                            ny,
-                            boundary_conditions,
-                        ));
+                        neighbor_indices[neighbor_len] =
+                            pressure_neighbor_for_side("west", i, j, nx, ny, boundary_conditions);
+                        neighbor_len += 1;
                     }
 
                     if i == nx - 1
@@ -176,14 +172,9 @@ impl<T: CfdScalar + EunomiaRealField + Copy + std::fmt::Debug + FloatElement> Si
                             rhs[idx] = scalar::zero::<T>();
                             continue;
                         }
-                        neighbor_indices.push(pressure_neighbor_for_side(
-                            "east",
-                            i,
-                            j,
-                            nx,
-                            ny,
-                            boundary_conditions,
-                        ));
+                        neighbor_indices[neighbor_len] =
+                            pressure_neighbor_for_side("east", i, j, nx, ny, boundary_conditions);
+                        neighbor_len += 1;
                     }
 
                     if j == 0
@@ -194,14 +185,9 @@ impl<T: CfdScalar + EunomiaRealField + Copy + std::fmt::Debug + FloatElement> Si
                             rhs[idx] = scalar::zero::<T>();
                             continue;
                         }
-                        neighbor_indices.push(pressure_neighbor_for_side(
-                            "south",
-                            i,
-                            j,
-                            nx,
-                            ny,
-                            boundary_conditions,
-                        ));
+                        neighbor_indices[neighbor_len] =
+                            pressure_neighbor_for_side("south", i, j, nx, ny, boundary_conditions);
+                        neighbor_len += 1;
                     }
 
                     if j == ny - 1
@@ -212,43 +198,42 @@ impl<T: CfdScalar + EunomiaRealField + Copy + std::fmt::Debug + FloatElement> Si
                             rhs[idx] = scalar::zero::<T>();
                             continue;
                         }
-                        neighbor_indices.push(pressure_neighbor_for_side(
-                            "north",
-                            i,
-                            j,
-                            nx,
-                            ny,
-                            boundary_conditions,
-                        ));
+                        neighbor_indices[neighbor_len] =
+                            pressure_neighbor_for_side("north", i, j, nx, ny, boundary_conditions);
+                        neighbor_len += 1;
                     }
 
                     // The anchor cell and any cell with no neighbours both get
                     // a pinned row: one to fix the pressure datum, the other
                     // because there is no stencil to build.
-                    if (!has_pressure_anchor && idx == 0) || neighbor_indices.is_empty() {
+                    if (!has_pressure_anchor && idx == 0) || neighbor_len == 0 {
                         matrix_builder.add_entry(idx, idx, scalar::one::<T>())?;
                     } else {
-                        neighbor_indices.sort_unstable();
-                        neighbor_indices.dedup();
-                        let neighbor_count = scalar::from_usize::<T>(neighbor_indices.len());
+                        let neighbors = &mut neighbor_indices[..neighbor_len];
+                        neighbors.sort_unstable();
+                        let mut unique_len = 1usize;
+                        for k in 1..neighbors.len() {
+                            if neighbors[k] != neighbors[unique_len - 1] {
+                                neighbors[unique_len] = neighbors[k];
+                                unique_len += 1;
+                            }
+                        }
+                        let unique_neighbors = &neighbors[..unique_len];
+                        let neighbor_count = scalar::from_usize::<T>(unique_neighbors.len());
                         let weight = scalar::one::<T>() / neighbor_count;
                         matrix_builder.add_entry(idx, idx, scalar::one::<T>())?;
-                        for neighbor_idx in neighbor_indices {
+                        for &neighbor_idx in unique_neighbors {
                             matrix_builder.add_entry(idx, neighbor_idx, -weight)?;
                         }
                     }
                     rhs[idx] = scalar::zero::<T>();
                 }
             }
-            self.pressure_matrix = Some(matrix_builder.build()?);
-            self.matrix_builder = Some(SparseMatrixBuilder::new(n, n));
+            self.pressure_matrix = Some(matrix_builder.build_reuse()?);
         } else {
             let matrix = self.pressure_matrix.as_mut().expect("expected value");
-            matrix.values_mut().fill(scalar::zero::<T>());
-
-            let row_ptr = matrix.row_ptr().to_vec();
-            let col_indices = matrix.col_indices().to_vec();
-            let values = matrix.values_mut();
+            let (values, col_indices, row_ptr) = matrix.as_parts_mut();
+            values.fill(scalar::zero::<T>());
             let mut update_entry = |r: usize, c: usize, v: T| {
                 let start = row_ptr[r];
                 let end = row_ptr[r + 1];

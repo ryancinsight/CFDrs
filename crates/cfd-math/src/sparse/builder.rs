@@ -300,7 +300,29 @@ impl<T: RealField + Copy> SparseMatrixBuilder<T> {
 
     /// Build without column elimination (legacy behavior for non-FEM use cases).
     /// Only zeros Dirichlet rows, does NOT eliminate columns.
-    pub fn build(self) -> Result<CsrMatrix<T>>
+    pub fn build(mut self) -> Result<CsrMatrix<T>>
+    where
+        T: LetoScalar,
+    {
+        self.build_reuse()
+    }
+
+    /// Build without column elimination while clearing accumulated entries and
+    /// boundary conditions and retaining the entry buffer allocation for reuse.
+    ///
+    /// Sorts `self.entries` in place and coalesces duplicate `(row, col)` keys
+    /// directly into the output CSR buffers, avoiding temporary `HashMap` and
+    /// sorted-triplet heap allocations.
+    pub fn build_reuse(&mut self) -> Result<CsrMatrix<T>>
+    where
+        T: LetoScalar,
+    {
+        let result = self.build_in_place();
+        self.clear();
+        result
+    }
+
+    fn build_in_place(&mut self) -> Result<CsrMatrix<T>>
     where
         T: LetoScalar,
     {
@@ -308,22 +330,69 @@ impl<T: RealField + Copy> SparseMatrixBuilder<T> {
             return Ok(CsrMatrix::zeros(self.rows, self.cols));
         }
 
-        let rows = self.rows;
-        let cols = self.cols;
-        let mut entry_map: HashMap<(usize, usize), T> = HashMap::with_capacity(self.entries.len());
-
-        for entry in &self.entries {
-            if self.dirichlet_dofs.contains_key(&entry.row) {
-                continue; // will be replaced by diagonal below
+        if !self.dirichlet_dofs.is_empty() {
+            let dirichlet = &self.dirichlet_dofs;
+            self.entries.retain(|e| !dirichlet.contains_key(&e.row));
+            for (&row, &(diag_val, _)) in dirichlet {
+                self.entries.push(MatrixEntry::new(row, row, diag_val));
             }
-            entry_map
-                .entry((entry.row, entry.col))
-                .and_modify(|v| *v += entry.value)
-                .or_insert(entry.value);
         }
 
-        let sorted = Self::hashmap_to_sorted_triplets(entry_map, &self.dirichlet_dofs);
-        Self::build_csr_from_sorted(rows, cols, sorted)
+        self.entries.sort_unstable_by_key(|e| (e.row, e.col));
+        Self::build_csr_from_sorted_entries(self.rows, self.cols, &self.entries)
+    }
+
+    fn build_csr_from_sorted_entries(
+        rows: usize,
+        cols: usize,
+        entries: &[MatrixEntry<T>],
+    ) -> Result<CsrMatrix<T>>
+    where
+        T: LetoScalar,
+    {
+        if entries.is_empty() {
+            return Ok(CsrMatrix::zeros(rows, cols));
+        }
+
+        let mut row_offsets = vec![0usize; rows + 1];
+        let mut nnz = 0usize;
+        let mut prev_key: Option<(usize, usize)> = None;
+        for entry in entries {
+            if entry.row >= rows || entry.col >= cols {
+                return Err(Error::InvalidConfiguration(format!(
+                    "Entry ({}, {}) out of bounds for {}x{} matrix",
+                    entry.row, entry.col, rows, cols
+                )));
+            }
+            let key = (entry.row, entry.col);
+            if prev_key != Some(key) {
+                row_offsets[entry.row + 1] += 1;
+                nnz += 1;
+                prev_key = Some(key);
+            }
+        }
+        for i in 0..rows {
+            row_offsets[i + 1] += row_offsets[i];
+        }
+
+        let mut col_indices = Vec::with_capacity(nnz);
+        let mut values = Vec::with_capacity(nnz);
+        let mut last_key: Option<(usize, usize)> = None;
+        for entry in entries {
+            let key = (entry.row, entry.col);
+            if last_key == Some(key) {
+                if let Some(last) = values.last_mut() {
+                    *last += entry.value;
+                }
+            } else {
+                col_indices.push(entry.col);
+                values.push(entry.value);
+                last_key = Some(key);
+            }
+        }
+
+        CsrMatrix::from_parts(values, col_indices, row_offsets, rows, cols)
+            .map_err(|e| Error::InvalidConfiguration(format!("Leto CSR construction failed: {e}")))
     }
 
     /// Build matrix in parallel for large systems using hash-fold-reduce.
@@ -382,5 +451,19 @@ impl<T: RealField + Copy> SparseMatrixBuilder<T> {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.dirichlet_dofs.clear();
+    }
+
+    /// Resize matrix dimensions and clear all entries and boundary conditions
+    /// while retaining the entry buffer allocation.
+    pub fn reset(&mut self, rows: usize, cols: usize) {
+        self.rows = rows;
+        self.cols = cols;
+        self.clear();
+    }
+
+    /// Return the allocated capacity of the entry buffer.
+    #[cfg(test)]
+    pub(crate) fn entries_capacity(&self) -> usize {
+        self.entries.capacity()
     }
 }

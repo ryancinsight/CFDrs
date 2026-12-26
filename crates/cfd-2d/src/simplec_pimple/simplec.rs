@@ -58,12 +58,7 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
                 let pressure_solver = &self.pressure_solver;
                 let momentum_solver = &self.momentum_solver;
                 let rhie_chow = self.rhie_chow.as_ref();
-                let vel_field_cache = &self._vel_field_cache;
-                let cons_vel_cache = &self._cons_vel_cache;
-                let u_face_cache = &self._u_face_cache;
-                let v_face_cache = &self._v_face_cache;
-                let d_x_cache = &self._d_x_cache;
-                let d_y_cache = &self._d_y_cache;
+                let cache = self.cache.get_mut();
 
                 let face_dt = if dt > <T as FloatElement>::from_f64(1.0) {
                     None
@@ -75,12 +70,7 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
                     pressure_solver,
                     momentum_solver,
                     rhie_chow,
-                    vel_field_cache,
-                    cons_vel_cache,
-                    u_face_cache,
-                    v_face_cache,
-                    d_x_cache,
-                    d_y_cache,
+                    cache,
                     fields,
                     dt,
                     face_dt,
