@@ -38,23 +38,26 @@ impl<T: CfdScalar + eunomia::RealField + Copy + FloatElement> NavierStokesSolver
                 let dy_j = self.grid.dy_at(j);
                 let dy_cv = (dy_jm1 + dy_j) * half;
 
-                // Effective viscosity = molecular + turbulent.
-                let mu_n = if j < ny {
-                    self.field.mu[(i, j)] + rho * self.field.nu_t[(i, j)]
-                } else {
-                    self.field.mu[(i, ny - 1)] + rho * self.field.nu_t[(i, ny - 1)]
-                };
-                let mu_s = if j > 0 {
-                    self.field.mu[(i, j - 1)] + rho * self.field.nu_t[(i, j - 1)]
-                } else {
-                    self.field.mu[(i, 0)] + rho * self.field.nu_t[(i, 0)]
-                };
-                let mu_face = (mu_n + mu_s) / (one + one);
+                // As in the u-equation, each face takes the viscosity at its own
+                // position: a cell centre for north and south, a corner for east and west.
+                let near = [(i, j - 1), (i, j)];
+                let mu_e = self.field.viscosity_between(
+                    near,
+                    (i + 1 < nx).then_some([(i + 1, j - 1), (i + 1, j)]),
+                    half,
+                    rho,
+                );
+                let mu_w = self.field.viscosity_between(
+                    near,
+                    (i > 0).then(|| [(i - 1, j - 1), (i - 1, j)]),
+                    half,
+                    rho,
+                );
 
-                let d_e = mu_face * dy_cv / dx;
-                let d_w = d_e;
-                let d_n = mu_face * dx / dy_j;
-                let d_s = mu_face * dx / dy_jm1;
+                let d_e = mu_e * dy_cv / dx;
+                let d_w = mu_w * dy_cv / dx;
+                let d_n = self.field.effective_viscosity((i, j), rho) * dx / dy_j;
+                let d_s = self.field.effective_viscosity((i, j - 1), rho) * dx / dy_jm1;
 
                 let u_e = if i < nx - 1 {
                     (u_old[(i + 1, j - 1)] + u_old[(i + 1, j)]) * half

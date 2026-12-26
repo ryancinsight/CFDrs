@@ -61,6 +61,41 @@ impl<T: CfdScalar + Copy + FloatElement> FlowField2D<T> {
         }
     }
 
+    /// Dynamic viscosity `μ + ρ ν_t` of a cell.
+    #[inline]
+    pub(super) fn effective_viscosity(&self, (i, j): (usize, usize), density: T) -> T {
+        self.mu[(i, j)] + density * self.nu_t[(i, j)]
+    }
+
+    /// Viscosity at the face between two pairs of cells.
+    ///
+    /// The pairs lie side by side along the face, `near` on the side of the velocity
+    /// that the momentum balance is for and `far` across the face. `weight` is the
+    /// weight of `far` in the linear interpolation to the face. If `far` is outside the
+    /// grid or contains a solid cell, the face is next to a wall. There the eddy
+    /// viscosity vanishes and `μ` is that of the fluid cells.
+    #[inline]
+    pub(super) fn viscosity_between(
+        &self,
+        near: [(usize, usize); 2],
+        far: Option<[(usize, usize); 2]>,
+        weight: T,
+        density: T,
+    ) -> T {
+        let half: T = <T as FloatElement>::from_f64(0.5);
+        match far.filter(|cells| cells.iter().all(|&cell| self.mask[cell])) {
+            Some(far) => {
+                let mean = |[a, b]: [(usize, usize); 2]| {
+                    (self.effective_viscosity(a, density) + self.effective_viscosity(b, density))
+                        * half
+                };
+                let near = mean(near);
+                near + weight * (mean(far) - near)
+            }
+            None => (self.mu[near[0]] + self.mu[near[1]]) * half,
+        }
+    }
+
     /// Compute shear rate magnitude `γ̇ = √(2 D:D)` at cell `(i,j)`.
     ///
     /// For 2D incompressible flow:
