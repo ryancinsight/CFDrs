@@ -191,6 +191,8 @@ class TrifurcationSolver2D:
 
 class TrifurcationResult2D:
     execution_time: float
+    q_parent: float
+    q_out: float
     mass_conservation_error: float
 
 

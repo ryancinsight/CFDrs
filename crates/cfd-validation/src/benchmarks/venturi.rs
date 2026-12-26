@@ -1,24 +1,27 @@
 //! 2D Venturi Flow benchmark with cavitation inception
 //!
-//! Validates 2D Venturi flow against Bernoulli equation and cavitation number
-//! using non-Newtonian blood rheology.
+//! Not implemented: the momentum equations of the 2D SIMPLE solver count the convection
+//! across the stream twice (#661).
 
-use super::{Benchmark, BenchmarkConfig, BenchmarkResult};
-use crate::geometry::{Geometry2D, Point2D, Venturi2D};
-use aequitas::systems::si::quantities::{Angle, Length, MassDensity, Pressure, Velocity};
-use cfd_2d::fields::SimulationFields;
-use cfd_2d::grid::StructuredGrid2D;
-use cfd_2d::simplec_pimple::solver::SimplecPimpleSolver;
+use super::{Benchmark, BenchmarkConfig, BenchmarkResult, not_implemented};
+use crate::geometry::Venturi2D;
 use cfd_core::CfdScalar;
 use cfd_core::error::Result;
-use cfd_core::physics::cavitation::VenturiCavitation;
 use cfd_core::physics::constants::physics::thermo::P_ATM;
-use cfd_core::physics::fluid::blood::CassonBlood;
-use eunomia::NumericElement;
+use cfd_core::physics::fluid::blood::constants::BLOOD_DENSITY;
 use eunomia::{FloatElement, RealField};
-use std::collections::HashMap;
+
+/// Why there is no solution of this flow yet
+const BLOCKER: &str = "the momentum equations of the 2D SIMPLE solver count the convection across the stream twice (#661)";
+
+/// Vapour pressure of water at 20 °C in Pa
+const VAPOR_PRESSURE: f64 = 2339.0;
 
 /// 2D Venturi Flow benchmark
+///
+/// There is no solution of this flow yet. The former one had neither an inflow nor a
+/// viscosity, so the fluid was at rest. `cfd_2d::solvers::VenturiSolver2D` solves the flow,
+/// but its momentum equations count the convection across the stream twice (#661).
 pub struct VenturiFlow<T: RealField + Copy> {
     name: String,
     geometry: Venturi2D<T>,
@@ -41,6 +44,11 @@ where
             ),
         }
     }
+
+    /// The channel of the benchmark
+    pub fn geometry(&self) -> &Venturi2D<T> {
+        &self.geometry
+    }
 }
 
 impl<T: CfdScalar + std::fmt::LowerExp> Benchmark<T> for VenturiFlow<T>
@@ -52,119 +60,56 @@ where
     }
 
     fn description(&self) -> &'static str {
-        "2D Venturi flow with Casson blood. Validates pressure-velocity relationship against Bernoulli and cavitation number at the throat."
+        "2D venturi flow of Casson blood. Not implemented (#661)."
     }
 
-    fn run(&self, config: &BenchmarkConfig<T>) -> Result<BenchmarkResult<T>> {
-        let (min_p, max_p) = self.geometry.bounds();
-        let lx = max_p.x - min_p.x;
-        let ly = max_p.y - min_p.y;
-
-        let nx = config.resolution;
-        let ny = (config.resolution as f64 * <T as NumericElement>::to_f64(ly)
-            / <T as NumericElement>::to_f64(lx)) as usize;
-
-        let grid = StructuredGrid2D::new(nx, ny, min_p.x, max_p.x, min_p.y, max_p.y)?;
-
-        let mut fields = SimulationFields::new(nx, ny);
-        let blood = CassonBlood::<T>::normal_blood();
-
-        // Populate mask and initial viscosity
-        for i in 0..nx {
-            for j in 0..ny {
-                let center = grid.cell_center(i, j)?;
-                let point = Point2D::new(center[0], center[1]);
-                let is_fluid = self.geometry.contains(&point);
-                fields.mask.set(i, j, is_fluid);
-
-                if is_fluid {
-                    fields.viscosity.set(
-                        i,
-                        j,
-                        blood.apparent_viscosity(<T as FloatElement>::from_f64(100.0)),
-                    );
-                } else {
-                    fields
-                        .viscosity
-                        .set(i, j, <T as FloatElement>::from_f64(0.0));
-                }
-            }
-        }
-
-        let mut solver = SimplecPimpleSolver::new(
-            grid.clone(),
-            cfd_2d::simplec_pimple::config::SimplecPimpleConfig::default(),
-        )?;
-
-        let start_time = std::time::Instant::now();
-        let mut convergence = Vec::new();
-        let rho = <T as FloatElement>::from_f64(
-            cfd_core::physics::fluid::blood::constants::BLOOD_DENSITY.into_base(),
-        );
-
-        for _ in 0..config.max_iterations {
-            let dt = config
-                .time_step
-                .unwrap_or_else(|| <T as FloatElement>::from_f64(0.01));
-            let residual =
-                solver.solve_time_step(&mut fields, dt, <T as FloatElement>::from_f64(0.0), rho)?;
-            convergence.push(residual);
-
-            if residual < config.tolerance {
-                break;
-            }
-        }
-
-        let execution_time = start_time.elapsed().as_secs_f64();
-
-        // Calculate analytical reference for comparison in metadata
-        let analytic = VenturiCavitation::<T> {
-            inlet_diameter: Length::from_base(self.geometry.inlet_width),
-            throat_diameter: Length::from_base(self.geometry.throat_width),
-            outlet_diameter: Length::from_base(self.geometry.outlet_width),
-            convergent_angle: Angle::from_base(FloatElement::atan2(
-                self.geometry.inlet_width - self.geometry.throat_width,
-                self.geometry.l_converge,
-            )),
-            divergent_angle: Angle::from_base(FloatElement::atan2(
-                self.geometry.outlet_width - self.geometry.throat_width,
-                self.geometry.l_diverge,
-            )),
-            inlet_pressure: Pressure::from_base(<T as FloatElement>::from_f64(P_ATM)),
-            inlet_velocity: Velocity::from_base(<T as FloatElement>::from_f64(1.0)),
-            density: MassDensity::from_base(rho),
-            vapor_pressure: Pressure::from_base(<T as FloatElement>::from_f64(2339.0)),
-        };
-
-        let mut metadata = HashMap::new();
-        metadata.insert(
-            "throat_velocity_analytic".to_string(),
-            format!("{:e}", analytic.throat_velocity().into_base()),
-        );
-        metadata.insert(
-            "cavitation_number".to_string(),
-            format!("{:e}", analytic.cavitation_number().into_base()),
-        );
-
-        let mut result = BenchmarkResult::new(&self.name);
-        result.values = fields.u.data().to_vec();
-        result.convergence = convergence;
-        result.execution_time = execution_time;
-        result.metadata = metadata;
-
-        Ok(result)
+    /// # Errors
+    /// Always returns [`Error::NotImplemented`](cfd_core::error::Error::NotImplemented).
+    fn run(&self, _config: &BenchmarkConfig<T>) -> Result<BenchmarkResult<T>> {
+        Err(not_implemented(&self.name, BLOCKER))
     }
 
+    /// Mean velocity and cavitation number in the throat, for a mean velocity of 1 m/s at the
+    /// inlet and atmospheric pressure, from continuity in a plane channel and Bernoulli's
+    /// equation.
     fn reference_solution(&self) -> Option<BenchmarkResult<T>> {
-        None
+        let half = <T as FloatElement>::from_f64(0.5);
+        let ratio = self.geometry.inlet_width / self.geometry.throat_width;
+        let dynamic_pressure =
+            half * <T as FloatElement>::from_f64(BLOOD_DENSITY.into_base()) * ratio * ratio;
+        let pressure = <T as FloatElement>::from_f64(P_ATM - VAPOR_PRESSURE)
+            - dynamic_pressure * (T::ONE - T::ONE / (ratio * ratio));
+        let mut reference = BenchmarkResult::new(&self.name);
+        reference
+            .metrics
+            .insert("throat_velocity_analytic".to_string(), ratio);
+        reference
+            .metrics
+            .insert("cavitation_number".to_string(), pressure / dynamic_pressure);
+        Some(reference)
     }
 
-    fn validate(&self, result: &BenchmarkResult<T>) -> Result<bool> {
-        let last_residual = result
-            .convergence
-            .last()
-            .copied()
-            .unwrap_or_else(|| <T as FloatElement>::from_f64(1.0));
-        Ok(last_residual < <T as FloatElement>::from_f64(1e-3))
+    /// # Errors
+    /// Always returns [`Error::NotImplemented`](cfd_core::error::Error::NotImplemented).
+    fn validate(&self, _result: &BenchmarkResult<T>) -> Result<bool> {
+        Err(not_implemented(&self.name, BLOCKER))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The throat of half the width doubles the velocity. The former value was four times that
+    /// of the inlet, for a tube.
+    #[test]
+    fn reference_is_that_of_a_plane_channel() {
+        let reference = VenturiFlow::<f64>::new(20.0, 10.0)
+            .reference_solution()
+            .expect("a reference");
+        assert!((reference.metrics["throat_velocity_analytic"] - 2.0).abs() < 1e-12);
+        // (101325 - 2339 - 1060/2 (2² - 1)) / (1060/2 · 2²)
+        let expected = (P_ATM - 2339.0 - 530.0 * 3.0) / (530.0 * 4.0);
+        assert!((reference.metrics["cavitation_number"] - expected).abs() < 1e-9);
     }
 }

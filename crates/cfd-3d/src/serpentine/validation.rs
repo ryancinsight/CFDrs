@@ -87,8 +87,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Serpen
         // Ensure the solver's calculated Dean number aligns with our analytical maximum
         let de_calc = solution.dean_number;
         let de_tolerance = de_exact_max * <T as FloatElement>::from_f64(0.05); // 5% max deviation allowance for local averaging
-        let de_valid =
-            scalar::abs(de_calc - de_exact_max) < de_tolerance || de_calc > scalar::zero::<T>();
+        let de_valid = scalar::abs(de_calc - de_exact_max) < de_tolerance;
 
         // 2. Analytical Pressure Continuity Bounds
         // Curved pipe minimum pressure drop is strictly bounded below by the Hagen-Poiseuille
@@ -166,6 +165,40 @@ mod tests {
     use super::super::solver::SerpentineSolver3D;
     use super::*;
     use cfd_core::physics::fluid::traits::Fluid;
+
+    /// Only a Dean number within 5% of the analytical one is valid. Every positive one was.
+    #[test]
+    fn dean_number_must_agree_with_the_geometry() {
+        // sqrt(D A k²/2) = π/3 and Re = 20/π, so De = 20/3.
+        let builder = SerpentineMeshBuilder::new(200e-6, 100e-6, 600e-6).with_periods(2);
+        let config = SerpentineConfig3D::<f64> {
+            inlet_flow_rate: 1e-9,
+            circular: true,
+            ..SerpentineConfig3D::default()
+        };
+        let validator = SerpentineValidator3D::new(builder);
+        let passes = |dean_number: f64| {
+            // The pressure drop of the straight pipe is 31 Pa.
+            let solution = SerpentineSolution3D {
+                u_inlet: 0.0318,
+                p_inlet: 100.0,
+                p_outlet: 0.0,
+                dp_total: 100.0,
+                dean_number,
+            };
+            validator
+                .validate_flow(&solution, &config, 1000.0, 1e-3)
+                .expect("a verdict")
+                .validation_passed
+        };
+        let exact = 20.0 / 3.0;
+        for ratio in [1.0, 0.96, 1.04] {
+            assert!(passes(ratio * exact), "{ratio}");
+        }
+        for ratio in [0.94, 1.06, 10.0, 1e-9, 0.0, -1.0, f64::NAN] {
+            assert!(!passes(ratio * exact), "{ratio}");
+        }
+    }
 
     #[test]
     fn test_serpentine_blood_flow() {

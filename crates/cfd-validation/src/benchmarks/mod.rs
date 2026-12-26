@@ -2,8 +2,43 @@
 //!
 //! This module provides standard CFD benchmark problems for validating
 //! solver implementations against known solutions.
+//!
+//! # Benchmarks without a verdict
+//!
+//! These have no correct solution yet and are not in [`BenchmarkRunner::default_suite`]. They
+//! return [`Error::NotImplemented`] with the reason, and a report shows them as
+//! [`Verdict::NotValidated`].
+//!
+//! | benchmark | `run` | `validate` | blocked by |
+//! |---|---|---|---|
+//! | [`FlowOverCylinder`] | error | compares given coefficients | #661, #707 |
+//! | [`BifurcationFlow`], [`TrifurcationFlow`] | error | error | #650 |
+//! | [`VenturiFlow`] | error | error | #661 |
+//! | [`SerpentineFlow`] | error | error | #700 |
+//! | [`BifurcationFlow3D`] | solves the flow | error | no flow in the daughters, see below; #749 |
+//! | [`SerpentineFlow3D`] | solves the flow | error | #749 |
+//!
+//! `BifurcationSolver3D` integrates the flow of the daughters over the faces that its mesh
+//! labels `outlet_0` and `outlet_1`. The mesh has no labels, so both flows are zero for every
+//! solution. The solver also prescribes the inlet velocity along `x`, while the parent lies
+//! along `z`. #749 does not cover this. It is about the pressure, for which the solver reports
+//! the configured one.
+//!
+//! # Benchmarks with a wrong solution
+//!
+//! These have a verdict, but are not in the suite either:
+//!
+//! * [`BackwardFacingStep`] is blocked by #661, the convection terms of the SIMPLE solver. The
+//!   converged reattachment length is 29% to 35% too short, on 33 to 128 cells. The limit is
+//!   30%, so the verdict depends on the grid and on where the iteration stops. With the
+//!   default configuration it stops early, at 22%, and passes.
+//! * [`VenturiFlow3D`] is not valid, because `VenturiSolver3D` delivers less than the
+//!   configured flow rate. It prescribes the mean velocity inside the inlet and none at the
+//!   rim, so the outer ring of cells carries too little: 26% of the flow is missing with 6
+//!   cells across the tube. No issue covers this. #739 is about the classification of the same
+//!   nodes.
 
-use cfd_core::error::Result;
+use cfd_core::error::{Error, Result};
 use eunomia::{FloatElement, RealField};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +58,7 @@ pub mod vorticity_stream;
 pub use bifurcation::BifurcationFlow;
 pub use cavity::LidDrivenCavity;
 pub use cylinder::FlowOverCylinder;
-pub use runner::{BenchmarkRunner, ValidationReport};
+pub use runner::{BenchmarkOutcome, BenchmarkRunner, ValidationReport, Verdict};
 pub use serpentine::SerpentineFlow;
 pub use step::BackwardFacingStep;
 pub use threed::*;
@@ -50,6 +85,11 @@ pub trait Benchmark<T: RealField + Copy> {
 
     /// Validate results against reference solution
     fn validate(&self, result: &BenchmarkResult<T>) -> Result<bool>;
+}
+
+/// Error of a benchmark without a correct solution. `blocker` says why and names the issue.
+fn not_implemented(benchmark: &str, blocker: &str) -> Error {
+    Error::NotImplemented(format!("{benchmark}: {blocker}"))
 }
 
 /// Results from running a benchmark

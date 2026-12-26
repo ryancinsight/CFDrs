@@ -4,6 +4,7 @@ import importlib.metadata
 import math
 
 import cfd_python
+import pytest
 
 
 def test_module_version_matches_wheel_metadata() -> None:
@@ -78,3 +79,41 @@ def test_venturi_reports_the_flux_imbalance_of_the_solution() -> None:
     result = solver.solve(0.01, "newtonian")
 
     assert 0.0 < result.mass_conservation_error < 0.01
+
+
+@pytest.mark.parametrize(
+    ("width", "length", "angle", "nx", "flow_rate"),
+    [
+        (0.0, 2.0e-3, 0.4, 40, 1.0e-4),
+        (-1.0e-3, 2.0e-3, 0.4, 40, 1.0e-4),
+        (math.nan, 2.0e-3, 0.4, 40, 1.0e-4),
+        (1.0e-3, 0.0, 0.4, 40, 1.0e-4),
+        (1.0e-3, -1.0e-3, 0.4, 40, 1.0e-4),
+        (1.0e-3, 2.0e-3, math.nan, 40, 1.0e-4),
+        (1.0e-3, 2.0e-3, 0.4, 0, 1.0e-4),
+        (1.0e-3, 2.0e-3, 0.4, 1, 1.0e-4),
+        (1.0e-3, 2.0e-3, 0.4, 2, 1.0e-4),
+        (1.0e-3, 2.0e-3, 0.4, 40, math.inf),
+    ],
+)
+def test_trifurcation_rejects_a_flow_it_cannot_solve(
+    width: float, length: float, angle: float, nx: int, flow_rate: float
+) -> None:
+    """Without a flow there is no mass error, and least of all one of zero."""
+    solver = cfd_python.TrifurcationSolver2D(width, length, angle, nx=nx)
+    with pytest.raises(RuntimeError, match="Trifurcation solver error"):
+        solver.solve(flow_rate, "newtonian")
+
+
+def test_trifurcation_solves_the_given_flow() -> None:
+    """The solver used to ignore its arguments and to return a fluid at rest."""
+    width = 1.0e-3
+    solver = cfd_python.TrifurcationSolver2D(width, 2.0e-3, 0.4, nx=40)
+
+    for flow_rate in (1.0e-4, 2.0e-4):
+        result = solver.solve(flow_rate, "newtonian")
+        assert math.isclose(result.q_parent, flow_rate, rel_tol=0.05)
+        assert result.q_out > 0.0
+        error = abs(result.q_parent - result.q_out) / result.q_parent
+        assert math.isclose(result.mass_conservation_error, error, rel_tol=1.0e-9)
+        assert error < 0.01
