@@ -1,31 +1,120 @@
-//! Core Reynolds stress transport solver — optimised block-cached implementation.
+//! Time step of the Reynolds stress transport equations.
+//!
+//! ```text
+//! ∂R_ij/∂t + U·∇R_ij = P_ij + Φ_ij − (2/3) ε δ_ij + ∂_l[C_s (k/ε) R_lm ∂_m R_ij]
+//! ∂ε/∂t + U·∇ε = (C_ε1 P_k − C_ε2 ε) ε/k + ∂_l[C_ε (k/ε) R_lm ∂_m ε]
+//! ```
+//!
+//! `R_ij = ⟨u_i'u_j'⟩` with the components `xx`, `xy`, `yy` and `zz`, `k = R_ii/2` and
+//! `P_k = P_ii/2`. This is the model for high Reynolds numbers, without viscous
+//! diffusion.
+//!
+//! All five equations use the finite-volume kernel of the RANS models. The relaxation
+//! `r R_ij` with the rate `r` of the slow pressure strain is implicit and equal for all
+//! components, so the redistribution cancels in `k` at every time step, not only for
+//! `Δt → 0`. The exception is a normal stress near zero whose net source is a sink: all
+//! of it is implicit there.
 
 use super::super::PressureStrainModel;
-use super::super::diffusion::{dissipation_tensor_optimized, turbulent_transport};
+use super::super::diffusion::turbulent_diffusivity;
 use super::super::model::ReynoldsStressModel;
 use super::super::pressure_strain::{
     pressure_strain_linear, pressure_strain_quadratic, pressure_strain_ssg,
 };
+use super::super::production::production_tensor;
 use super::super::tensor::ReynoldsStressTensor;
-use super::EPSILON_MIN;
-use cfd_core::error::Result;
-use eunomia::RealField;
+use crate::physics::turbulence::constants::{C1_EPSILON, C2_EPSILON, EPSILON_MIN, K_MIN};
+use crate::physics::turbulence::scalar_transport::{
+    Axis, Closure, Coefficients, FaceVelocity, Grid, Rows, ScalarTransport, SubSteps, UniformAxis,
+    largest, rate_bound,
+};
+use cfd_core::error::{Error, Result};
+use eunomia::{NumericElement, RealField};
 use leto::Array2;
 
-impl<T: RealField + Copy> ReynoldsStressModel<T> {
-    /// Primary entry: update Reynolds stresses using the optimised path.
-    pub fn update_reynolds_stresses(
-        &self,
-        rs: &mut ReynoldsStressTensor<T>,
-        velocity: &[Array2<T>; 2],
-        dt: T,
-        dx: T,
-        dy: T,
-    ) -> Result<()> {
-        self.update_reynolds_stresses_optimized(rs, velocity, dt, dx, dy)
+/// Coefficient `C_s` of the transport of the stresses (Daly & Harlow, 1970).
+const STRESS_TRANSPORT: f64 = 0.22;
+/// Coefficient `C_ε` of the transport of ε (Hanjalić & Launder, 1972).
+const DISSIPATION_TRANSPORT: f64 = 0.15;
+/// `C_ε2` of the SSG model (Speziale, Sarkar & Gatski, 1991). `C_ε1` is 1.44 as in the
+/// other models.
+const SSG_C2_EPSILON: f64 = 1.83;
+
+/// Pressure strain at a point.
+struct Redistribution<T> {
+    /// `Φ_xx`, `Φ_xy` and `Φ_yy`.
+    tensor: [T; 3],
+    /// Rate `r` of the linear return to isotropy, `Φ_ij = −r (R_ij − (2/3)k δ_ij) + …`.
+    rate: T,
+}
+
+/// The elements of an array of the grid in row-major order.
+fn elements<'a, T>(array: &'a Array2<T>, shape: [usize; 2], name: &str) -> Result<&'a [T]> {
+    (array.shape() == shape)
+        .then(|| array.as_slice())
+        .flatten()
+        .ok_or_else(|| invalid_array(name, shape))
+}
+
+/// [`elements`] for writing.
+fn elements_mut<'a, T>(
+    array: &'a mut Array2<T>,
+    shape: [usize; 2],
+    name: &str,
+) -> Result<&'a mut [T]> {
+    (array.shape() == shape)
+        .then(|| array.as_slice_mut())
+        .flatten()
+        .ok_or_else(|| invalid_array(name, shape))
+}
+
+fn invalid_array(name: &str, shape: [usize; 2]) -> Error {
+    Error::InvalidInput(format!(
+        "Reynolds stress model: {name} must be a contiguous row-major array of the shape {shape:?}"
+    ))
+}
+
+/// Velocity components at the nodes, averaged to the faces.
+///
+/// The arrays have the index `[i, j]`, so a row of the kernel runs along `y`: its first
+/// axis is `y` and its second axis is `x`.
+struct ComponentVelocity<'a, T> {
+    u: &'a [T],
+    v: &'a [T],
+    ny: usize,
+}
+
+impl<T: RealField> FaceVelocity<T> for ComponentVelocity<'_, T> {
+    #[inline]
+    fn along_x(&self, i: usize, faces: &mut [T]) {
+        let half = T::from_f64(0.5);
+        let row = &self.v[i * self.ny..][..=faces.len()];
+        for ((face, &south), &north) in faces.iter_mut().zip(row).zip(&row[1..]) {
+            *face = half * (south + north);
+        }
     }
 
-    /// Block-cached implementation with inlined gradient calculations.
+    #[inline]
+    fn along_y(&self, i: usize, faces: &mut [T]) {
+        let half = T::from_f64(0.5);
+        let row = |i: usize| &self.u[i * self.ny + 1..][..faces.len()];
+        let (west, east) = (row(i), row(i + 1));
+        for ((face, &west), &east) in faces.iter_mut().zip(west).zip(east) {
+            *face = half * (west + east);
+        }
+    }
+}
+
+impl<T: RealField + Copy> ReynoldsStressModel<T> {
+    /// Advance the Reynolds stresses, `k` and `ε` by `dt`.
+    ///
+    /// The arrays have the index `[i, j]` along `x` and `y`. The rows `j = 0` and
+    /// `j = ny − 1` are walls, where all quantities are zero. The columns `i = 0` and
+    /// `i = nx − 1` keep the values of the caller.
+    ///
+    /// An interval longer than the stability limit is divided into sub-steps. `k` is half
+    /// of the trace before and after the step; a `k` below `(⟨u'u'⟩ + ⟨v'v'⟩)/2` is
+    /// raised to it.
     ///
     /// # Theorem (Realizability of Reynolds Stress Tensor)
     ///
@@ -39,244 +128,213 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
     /// of variance, and $|\langle u_i' u_j' \rangle|^2 \le \langle u_i'^2 \rangle
     /// \langle u_j'^2 \rangle$ by the Cauchy–Schwarz inequality for $L^2$ inner products,
     /// the three constraints follow from the positive semi-definiteness of the
-    /// covariance matrix. The explicit Euler update can violate these for large $\Delta t$;
-    /// we enforce them by clamping diagonal components to zero and projecting the
-    /// off-diagonal onto the Schwarz-admissible interval $[-\sqrt{R_{ii}R_{jj}},\,
-    /// \sqrt{R_{ii}R_{jj}}]$ after each time step.
+    /// covariance matrix. A model with a finite set of constants can violate them. The
+    /// step keeps the normal stresses non-negative, with a sink proportional to the
+    /// stress where the sources would make it negative, and projects the shear stress
+    /// onto the interval $[-\sqrt{R_{ii}R_{jj}},\, \sqrt{R_{ii}R_{jj}}]$.
     ///
     /// **Reference**: Schumann, U. (1977). "Realizability of Reynolds-stress
     /// turbulence models." *Physics of Fluids*, 20(5), 721–725.
-    pub fn update_reynolds_stresses_optimized(
-        &self,
+    ///
+    /// # Errors
+    /// Rejects arrays that do not fit the grid, a spacing that is not positive and
+    /// finite, a time step that is negative or not finite or takes more than a million
+    /// sub-steps, and fields that are not finite.
+    pub fn update_reynolds_stresses(
+        &mut self,
         rs: &mut ReynoldsStressTensor<T>,
         velocity: &[Array2<T>; 2],
         dt: T,
         dx: T,
         dy: T,
     ) -> Result<()> {
-        let nx = self.nx;
-        let ny = self.ny;
+        let shape = [self.nx, self.ny];
+        let [u, v] = velocity;
+        let velocity = [elements(u, shape, "u")?, elements(v, shape, "v")?];
+        let mut fields = [
+            elements_mut(&mut rs.xx, shape, "xx")?,
+            elements_mut(&mut rs.xy, shape, "xy")?,
+            elements_mut(&mut rs.yy, shape, "yy")?,
+            elements_mut(&mut rs.k, shape, "k")?,
+            elements_mut(&mut rs.epsilon, shape, "epsilon")?,
+        ];
+        let grid = Grid {
+            x: UniformAxis::try_new(self.ny, dy)?,
+            y: UniformAxis::try_new(self.nx, dx)?,
+        };
 
-        let dx_inv = T::ONE / dx;
-        let dy_inv = T::ONE / dy;
-        let half = Self::c(0.5);
-        let two_thirds = Self::c(2.0 / 3.0);
-        let epsilon_min = Self::c(EPSILON_MIN);
+        // The array of k holds ⟨w'w'⟩ during the step.
+        let [xx, _, yy, k, _] = &mut fields;
+        for ((k, &xx), &yy) in k.iter_mut().zip(xx.iter()).zip(yy.iter()) {
+            *k = (*k + *k - xx - yy).max_scalar(T::ZERO);
+        }
+        // The closure borrows the model, so the row buffers leave it.
+        let mut transport = std::mem::replace(
+            &mut self.transport,
+            ScalarTransport::with_tensor_diffusivity(0),
+        );
+        let result = self.integrate(&mut transport, &mut fields, velocity, &grid, dt);
+        self.transport = transport;
+        let [xx, _, yy, zz, epsilon] = fields;
+        for ((zz, &xx), &yy) in zz.iter_mut().zip(xx.iter()).zip(yy.iter()) {
+            *zz = Self::c(0.5) * (xx + yy + *zz);
+        }
 
-        let mut xx_new = Array2::from_elem([nx, ny], T::ZERO);
-        let mut xy_new = Array2::from_elem([nx, ny], T::ZERO);
-        let mut yy_new = Array2::from_elem([nx, ny], T::ZERO);
-        let mut k_new = Array2::from_elem([nx, ny], T::ZERO);
-        let mut epsilon_new = Array2::from_elem([nx, ny], T::ZERO);
-
-        let block_size = 4;
-        for bi in (1..nx - 1).step_by(block_size) {
-            for bj in (1..ny - 1).step_by(block_size) {
-                let bi_end = (bi + block_size).min(nx - 1);
-                let bj_end = (bj + block_size).min(ny - 1);
-
-                for i in bi..bi_end {
-                    for j in bj..bj_end {
-                        let (i1, i_1, j1, j_1) = (i + 1, i - 1, j + 1, j - 1);
-
-                        let du_dx = dx_inv * (velocity[0][[i1, j]] - velocity[0][[i_1, j]]) * half;
-                        let du_dy = dy_inv * (velocity[0][[i, j1]] - velocity[0][[i, j_1]]) * half;
-                        let dv_dx = dx_inv * (velocity[1][[i1, j]] - velocity[1][[i_1, j]]) * half;
-                        let dv_dy = dy_inv * (velocity[1][[i, j1]] - velocity[1][[i, j_1]]) * half;
-
-                        let velocity_gradient = [[du_dx, du_dy], [dv_dx, dv_dy]];
-
-                        let s11 = du_dx;
-                        let s12 = half * (du_dy + dv_dx);
-                        let s22 = dv_dy;
-                        let w12 = half * (du_dy - dv_dx);
-                        let w21 = -w12;
-
-                        let strain_rate = [[s11, s12], [s12, s22]];
-                        let rotation_rate = [[T::ZERO, w12], [w21, T::ZERO]];
-
-                        let dxx_dx = dx_inv * (rs.xx[[i1, j]] - rs.xx[[i_1, j]]) * half;
-                        let dxx_dy = dy_inv * (rs.xx[[i, j1]] - rs.xx[[i, j_1]]) * half;
-                        let dxy_dx = dx_inv * (rs.xy[[i1, j]] - rs.xy[[i_1, j]]) * half;
-                        let dxy_dy = dy_inv * (rs.xy[[i, j1]] - rs.xy[[i, j_1]]) * half;
-                        let stress_gradient = [[dxx_dx, dxx_dy], [dxy_dx, dxy_dy]];
-
-                        let xx = rs.xx[[i, j]];
-                        let xy = rs.xy[[i, j]];
-                        let yy = rs.yy[[i, j]];
-                        let k = rs.k[[i, j]];
-                        let epsilon = rs.epsilon[[i, j]];
-
-                        // Production (unrolled for 2D)
-                        let p_xx = -Self::c(2.0) * xy * du_dy;
-                        let p_xy = -xx * dv_dx - yy * du_dy;
-                        let p_yy = -Self::c(2.0) * xy * dv_dy;
-
-                        // Pressure-strain
-                        let phi_xx = self.pressure_strain_optimized(
-                            xx,
-                            xy,
-                            yy,
-                            k,
-                            epsilon,
-                            &strain_rate,
-                            &rotation_rate,
-                            0,
-                            0,
-                        );
-                        let phi_xy = self.pressure_strain_optimized(
-                            xx,
-                            xy,
-                            yy,
-                            k,
-                            epsilon,
-                            &strain_rate,
-                            &rotation_rate,
-                            0,
-                            1,
-                        );
-                        let phi_yy = self.pressure_strain_optimized(
-                            xx,
-                            xy,
-                            yy,
-                            k,
-                            epsilon,
-                            &strain_rate,
-                            &rotation_rate,
-                            1,
-                            1,
-                        );
-
-                        // Dissipation
-                        let eps_xx =
-                            dissipation_tensor_optimized(rs, 0, 0, i, j, two_thirds, epsilon);
-                        let eps_xy =
-                            dissipation_tensor_optimized(rs, 0, 1, i, j, two_thirds, epsilon);
-                        let eps_yy =
-                            dissipation_tensor_optimized(rs, 1, 1, i, j, two_thirds, epsilon);
-
-                        // Turbulent transport
-                        let t_xx = turbulent_transport(k, epsilon, &stress_gradient, 0, 0);
-                        let t_xy = turbulent_transport(k, epsilon, &stress_gradient, 0, 1);
-                        let t_yy = turbulent_transport(k, epsilon, &stress_gradient, 1, 1);
-
-                        xx_new[[i, j]] =
-                            (xx + dt * (p_xx + phi_xx - eps_xx + t_xx)).max_scalar(T::ZERO);
-                        xy_new[[i, j]] = xy + dt * (p_xy + phi_xy - eps_xy + t_xy);
-                        yy_new[[i, j]] =
-                            (yy + dt * (p_yy + phi_yy - eps_yy + t_yy)).max_scalar(T::ZERO);
-
-                        // Schwarz inequality: |⟨u'v'⟩|² ≤ ⟨u'u'⟩⟨v'v'⟩
-                        let xy_max = (xx_new[[i, j]] * yy_new[[i, j]]).sqrt();
-                        xy_new[[i, j]] = xy_new[[i, j]].clamp(-xy_max, xy_max);
-
-                        k_new[[i, j]] = half * (xx_new[[i, j]] + yy_new[[i, j]]);
-                        epsilon_new[[i, j]] = self.update_epsilon_optimized(
-                            xx_new[[i, j]],
-                            yy_new[[i, j]],
-                            k_new[[i, j]],
-                            epsilon,
-                            &velocity_gradient,
-                            &rs.epsilon,
-                            i,
-                            j,
-                            dx,
-                            dy,
-                            dt,
-                            epsilon_min,
-                        );
-                    }
+        let isotropic = Self::c(2.0 / 3.0);
+        for (component, factor) in [
+            (&mut rs.epsilon_xx, isotropic),
+            (&mut rs.epsilon_xy, T::ZERO),
+            (&mut rs.epsilon_yy, isotropic),
+        ] {
+            if let Some(component) = component {
+                let component = elements_mut(component, shape, "dissipation tensor")?;
+                for (component, &epsilon) in component.iter_mut().zip(epsilon.iter()) {
+                    *component = factor * epsilon;
                 }
             }
         }
-
-        self.apply_wall_boundary_conditions(
-            &mut xx_new,
-            &mut xy_new,
-            &mut yy_new,
-            &mut k_new,
-            &mut epsilon_new,
-        );
-
-        std::mem::swap(&mut rs.xx, &mut xx_new);
-        std::mem::swap(&mut rs.xy, &mut xy_new);
-        std::mem::swap(&mut rs.yy, &mut yy_new);
-        std::mem::swap(&mut rs.k, &mut k_new);
-        std::mem::swap(&mut rs.epsilon, &mut epsilon_new);
-
-        Ok(())
+        result
     }
 
-    /// Pressure-strain dispatch for one set of point values.
-    fn pressure_strain_optimized(
+    /// The same as [`Self::update_reynolds_stresses`].
+    ///
+    /// # Errors
+    /// As for [`Self::update_reynolds_stresses`].
+    pub fn update_reynolds_stresses_optimized(
+        &mut self,
+        rs: &mut ReynoldsStressTensor<T>,
+        velocity: &[Array2<T>; 2],
+        dt: T,
+        dx: T,
+        dy: T,
+    ) -> Result<()> {
+        self.update_reynolds_stresses(rs, velocity, dt, dx, dy)
+    }
+
+    /// Stable steps for `xx`, `xy`, `yy`, `zz` and `ε`.
+    fn integrate(
         &self,
-        xx: T,
-        xy: T,
-        yy: T,
+        transport: &mut ScalarTransport<T, 5>,
+        fields: &mut [&mut [T]; 5],
+        velocity: [&[T]; 2],
+        grid: &Grid<UniformAxis<T>, UniformAxis<T>>,
+        dt: T,
+    ) -> Result<()> {
+        let flow = ComponentVelocity {
+            u: velocity[0],
+            v: velocity[1],
+            ny: self.ny,
+        };
+        let mut closure = StressClosure {
+            model: self,
+            velocity,
+            grid,
+        };
+        let count = self.nx * self.ny;
+        let [across, along] = largest(count, |node| {
+            velocity.map(|component| <T as NumericElement>::abs(component[node]))
+        });
+        let floor = [
+            T::ZERO,
+            <T as NumericElement>::MIN_VALUE,
+            T::ZERO,
+            T::ZERO,
+            Self::c(EPSILON_MIN),
+        ];
+
+        let mut steps = SubSteps::try_new(dt)?;
+        project_onto_schwarz_interval(fields);
+        loop {
+            // C_ε < C_s, so the stresses limit the step. The off-diagonal diffusivity is
+            // at most the geometric mean of the diagonal ones, and its part of the
+            // transport rate at most twice theirs.
+            let [xx, _, yy, zz, epsilon] = &*fields;
+            let diffusivity = largest(count, |node| {
+                let stress = [xx[node], T::ZERO, yy[node]];
+                let k = Self::c(0.5) * (xx[node] + yy[node] + zz[node]);
+                let [xx, _, yy] =
+                    turbulent_diffusivity(Self::c(STRESS_TRANSPORT), k, epsilon[node], stress);
+                [yy, xx].map(|diffusivity| Self::c(3.0) * diffusivity)
+            });
+            let step = steps.next(rate_bound(grid, [along, across], diffusivity), || {
+                transport.largest_rate::<0, _, _, _>(
+                    fields.each_ref().map(|field| &**field),
+                    grid,
+                    &flow,
+                    &mut closure,
+                )
+            })?;
+            transport.advance(fields, grid, &flow, &step, floor, &mut closure);
+
+            for field in fields.iter_mut() {
+                for i in 0..self.nx {
+                    field[i * self.ny] = T::ZERO;
+                    field[(i + 1) * self.ny - 1] = T::ZERO;
+                }
+            }
+            project_onto_schwarz_interval(fields);
+            if steps.is_done() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Constant `C_ε2` that belongs to the pressure-strain model.
+    fn c2_epsilon(&self) -> T {
+        Self::c(match self.pressure_strain_model {
+            PressureStrainModel::SSG => SSG_C2_EPSILON,
+            PressureStrainModel::LinearReturnToIsotropy | PressureStrainModel::Quadratic => {
+                C2_EPSILON
+            }
+        })
+    }
+
+    /// Pressure strain for the stress `[xx, xy, yy]`. Zero where `k` or `ε` is.
+    #[inline]
+    fn redistribution(
+        &self,
+        stress: [T; 3],
         k: T,
         epsilon: T,
-        strain_rate: &[[T; 2]; 2],
-        rotation_rate: &[[T; 2]; 2],
-        i: usize,
-        j: usize,
-    ) -> T {
+        velocity_gradient: &[[T; 2]; 2],
+    ) -> Redistribution<T> {
         if epsilon <= T::ZERO || k <= T::ZERO {
-            return T::ZERO;
+            return Redistribution {
+                tensor: [T::ZERO; 3],
+                rate: T::ZERO,
+            };
         }
-
         let two_thirds = Self::c(2.0 / 3.0);
-        let time_scale = k / epsilon;
-        let a_xx = xx / k - two_thirds;
-        let a_xy = xy / k;
-        let a_yy = yy / k - two_thirds;
-
-        let s11 = strain_rate[0][0];
-        let s12 = strain_rate[0][1];
-        let s22 = strain_rate[1][1];
-
+        let inverse_k = T::ONE / k;
+        let [xx, xy, yy] = stress.map(|stress| stress * inverse_k);
+        let anisotropy = [xx - two_thirds, xy, yy - two_thirds];
+        let frequency = epsilon * inverse_k;
         match self.pressure_strain_model {
-            PressureStrainModel::LinearReturnToIsotropy => {
-                pressure_strain_linear(self.c1, a_xx, a_xy, a_yy, epsilon, k, i, j)
+            PressureStrainModel::LinearReturnToIsotropy => Redistribution {
+                tensor: pressure_strain_linear(self.c1, anisotropy, epsilon),
+                rate: self.c1 * frequency,
+            },
+            PressureStrainModel::Quadratic => {
+                let [c1, c2] = self.quadratic;
+                Redistribution {
+                    tensor: pressure_strain_quadratic(c1, c2, anisotropy, epsilon),
+                    rate: c1 * frequency,
+                }
             }
-            PressureStrainModel::Quadratic => pressure_strain_quadratic(
-                self.c1,
-                self.c1_star,
-                self.c2_star,
-                a_xx,
-                a_xy,
-                a_yy,
-                time_scale,
-                s11,
-                s12,
-                s22,
-                i,
-                j,
-            ),
             PressureStrainModel::SSG => {
-                // The SSG constants belong to b_ij = a_ij / 2.
                 let half = Self::c(0.5);
-                let ssg = &self.ssg;
-                pressure_strain_ssg(
-                    ssg.c1,
-                    ssg.c1_star,
-                    ssg.c2,
-                    ssg.c3,
-                    ssg.c3_star,
-                    ssg.c4,
-                    ssg.c5,
-                    half * a_xx,
-                    half * a_xy,
-                    half * a_yy,
-                    k,
-                    epsilon,
-                    s11,
-                    s12,
-                    s22,
-                    rotation_rate[0][1],
-                    rotation_rate[1][0],
-                    i,
-                    j,
-                )
+                let anisotropy = anisotropy.map(|a| half * a);
+                Redistribution {
+                    tensor: pressure_strain_ssg(
+                        &self.ssg,
+                        anisotropy,
+                        k,
+                        epsilon,
+                        velocity_gradient,
+                    ),
+                    // C₁ is for b_ij, half of a_ij.
+                    rate: half * self.ssg.c1 * frequency,
+                }
             }
         }
     }
@@ -292,78 +350,112 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         x: usize,
         y: usize,
     ) -> T {
-        self.pressure_strain_optimized(
-            rs.xx[[x, y]],
-            rs.xy[[x, y]],
-            rs.yy[[x, y]],
-            rs.k[[x, y]],
-            rs.epsilon[[x, y]],
-            strain_rate,
-            rotation_rate,
-            i,
-            j,
-        )
+        let velocity_gradient =
+            [0, 1].map(|i| [0, 1].map(|j| strain_rate[i][j] + rotation_rate[i][j]));
+        let [xx, xy, yy] = self
+            .redistribution(
+                [rs.xx[[x, y]], rs.xy[[x, y]], rs.yy[[x, y]]],
+                rs.k[[x, y]],
+                rs.epsilon[[x, y]],
+                &velocity_gradient,
+            )
+            .tensor;
+        match (i, j) {
+            (0, 0) => xx,
+            (0, 1) | (1, 0) => xy,
+            (1, 1) => yy,
+            _ => T::ZERO,
+        }
     }
+}
 
-    /// Optimised dissipation rate update.
-    ///
-    /// Computes the ε transport equation:
-    ///
-    /// $$\frac{\partial \varepsilon}{\partial t} = C_{\varepsilon 1} \frac{P_k \varepsilon}{k} - C_{\varepsilon 2} \frac{\varepsilon^2}{k} + \frac{\partial}{\partial x_j}\!\left(\frac{\nu_t}{\sigma_\varepsilon} \frac{\partial \varepsilon}{\partial x_j}\right)$$
-    ///
-    /// # Theorem
-    ///
-    /// For $k > 0$ and $\varepsilon > 0$, the Daly–Harlow gradient-diffusion model
-    /// with the 5-point Laplacian stencil is second-order accurate and satisfies
-    /// discrete maximum-principle consistency provided the CFL condition holds.
-    ///
-    /// **Proof sketch**: The central-difference Laplacian
-    /// $\nabla^2 \varepsilon \approx (\varepsilon_{i+1,j} - 2\varepsilon_{i,j} +
-    /// \varepsilon_{i-1,j})/\Delta x^2 + (\varepsilon_{i,j+1} - 2\varepsilon_{i,j} +
-    /// \varepsilon_{i,j-1})/\Delta y^2$ has a non-negative stencil coefficient structure
-    /// when $\Delta t \le \frac{1}{2(\nu_t/\sigma_\varepsilon)(1/\Delta x^2 + 1/\Delta y^2)}$,
-    /// ensuring no spurious extrema are introduced.
-    fn update_epsilon_optimized(
-        &self,
-        xx_new: T,
-        yy_new: T,
-        k_new: T,
-        epsilon_old: T,
-        velocity_gradient: &[[T; 2]; 2],
-        epsilon_field: &Array2<T>,
-        i: usize,
-        j: usize,
-        dx: T,
-        dy: T,
-        dt: T,
-        epsilon_min: T,
-    ) -> T {
-        if k_new <= T::ZERO || epsilon_old <= T::ZERO {
-            return epsilon_min;
+/// Schwarz inequality: `|⟨u'v'⟩|² ≤ ⟨u'u'⟩⟨v'v'⟩`
+fn project_onto_schwarz_interval<T: RealField>([xx, xy, yy, _, _]: &mut [&mut [T]; 5]) {
+    for ((xy, &xx), &yy) in xy.iter_mut().zip(xx.iter()).zip(yy.iter()) {
+        let bound = <T as NumericElement>::sqrt(xx * yy);
+        *xy = xy.max_scalar(-bound).min_scalar(bound);
+    }
+}
+
+/// Coefficients of the equations of `xx`, `xy`, `yy`, `zz` and `ε`.
+struct StressClosure<'a, T: RealField + Copy, X, Y> {
+    model: &'a ReynoldsStressModel<T>,
+    velocity: [&'a [T]; 2],
+    grid: &'a Grid<X, Y>,
+}
+
+impl<T: RealField + Copy, X: Axis<T>, Y: Axis<T>> Closure<T, 5> for StressClosure<'_, T, X, Y> {
+    const TENSOR: bool = true;
+
+    fn evaluate(&mut self, i: usize, fields: [&[T]; 5], rows: &mut [Coefficients<T>; 5]) {
+        let (ny, nx) = (self.grid.x.nodes(), self.grid.y.nodes());
+        let half = T::from_f64(0.5);
+        let [xx, xy, yy, zz, epsilon] = fields.map(|field| &field[i * ny..][..ny]);
+        let energy = |j: usize| half * (xx[j] + yy[j] + zz[j]);
+
+        for (n, row) in rows.iter_mut().enumerate() {
+            let coefficient = T::from_f64(if n == 4 {
+                DISSIPATION_TRANSPORT
+            } else {
+                STRESS_TRANSPORT
+            });
+            let along = &mut row.diffusivity[..ny];
+            let across = &mut row.diffusivity_across[..ny];
+            let cross = &mut row.diffusivity_cross[..ny];
+            for j in 0..ny {
+                [across[j], cross[j], along[j]] = turbulent_diffusivity(
+                    coefficient,
+                    energy(j),
+                    epsilon[j],
+                    [xx[j], xy[j], yy[j]],
+                );
+            }
+        }
+        if i == 0 || i + 1 == nx {
+            return;
         }
 
-        let du_dy = velocity_gradient[0][1];
-        let dv_dx = velocity_gradient[1][0];
-        let p_k = Self::c(0.5) * (-Self::c(2.0) * xx_new * du_dy - Self::c(2.0) * yy_new * dv_dx);
+        let two_thirds = T::from_f64(2.0 / 3.0);
+        let k_min = T::from_f64(K_MIN);
+        let c1 = T::from_f64(C1_EPSILON);
+        let c2 = self.model.c2_epsilon();
+        let [u, v] = self.velocity.map(|component| Rows::new(component, ny, i));
+        for j in 1..ny - 1 {
+            // The first axis of the kernel is y.
+            let [u_y, u_x] = u.gradient(self.grid, (j, i), |&u| u);
+            let [v_y, v_x] = v.gradient(self.grid, (j, i), |&v| v);
+            let gradient = [[u_x, u_y], [v_x, v_y]];
+            let (k, epsilon) = (energy(j), epsilon[j]);
+            let stress = [xx[j], xy[j], yy[j]];
 
-        let c_eps1 = Self::c(1.44);
-        let c_eps2 = Self::c(1.92);
-        let sigma_eps = Self::c(1.3);
-        let nu_t = self.c_mu * k_new * k_new / epsilon_old;
+            let production = production_tensor(stress, &gradient);
+            let Redistribution { tensor: phi, rate } =
+                self.model.redistribution(stress, k, epsilon, &gradient);
+            let isotropic = two_thirds * epsilon;
+            let sources = [
+                production[0] + phi[0] - isotropic,
+                production[1] + phi[1],
+                production[2] + phi[2] - isotropic,
+                -(phi[0] + phi[2]) - isotropic,
+            ];
+            let stress = [xx[j], xy[j], yy[j], zz[j]];
+            for (n, (source, stress)) in sources.into_iter().zip(stress).enumerate() {
+                // S = (S + r R) − r R, with the last term implicit. If a normal stress
+                // has S + r R < 0, all of S is a sink proportional to it.
+                let shifted = source + rate * stress;
+                [rows[n].source[j], rows[n].sink[j]] = if n == 1 || shifted >= T::ZERO {
+                    [shifted, rate]
+                } else {
+                    [T::ZERO, -source / stress.max_scalar(k_min)]
+                };
+            }
 
-        let production = c_eps1 * p_k * epsilon_old / k_new;
-        let destruction = c_eps2 * epsilon_old * epsilon_old / k_new;
-
-        // 5-point Laplacian stencil: ∇²ε = (ε_{i+1,j} - 2ε_{i,j} + ε_{i-1,j})/dx²
-        //                                 + (ε_{i,j+1} - 2ε_{i,j} + ε_{i,j-1})/dy²
-        let two = Self::c(2.0);
-        let eps_laplacian = (epsilon_field[[i + 1, j]] - two * epsilon_field[[i, j]]
-            + epsilon_field[[i - 1, j]])
-            / (dx * dx)
-            + (epsilon_field[[i, j + 1]] - two * epsilon_field[[i, j]] + epsilon_field[[i, j - 1]])
-                / (dy * dy);
-        let diffusion = (nu_t / sigma_eps) * eps_laplacian;
-
-        (epsilon_old + dt * (production - destruction + diffusion)).max_scalar(epsilon_min)
+            // C_ε2 ε²/k is linearised about the present ε. P_k can be negative.
+            let production = half * (production[0] + production[2]);
+            let inverse_k = T::ONE / k.max_scalar(k_min);
+            let decay = c2 * epsilon * inverse_k;
+            rows[4].source[j] = epsilon * (c1 * production.max_scalar(T::ZERO) * inverse_k + decay);
+            rows[4].sink[j] = decay + decay + c1 * (-production).max_scalar(T::ZERO) * inverse_k;
+        }
     }
 }

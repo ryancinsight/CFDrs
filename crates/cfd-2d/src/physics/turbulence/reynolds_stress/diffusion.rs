@@ -1,13 +1,22 @@
 //! Dissipation and turbulent transport terms for the RSTM.
 //!
-//! ### Dissipation Tensor ε_ij (Launder, 1975)
-//! Uses the anisotropic dissipation components stored in [`ReynoldsStressTensor`]
-//! when they are populated; otherwise applies the isotropic closure
-//! `ε_ij = (2/3) ε δ_ij`.
+//! ### Dissipation Tensor ε_ij
 //!
-//! ### Turbulent Transport T_ij (Launder et al., 1975)
-//! Triple-correlation modelling via Daly & Harlow (1970):
-//! `⟨u_i'u_j'u_k'⟩ ≈ −C_s (k³/ε²) ∂⟨u_i'u_j'⟩/∂x_k`
+//! The time step uses the isotropic closure `ε_ij = (2/3) ε δ_ij` with the transported
+//! `ε`, for which the pressure-strain models are calibrated. [`dissipation_tensor`]
+//! reads the components stored in [`ReynoldsStressTensor`] when they are populated; the
+//! time step keeps them equal to the closure.
+//!
+//! ### Turbulent Transport T_ij (Daly & Harlow, 1970)
+//!
+//! ```text
+//! T_ij = ∂/∂x_l [ C_s (k/ε) R_lm ∂R_ij/∂x_m ],    C_s = 0.22
+//! ```
+//!
+//! [`turbulent_diffusivity`] is the tensor `C_s (k/ε) R_lm`. The time step evaluates the
+//! flux at the faces of the control volumes and takes the difference, so the transport
+//! conserves `∫R_ij`. The dissipation rate has the same transport with `C_ε = 0.15`
+//! (Hanjalić & Launder, 1972).
 //!
 //! # Theorem
 //! The turbulence model must satisfy the realizability conditions for the Reynolds stress tensor.
@@ -56,55 +65,20 @@ pub fn dissipation_tensor<T: RealField + Copy>(
     }
 }
 
-/// Optimised dissipation tensor (avoids Option unwrap for hot-path).
+/// Diffusivity `C (k/ε) R_lm` of the gradient-diffusion model of Daly & Harlow (1970), in
+/// m²/s, as `[D_xx, D_xy, D_yy]`. It is zero where `k` or `ε` is.
 #[inline]
-pub fn dissipation_tensor_optimized<T: RealField + Copy>(
-    rs: &ReynoldsStressTensor<T>,
-    i: usize,
-    j: usize,
-    x: usize,
-    y: usize,
-    two_thirds: T,
-    epsilon: T,
-) -> T {
-    if let (Some(eps_xx), Some(eps_xy), Some(eps_yy)) =
-        (&rs.epsilon_xx, &rs.epsilon_xy, &rs.epsilon_yy)
-    {
-        match (i, j) {
-            (0, 0) => eps_xx[[x, y]],
-            (0, 1) | (1, 0) => eps_xy[[x, y]],
-            (1, 1) => eps_yy[[x, y]],
-            _ => T::ZERO,
-        }
-    } else {
-        match (i, j) {
-            (0, 0) | (1, 1) => two_thirds * epsilon,
-            _ => T::ZERO,
-        }
-    }
-}
-
-/// Compute turbulent transport `T_ij` via triple-correlation modelling.
-///
-/// `T_ij = −∂⟨u_i'u_j'u_k'⟩/∂x_k ≈ C_s (k³/ε²) ∇²⟨u_i'u_j'⟩`
-#[inline]
-pub fn turbulent_transport<T: RealField + Copy>(
+pub fn turbulent_diffusivity<T: RealField>(
+    coefficient: T,
     k: T,
     epsilon: T,
-    stress_gradient: &[[T; 2]; 2],
-    i: usize,
-    j: usize,
-) -> T {
-    let c_s = c::<T>(0.11);
-    let diffusion_coeff = c_s * k * k * k / (epsilon * epsilon);
-
-    match (i, j) {
-        (0, 0) => -diffusion_coeff * stress_gradient[0][0],
-        (0, 1) | (1, 0) => {
-            -diffusion_coeff * c::<T>(0.5) * (stress_gradient[0][1] + stress_gradient[1][0])
-        }
-        (1, 1) => -diffusion_coeff * stress_gradient[1][1],
-        _ => T::ZERO,
+    stress: [T; 3],
+) -> [T; 3] {
+    if k > T::ZERO && epsilon > T::ZERO {
+        let scale = coefficient * k / epsilon;
+        stress.map(|stress| scale * stress)
+    } else {
+        [T::ZERO; 3]
     }
 }
 
@@ -142,8 +116,12 @@ mod tests {
     }
 
     #[test]
-    fn turbulent_transport_uses_stress_gradient() {
-        let transport: f64 = turbulent_transport(0.5, 0.2, &[[1.0, 2.0], [2.0, 3.0]], 0, 1);
-        assert!(transport.is_finite());
+    fn turbulent_diffusivity_is_proportional_to_the_stress() {
+        let stress = [1.2, -0.3, 0.6];
+        let diffusivity = turbulent_diffusivity(0.22, 1.5, 0.4, stress);
+        for (value, stress) in diffusivity.into_iter().zip(stress) {
+            assert_relative_eq!(value, 0.22 * 1.5 / 0.4 * stress, epsilon = 1e-15);
+        }
+        assert_eq!(turbulent_diffusivity(0.22, 0.0, 0.0, [0.0; 3]), [0.0; 3]);
     }
 }

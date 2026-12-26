@@ -1,9 +1,15 @@
 //! Pressure-strain correlation model implementations.
 //!
 //! Three variants are provided, selected at runtime via [`super::PressureStrainModel`]:
-//! - **Linear** (Rotta, 1951): `Φ_ij = −C₁(ε/k) b_ij`
-//! - **Quadratic** (Speziale et al., 1991): slow + rapid quadratic terms
-//! - **SSG** (Speziale-Sarkar-Gatski, 1991): full non-linear formulation
+//! - **Linear** (Rotta, 1951): `Φ_ij = −C₁ ε a_ij`
+//! - **Quadratic** (Sarkar & Speziale, 1990): quadratic return to isotropy
+//! - **SSG** (Speziale-Sarkar-Gatski, 1991): full non-linear formulation with the mean
+//!   strain and rotation
+//!
+//! The anisotropy is `a_ij = ⟨u_i'u_j'⟩/k − (2/3)δ_ij` for the first two and
+//! `b_ij = a_ij/2` for SSG, as in the publications. Every function returns the three
+//! components in the plane of the mean flow, in m²/s³. The tensor is redistributive, so
+//! `Φ_zz = −Φ_xx − Φ_yy`.
 //!
 //! # Theorem
 //! The turbulence model must satisfy the realizability conditions for the Reynolds stress tensor.

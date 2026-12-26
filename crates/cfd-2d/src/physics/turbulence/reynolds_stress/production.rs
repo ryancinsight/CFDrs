@@ -13,6 +13,27 @@
 use super::tensor::ReynoldsStressTensor;
 use eunomia::RealField;
 
+/// Compute `P_xx`, `P_xy` and `P_yy` for a mean flow in the plane.
+///
+/// `P_zz` is zero, so the production of `k` is `P_k = (P_xx + P_yy)/2`.
+///
+/// # Arguments
+/// * `stress` — `[⟨u'u'⟩, ⟨u'v'⟩, ⟨v'v'⟩]`
+/// * `velocity_gradient` — `[[dU/dx, dU/dy], [dV/dx, dV/dy]]`
+#[inline]
+pub fn production_tensor<T: RealField>(
+    [xx, xy, yy]: [T; 3],
+    velocity_gradient: &[[T; 2]; 2],
+) -> [T; 3] {
+    let [[du_dx, du_dy], [dv_dx, dv_dy]] = *velocity_gradient;
+    let two = T::from_f64(2.0);
+    [
+        -two * (xx * du_dx + xy * du_dy),
+        -(xx * dv_dx + xy * dv_dy + xy * du_dx + yy * du_dy),
+        -two * (xy * dv_dx + yy * dv_dy),
+    ]
+}
+
 /// Compute the production tensor component `P_ij` at grid point `(x, y)`.
 ///
 /// # Arguments
@@ -29,21 +50,12 @@ pub fn production_term<T: RealField + Copy>(
     x: usize,
     y: usize,
 ) -> T {
-    let du_dx = velocity_gradient[0][0];
-    let du_dy = velocity_gradient[0][1];
-    let dv_dx = velocity_gradient[1][0];
-    let dv_dy = velocity_gradient[1][1];
-
-    let xx = rs.xx[[x, y]];
-    let xy = rs.xy[[x, y]];
-    let yy = rs.yy[[x, y]];
-
-    let two = T::from_f64(2.0);
-
+    let stress = [rs.xx[[x, y]], rs.xy[[x, y]], rs.yy[[x, y]]];
+    let [xx, xy, yy] = production_tensor(stress, velocity_gradient);
     match (i, j) {
-        (0, 0) => -two * xx * du_dx - two * xy * du_dy,
-        (0, 1) | (1, 0) => -xx * dv_dx - xy * dv_dy - xy * du_dx - yy * du_dy,
-        (1, 1) => -two * xy * dv_dx - two * yy * dv_dy,
+        (0, 0) => xx,
+        (0, 1) | (1, 0) => xy,
+        (1, 1) => yy,
         _ => T::ZERO,
     }
 }
