@@ -85,6 +85,10 @@ use std::ops::Range;
 /// A step beyond it is refused, because it would look like a hang.
 const MAX_SUB_STEPS: f64 = 1e6;
 
+/// Rate at which a held node returns to its value, in `1/s`. It exceeds every transport
+/// rate, so the node keeps the value (Patankar 1980, §7.2-3).
+const HOLD_RATE: f64 = 1e25;
+
 /// Coefficients of one scalar at the nodes of a row.
 #[derive(Debug, Clone)]
 pub(crate) struct Coefficients<T> {
@@ -111,6 +115,16 @@ impl<T: RealField> Coefficients<T> {
             source: vec![T::ZERO; nx],
             sink: vec![T::ZERO; nx],
         }
+    }
+
+    /// Hold node `i`, which lies outside the flow, at `value`. It does not count in the
+    /// change of the field.
+    #[inline]
+    pub(crate) fn hold(&mut self, i: usize, value: T, diffusivity: T) {
+        let rate = T::from_f64(HOLD_RATE);
+        self.diffusivity[i] = diffusivity;
+        self.source[i] = rate * value;
+        self.sink[i] = rate;
     }
 }
 
@@ -567,6 +581,8 @@ pub(crate) struct ScalarTransport<T, const N: usize> {
     row_velocity: Vec<T>,
     south_velocity: Vec<T>,
     north_velocity: Vec<T>,
+    /// `∇·U` in the control volumes of the present row.
+    divergence: Vec<T>,
     /// Transport rates of the interior nodes of the present row.
     rates: Vec<T>,
 }
@@ -598,6 +614,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
             row_velocity: vec![T::ZERO; nx.saturating_sub(1)],
             south_velocity: vec![T::ZERO; interior],
             north_velocity: vec![T::ZERO; interior],
+            divergence: vec![T::ZERO; interior],
             rates: vec![T::ZERO; interior],
         }
     }
@@ -645,9 +662,9 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
 
     /// Advance the fields by one step. Only interior nodes change.
     ///
-    /// Returns the largest `Σ|φ' − φ| / Σ|φ'|` over the interior nodes among the fields
-    /// for a local step, and zero otherwise. The change is not finite if a new
-    /// value is not.
+    /// Returns the largest `Σ|φ' − φ| / Σ|φ'|` among the fields for a local step, and zero
+    /// otherwise. The sums cover the interior nodes that are not held. The change is not
+    /// finite if a new value is not.
     ///
     /// # Arguments
     /// * `fields` - `φ`, with the boundary values on the edge of the grid
@@ -689,6 +706,9 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
                 &mut self.next,
             );
             self.set_velocity(flow, j);
+            if j > 0 {
+                self.set_divergence(grid, j);
+            }
             for n in 0..N {
                 self.set_conductance::<_, _, C>(n, grid, j);
                 self.set_flux(n, fields[n], grid, j);
@@ -699,9 +719,13 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
                     let row = &mut fields[n][j * nx + 1..][..nx - 2];
                     self.update_row::<_, _, _, C>(n, row, grid, j, step, floor[n]);
                     if S::LOCAL {
-                        for (&new, &old) in row.iter().zip(&self.scalars[n].here[1..]) {
-                            change[n] += <T as NumericElement>::abs(new - old);
-                            total[n] += <T as NumericElement>::abs(new);
+                        let old = &self.scalars[n].here[1..];
+                        let sink = &self.present[n].sink[1..];
+                        for ((&new, &old), &sink) in row.iter().zip(old).zip(sink) {
+                            if sink < T::from_f64(HOLD_RATE) {
+                                change[n] += <T as NumericElement>::abs(new - old);
+                                total[n] += <T as NumericElement>::abs(new);
+                            }
                         }
                     }
                 }
@@ -727,6 +751,19 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         flow.along_y(j, &mut self.north_velocity);
         if j > 0 {
             flow.along_x(j, &mut self.row_velocity);
+        }
+    }
+
+    /// `∇·U` in the control volumes of row `j`, which is the same for every scalar.
+    #[inline]
+    fn set_divergence<X: Axis<T>, Y: Axis<T>>(&mut self, grid: &Grid<X, Y>, j: usize) {
+        let count = self.divergence.len();
+        let (west, east) = (&self.row_velocity[..count], &self.row_velocity[1..=count]);
+        let (south, north) = (&self.south_velocity[..count], &self.north_velocity[..count]);
+        let inverse_height = grid.y.inverse_width(j);
+        for (i, divergence) in self.divergence.iter_mut().enumerate() {
+            *divergence = (east[i] - west[i]) * grid.x.inverse_width(i + 1)
+                + (north[i] - south[i]) * inverse_height;
         }
     }
 
@@ -873,18 +910,15 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
         let source = &self.present[n].source[1..][..count];
         let sink = &self.present[n].sink[1..][..count];
         let flux = &self.row.flux[..=count];
-        let velocity = &self.row_velocity[..=count];
+        let divergence = &self.divergence[..count];
         let (south_flux, north_flux) = (&rows.south.flux[..count], &rows.north.flux[..count]);
-        let south_velocity = &self.south_velocity[..count];
-        let north_velocity = &self.north_velocity[..count];
         let rates = &self.rates[..count];
         let inverse_height = grid.y.inverse_width(j);
         for i in 0..count {
             let phi = old[i];
-            let gain = (flux[i] - flux[i + 1] + phi * (velocity[i + 1] - velocity[i]))
-                * grid.x.inverse_width(i + 1)
-                + (south_flux[i] - north_flux[i] + phi * (north_velocity[i] - south_velocity[i]))
-                    * inverse_height;
+            let gain = (flux[i] - flux[i + 1]) * grid.x.inverse_width(i + 1)
+                + (south_flux[i] - north_flux[i]) * inverse_height
+                + phi * divergence[i];
             let dt = step.at(rates[i]);
             let value = (phi + dt * (gain + source[i])) / (T::ONE + dt * sink[i]);
             // A value that is not a number stays one.

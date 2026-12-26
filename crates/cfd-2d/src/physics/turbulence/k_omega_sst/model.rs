@@ -56,10 +56,6 @@ pub struct KOmegaSSTModel<T: RealField> {
     transport: ScalarTransport<T, 2>,
 }
 
-/// Rate at which a node inside a wall returns to its value, in `1/s`. It exceeds every
-/// transport rate, so the node keeps the value (Patankar 1980, §7.2-3).
-const HOLD_RATE: f64 = 1e25;
-
 /// `|S|² = 2 S_ij S_ij`.
 #[inline]
 fn strain_rate_squared<T: RealField>(gradient: &[[T; 2]; 2]) -> T {
@@ -413,14 +409,11 @@ where
         }
 
         // The model holds the values inside a wall.
-        let hold = T::from_f64(HOLD_RATE);
         for i in 1..nx - 1 {
             if !<T as NumericElement>::is_finite((self.inverse_wall_distance)(i, j)) {
                 let nu = (self.nu)(first + i);
-                [k_diffusivity[i], omega_diffusivity[i]] = [nu; 2];
-                [k_source[i], omega_source[i]] =
-                    [hold * k.here[i], hold * larger(omega_min, omega.here[i])];
-                [k_sink[i], omega_sink[i]] = [hold; 2];
+                k_row.hold(i, k.here[i], nu);
+                omega_row.hold(i, larger(omega_min, omega.here[i]), nu);
             }
         }
     }

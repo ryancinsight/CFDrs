@@ -188,13 +188,18 @@
   - The inlet values follow from the inlet velocity (intensity 1%, length scale
     7% of the height). They belonged to a velocity of 0.1 m/s.
   - Errors of the turbulence model reach the caller of `solve`, and a solve is
-    converged only when `k` and `ω` are steady as well.
+    converged only when `k` and `ω` are steady in the fluid cells as well.
   - `VenturiSolver2D::enable_high_re_mode` closes the faces of solid cells in the
     pressure correction. The mode diverged without it, also in laminar flow. It
     converges on coarse grids now, but not in general: on 48 × 32 cells the residual
     stalls between 5e-5 and 9e-2, and the flux through the outlet of a Casson fluid at
     a Reynolds number of 6000 was as low as half of that at the inlet. With
     `converged = false` the throat values of `VenturiFlowSolution` are not usable.
+
+- [patch] `u_throat_mean`, `u_inlet` and `p_outlet` of `VenturiFlowSolution` weight the
+  rows with their heights. They were plain means over the rows, which is wrong on a
+  stretched grid: the mean throat velocity was 4% too high on 16 rows whose heights
+  differ by a factor of 3. Results on uniform grids are the same.
 
 - [patch] The momentum equations of `NavierStokesSolver2D` take the viscosity at
   the cell face. They used one value for all faces of a control volume and lost
