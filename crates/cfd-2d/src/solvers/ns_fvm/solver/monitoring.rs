@@ -209,6 +209,27 @@ mod tests {
         }
     }
 
+    /// A flow that almost stops leaves an imbalance far above its inflow, which is not a
+    /// divergence. Network channels are solved again from their old field in this way, with
+    /// relaxation factors like these.
+    #[test]
+    fn a_flow_that_almost_stops_does_not_count_as_diverged() {
+        let config = SIMPLEConfig {
+            alpha_u: 0.35,
+            alpha_p: 0.1,
+            max_iterations: 8000,
+            ..SIMPLEConfig::default()
+        };
+        let grid = StaggeredGrid2D::new(40, 16, 5e-3, 1e-3);
+        let blood = BloodModel::Newtonian(3.5e-3);
+        let mut solver = NavierStokesSolver2D::new(grid, blood, 1000.0, config);
+        let flowing = solver.solve_parabolic_inlet(0.1).expect("the full flow");
+        assert!(flowing.converged);
+        solver
+            .solve_parabolic_inlet(1e-11)
+            .expect("the solver must not report a divergence");
+    }
+
     /// A loose tolerance has the effect of a fine grid: the mean imbalance of a cell meets
     /// it long before the flow through the constriction is that of the inlet.
     #[test]

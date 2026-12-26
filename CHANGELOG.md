@@ -222,8 +222,11 @@
     backward-step solvers and to channel networks. `residual` and `final_residual` have no
     unit now. Without inflow the residual is the imbalance, as before.
   - Slow flows take more iterations: bifurcations at 5 mm/s take 2.5 to 4.4 times as many, and
-    their flow error falls from 2 to 10% to at most 0.1%. An inflow of more than
-    1 kg/(m·s) can take fewer.
+    their flow error falls from 2 to 10% to at most 0.1%.
+  - An inflow of more than 1 kg/(m·s) can stop earlier, with a pressure that is further from
+    its final value. A plain channel at a Reynolds number of 100 and 100 kg/(m·s) stops after
+    291 iterations instead of 822, with a pressure drop of -330 Pa instead of +987 Pa. The
+    final value is +1003 Pa. Reduce the tolerance for such flows if you use the pressure.
   - `SIMPLEConfig::tolerance` was documented as a tolerance on the velocity residual. The
     residual of the momentum equations is not tested, and the pressure can still change
     after continuity has converged.

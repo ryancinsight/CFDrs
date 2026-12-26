@@ -25,9 +25,14 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
     /// `r` admits an error of the flow of about `N r`: 0.4% for `r = 1e-6` on 100 × 40 cells,
     /// and more than the bound of 1% on more than 10⁴ cells.
     ///
-    /// The residual of the momentum equations is not tested. Continuity can hold while the
-    /// pressure still changes, most of all at low Reynolds numbers on fine grids. A pressure
-    /// drop needs a comparison of two tolerances.
+    /// A converged solution conserves mass, so flow rates and mean velocities are reliable. The
+    /// residual of the momentum equations is not tested. The pressure, and everything derived
+    /// from it, can be far off, even in sign, most of all at low Reynolds numbers on fine grids.
+    /// Local quantities such as the wall shear or a reattachment length can still change too.
+    ///
+    /// For a pressure drop, reduce the tolerance until the pressure drop stops changing. Start
+    /// well below `1e-6`: looser tolerances can stop at the same iteration, because of the
+    /// bound of 1%.
     ///
     /// [`SIMPLEConfig::tolerance`]: crate::solvers::ns_fvm::SIMPLEConfig::tolerance
     pub fn solve(&mut self, u_inlet: T) -> Result<SolveResult<T>, Error> {
@@ -108,7 +113,11 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
                     .update_viscosity(&self.grid, &self.blood, self.config.alpha_mu);
             }
 
-            let continuity = self.continuity_error().relative();
+            let continuity = self.continuity_error();
+            // The guard against divergence takes the imbalance in kg/(m·s): relative to an
+            // inflow that has almost stopped, a sound field can have any imbalance.
+            let largest_imbalance = continuity.largest;
+            let continuity = continuity.relative();
             last_residual = continuity.rms.max_scalar(turbulence_change);
 
             if tracing::enabled!(tracing::Level::DEBUG) {
@@ -165,10 +174,10 @@ impl<T: CfdScalar + Copy + FloatElement> NavierStokesSolver2D<T> {
             // high-Re or highly branched cases can settle before being judged.
             if iteration > 50 {
                 let growth_limit: T = <T as FloatElement>::from_f64(1e6);
-                if continuity.largest > growth_limit {
+                if largest_imbalance > growth_limit {
                     return Err(Error::Solver(format!(
                         "SIMPLE solver diverged: max pointwise residual {} exceeds limit",
-                        <T as NumericElement>::to_f64(continuity.largest)
+                        <T as NumericElement>::to_f64(largest_imbalance)
                     )));
                 }
             }
