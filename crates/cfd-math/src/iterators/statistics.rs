@@ -1,58 +1,47 @@
 //! Statistical operations for iterators
 
-use eunomia::{FloatElement, NumericElement, RealField};
-
-fn from_usize<T: FloatElement>(value: usize) -> T {
-    let value_u64 =
-        u64::try_from(value).expect("invariant: usize fits into u64 on supported targets");
-    <T as FloatElement>::from_f64(<u64 as NumericElement>::to_f64(value_u64))
-}
+use eunomia::{FloatElement, RealField};
+use tyche_core::{CheckedMean, CheckedMoments, SampleVariance};
 
 /// Extension trait for statistical operations on iterators
 pub trait StatisticsIteratorExt: Iterator {
-    /// Compute mean using single-pass iterator
+    /// Compute mean using `tyche_core::CheckedMean` single-pass accumulation
     fn mean<T>(self) -> Option<T>
     where
         Self: Iterator<Item = T> + Sized,
         T: RealField + FloatElement + Copy,
     {
-        let (sum, count) = self.fold((T::ZERO, 0), |(sum, count), x| (sum + x, count + 1));
-        if count > 0 {
-            Some(sum / from_usize(count))
-        } else {
-            None
+        let mut acc = CheckedMean::new();
+        for x in self {
+            acc.update(x).ok()?;
         }
+        acc.mean().ok()
     }
 
-    /// Compute variance using Welford's online algorithm
+    /// Compute sample variance using `tyche_core::CheckedMoments` (Welford-backed)
     fn variance<T>(self) -> Option<T>
     where
         Self: Iterator<Item = T> + Sized,
         T: RealField + FloatElement + Copy,
     {
-        let (count, _mean, m2) = self.fold((0usize, T::ZERO, T::ZERO), |(count, mean, m2), x| {
-            let current_count = count + 1;
-            let delta = x - mean;
-            let current_mean = mean + delta / from_usize(current_count);
-            let delta2 = x - current_mean;
-            let current_m2 = m2 + delta * delta2;
-            (current_count, current_mean, current_m2)
-        });
-
-        if count > 1 {
-            Some(m2 / from_usize(count - 1))
-        } else {
-            None
+        let mut acc = CheckedMoments::new();
+        for x in self {
+            acc.update(x).ok()?;
         }
+        acc.variance::<SampleVariance>().ok()
     }
 
-    /// Compute standard deviation
+    /// Compute sample standard deviation using `tyche_core::CheckedMoments`
     fn std_dev<T>(self) -> Option<T>
     where
         Self: Iterator<Item = T> + Sized,
         T: RealField + FloatElement + Copy,
     {
-        self.variance().map(NumericElement::sqrt)
+        let mut acc = CheckedMoments::new();
+        for x in self {
+            acc.update(x).ok()?;
+        }
+        acc.standard_deviation::<SampleVariance>().ok()
     }
 }
 
