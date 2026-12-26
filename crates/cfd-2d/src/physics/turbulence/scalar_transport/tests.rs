@@ -5,7 +5,7 @@
 
 use super::{
     Axis, CellAxis, Closure, Coefficients, FaceVelocity, GlobalStep, Grid, LocalStep,
-    NodalVelocity, ScalarTransport, SubSteps, UniformAxis, largest, rate_bound,
+    NodalVelocity, ScalarTransport, SubSteps, UniformAxis, largest, largest_velocity, rate_bound,
 };
 use eunomia::assert_relative_eq;
 use leto::geometry::Vector2;
@@ -235,7 +235,7 @@ fn transport_conserves_the_integral() {
         let mut transport = ScalarTransport::<_, 1>::new(nodes);
         fill_images(&mut phi);
         let (start, initial) = (integral(&phi), phi.clone());
-        let rate = transport.largest_rate::<0, _, _>([&phi], &grid, &flow, &mut closure);
+        let rate = transport.largest_rate::<0, _, _, _>([&phi], &grid, &flow, &mut closure);
         let step = GlobalStep(1.0 / rate);
         for _ in 0..200 {
             transport.advance(
@@ -279,7 +279,7 @@ fn transport_is_monotone_at_the_stability_limit() {
         let (sources, sinks) = (random(5.0), random(1e6));
         let flow = FaceField(|i, j| u[j * nx + i] - 1.0, |i, j| v[j * nx + i] - 1.0);
         let mut plain = Given::without_sources(diffusivity.clone());
-        let rate = transport.largest_rate::<0, _, _>([&phi], &grid, &flow, &mut plain);
+        let rate = transport.largest_rate::<0, _, _, _>([&phi], &grid, &flow, &mut plain);
         let step = GlobalStep(1.0 / rate);
 
         let mut moved = phi.clone();
@@ -444,13 +444,16 @@ fn rate_bound_covers_the_largest_rate() {
     let rates = |velocity: &[Vector2<f64>], closure: &mut Given| {
         let [highest] = largest(nx * ny, |k| [closure.diffusivity[k]]);
         let flow = NodalVelocity::new(velocity, nx);
-        let rate = ScalarTransport::new(nx).largest_rate::<0, _, _>(
+        let rate = ScalarTransport::new(nx).largest_rate::<0, _, _, _>(
             [&vec![1.0; nx * ny]],
             &grid,
             &flow,
             closure,
         );
-        (rate, rate_bound(&grid, velocity, highest))
+        (
+            rate,
+            rate_bound(&grid, largest_velocity(velocity), [highest; 2]),
+        )
     };
     let (rate, bound) = rates(&velocity, &mut closure);
     assert!(rate <= bound && bound < 4.0 * rate, "{rate} and {bound}");
@@ -462,4 +465,151 @@ fn rate_bound_covers_the_largest_rate() {
     closure.diffusivity[2 * nx + 1] = f64::INFINITY;
     let (rate, bound) = rates(&velocity, &mut closure);
     assert!(!rate.is_finite() && !bound.is_finite());
+}
+
+/// Coefficients of a tensor diffusivity that does not depend on the field.
+struct GivenTensor {
+    /// `Γ_xx`, `Γ_xy` and `Γ_yy`
+    diffusivity: [Vec<f64>; 3],
+    source: Vec<f64>,
+    sink: f64,
+}
+
+impl Closure<f64, 1> for GivenTensor {
+    const TENSOR: bool = true;
+
+    fn evaluate(&mut self, j: usize, _: [&[f64]; 1], [row]: &mut [Coefficients<f64>; 1]) {
+        let nodes = j * row.sink.len()..(j + 1) * row.sink.len();
+        let [xx, xy, yy] = &self.diffusivity;
+        row.diffusivity.copy_from_slice(&xx[nodes.clone()]);
+        row.diffusivity_cross.copy_from_slice(&xy[nodes.clone()]);
+        row.diffusivity_across.copy_from_slice(&yy[nodes.clone()]);
+        row.source.copy_from_slice(&self.source[nodes]);
+        row.sink.fill(self.sink);
+    }
+}
+
+/// Steady `0 = ∇·(D ∇φ) + s − pφ` with `φ = exp(x + y/2)` and
+/// `D = [[1 + x, 0.6], [0.6, 1 + y]]`, for which `∇·(D∇φ) = [(1 + x) + 0.6 + (1 + y)/4 +
+/// 3/2] φ`. Without the off-diagonal terms the error does not fall with the spacing.
+#[test]
+fn tensor_diffusion_converges_with_second_order() {
+    let errors = [8, 16, 32].map(|n: usize| {
+        let nodes = n + 1;
+        let h = 1.0 / n as f64;
+        let sample = |f: &dyn Fn(f64, f64) -> f64| -> Vec<f64> {
+            (0..nodes * nodes)
+                .map(|k| f((k % nodes) as f64 * h, (k / nodes) as f64 * h))
+                .collect()
+        };
+        let exact = |x: f64, y: f64| (x + 0.5 * y).exp();
+        let sink = 10.0;
+        let divergence = |x: f64, y: f64| (1.0 + x) + 0.6 + 0.25 * (1.0 + y) + 1.0 + 0.5;
+        let mut closure = GivenTensor {
+            diffusivity: [
+                sample(&|x, _| 1.0 + x),
+                sample(&|_, _| 0.6),
+                sample(&|_, y| 1.0 + y),
+            ],
+            source: sample(&|x, y| (sink - divergence(x, y)) * exact(x, y)),
+            sink,
+        };
+        let solution = sample(&exact);
+        let mut field = solution.clone();
+        for j in 1..n {
+            field[j * nodes + 1..(j + 1) * nodes - 1].fill(1.0);
+        }
+        let axis = || UniformAxis::try_new(nodes, h).expect("valid axis");
+        let grid = Grid {
+            x: axis(),
+            y: axis(),
+        };
+        let rest = FaceField(|_, _| 0.0, |_, _| 0.0);
+        let mut transport = ScalarTransport::with_tensor_diffusivity(nodes);
+        for _ in 0..100_000 {
+            let floor = [f64::MIN];
+            let fields = &mut [field.as_mut_slice()];
+            let change = transport.advance(fields, &grid, &rest, &LocalStep, floor, &mut closure);
+            if change < 1e-12 {
+                break;
+            }
+        }
+        field
+            .iter()
+            .zip(&solution)
+            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()))
+    });
+    let order = (errors[1] / errors[2]).log2();
+    assert!(order > 1.9, "order {order} from {errors:?}");
+    assert!(errors[2] < 1e-3, "{errors:?}");
+}
+
+/// Random fields and positive semi-definite tensors at the stability limit: the integral
+/// changes only by the fluxes through the boundary, which are zero here, and no new
+/// extremes appear.
+#[test]
+fn tensor_diffusion_is_conservative_and_monotone() {
+    let mut noise = Noise(23);
+    let (nx, ny) = (12, 10);
+    let grid = Grid {
+        x: UniformAxis::try_new(nx, 0.3).expect("valid axis"),
+        y: UniformAxis::try_new(ny, 0.2).expect("valid axis"),
+    };
+    let rest = FaceField(|_, _| 0.0, |_, _| 0.0);
+    let mut transport = ScalarTransport::with_tensor_diffusivity(nx);
+    for case in 0..200 {
+        let mut phi: Vec<f64> = (0..nx * ny).map(|_| noise.next()).collect();
+        if case % 2 == 0 {
+            for value in &mut phi {
+                *value = value.round();
+            }
+        }
+        let mut diffusivity = [vec![0.0; nx * ny], vec![0.0; nx * ny], vec![0.0; nx * ny]];
+        for j in 2..ny - 2 {
+            for i in 2..nx - 2 {
+                // The nodes next to the boundary have no diffusivity.
+                let (a, b) = (noise.next(), noise.next());
+                diffusivity[0][j * nx + i] = a;
+                diffusivity[1][j * nx + i] = (2.0 * noise.next() - 1.0) * (a * b).sqrt();
+                diffusivity[2][j * nx + i] = b;
+            }
+        }
+        let mut closure = GivenTensor {
+            diffusivity,
+            source: vec![0.0; nx * ny],
+            sink: 0.0,
+        };
+        let before = phi.clone();
+        let rate = transport.largest_rate::<0, _, _, _>([&phi], &grid, &rest, &mut closure);
+        let step = GlobalStep(1.0 / rate);
+        let floor = [f64::MIN];
+        transport.advance(
+            &mut [phi.as_mut_slice()],
+            &grid,
+            &rest,
+            &step,
+            floor,
+            &mut closure,
+        );
+
+        let sum = |phi: &[f64]| phi.iter().sum::<f64>();
+        assert_relative_eq!(sum(&phi) / sum(&before), 1.0, epsilon = 1e-13);
+        assert_ne!(phi, before);
+        for j in 1..ny - 1 {
+            for i in 1..nx - 1 {
+                let near = [0, 1, nx].into_iter().flat_map(|step| {
+                    let node = j * nx + i;
+                    [before[node - step], before[node + step]]
+                });
+                let range = near.fold([f64::MAX, f64::MIN], |[low, high], value| {
+                    [low.min(value), high.max(value)]
+                });
+                let value = phi[j * nx + i];
+                assert!(
+                    value >= range[0] - 1e-14 && value <= range[1] + 1e-14,
+                    "case {case}, node ({i}, {j}): {value} outside {range:?}"
+                );
+            }
+        }
+    }
 }

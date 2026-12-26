@@ -5,7 +5,7 @@ use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryManager;
 use crate::physics::turbulence::constants::EPSILON_MIN;
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
-    largest, rate_bound,
+    largest, largest_velocity, rate_bound,
 };
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::{Error, Result};
@@ -127,11 +127,13 @@ impl<T: RealField> SpalartAllmaras<T> {
         };
         let mut integrate = || {
             let mut steps = SubSteps::try_new(dt)?;
+            let fastest = largest_velocity(velocity);
             loop {
-                let bound = rate_bound(&grid, velocity, field_bound(nu_tilde)) * gradient_margin;
+                let bound =
+                    rate_bound(&grid, fastest, [field_bound(nu_tilde); 2]) * gradient_margin;
                 let step = steps.next(bound, || {
                     gradient_margin
-                        * transport.largest_rate::<0, _, _>(
+                        * transport.largest_rate::<0, _, _, _>(
                             [&*nu_tilde],
                             &grid,
                             &flow,

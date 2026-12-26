@@ -26,7 +26,7 @@ use crate::physics::turbulence::constants::{
 };
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, FaceVelocity, Grid, LocalStep, NodalVelocity, Rows,
-    ScalarTransport, SubSteps, UniformAxis, largest, rate_bound,
+    ScalarTransport, SubSteps, UniformAxis, largest, largest_velocity, rate_bound,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use aequitas::systems::si::quantities::KinematicViscosity;
@@ -466,6 +466,7 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
         let wall_distance = |_, j: usize| T::from_f64(j.min(ny - 1 - j) as f64) * dy;
 
         let mut steps = SubSteps::try_new(dt)?;
+        let fastest = largest_velocity(velocity);
         loop {
             let mut closure = SstClosure {
                 f2: &mut self.f2,
@@ -486,9 +487,13 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
                 k.len(),
                 |node| [k[node] / omega[node].max_scalar(omega_min)],
             );
-            let step = steps.next(rate_bound(&grid, velocity, viscosity + nu_t), || {
-                self.transport
-                    .largest_rate::<0, _, _>([&*k, &*omega], &grid, &flow, &mut closure)
+            let step = steps.next(rate_bound(&grid, fastest, [viscosity + nu_t; 2]), || {
+                self.transport.largest_rate::<0, _, _, _>(
+                    [&*k, &*omega],
+                    &grid,
+                    &flow,
+                    &mut closure,
+                )
             })?;
             self.transport.advance(
                 &mut [&mut *k, &mut *omega],

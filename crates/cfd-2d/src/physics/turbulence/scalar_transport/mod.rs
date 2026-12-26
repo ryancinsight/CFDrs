@@ -38,16 +38,27 @@
 //! Time integration is explicit Euler for the transport and `s`, and implicit for the
 //! sink: `φ ← (φ + Δt (transport + s)) / (1 + Δt p)`.
 //!
+//! The diffusivity of a closure can be a symmetric tensor. Its diagonal takes the place
+//! of `Γ` on the faces normal to each axis, and the off-diagonal part adds the flux
+//! `−Γ_xy ∂φ/∂t`. The derivative `∂φ/∂t` along the face is the central one, limited to
+//! zero or to twice the smallest of the four one-sided differences at the two nodes
+//! (Sharma & Hammett 2007). It is second-order accurate where `φ` is smooth and
+//! monotone.
+//!
 //! # Theorem (positivity and maximum principle)
 //!
-//! Let `Λ = Σ_f (|u_f| + Γ_f/d) A_f/V` be the transport rate of a node. For
+//! Let `Λ = Σ_f (|u_f| + Γ_f/d + 2|Γ_xy,f|/d_t) A_f/V` be the transport rate of a node,
+//! where `d_t` is the distance of the nodes along the face. For
 //! `Δt Λ ≤ 1` the new value is non-negative if the old field is, and without `s` and
 //! `p` it lies between the smallest and the largest old value.
 //!
 //! **Proof.** The increment `c` lies between zero and `φ_D − φ_U`, and between zero and
 //! `φ_U − φ_UU`. On an inflow face `P` is `D`, so `φ_f − φ_P = α (φ_U − φ_P)` with
 //! `0 ≤ α ≤ 1`. On an outflow face `P` is `U`, so `−(φ_f − φ_P) = α (φ_UU − φ_P)` with
-//! `0 ≤ α ≤ 1`. The transport is therefore `Σ_n a_n (φ_n − φ_P)` with `a_n ≥ 0` and
+//! `0 ≤ α ≤ 1`. The limited derivative along a face has the sign of both one-sided
+//! differences at `P` and at most twice their size. Its flux into `P`, of either sign, is
+//! therefore `α |Γ_xy,f| (φ_n − φ_P)/d_t` with `0 ≤ α ≤ 2` and `n` the neighbour on the
+//! higher or on the lower side. The transport is therefore `Σ_n a_n (φ_n − φ_P)` with `a_n ≥ 0` and
 //! `Σ a_n ≤ Λ`, and `φ_P + Δt Σ_n a_n (φ_n − φ_P)` is a convex combination of old
 //! values. Adding `Δt s ≥ 0` and dividing by `1 + Δt p ≥ 1` keeps the sign. ∎
 //!
@@ -55,6 +66,8 @@
 //!
 //! - van Leer, B. (1977). *J. Comput. Phys.* 23(3), 276–299.
 //! - Patankar, S. V. (1980). *Numerical Heat Transfer and Fluid Flow*, §5.2 and §7.2.
+//! - Sharma, P. & Hammett, G. W. (2007). Preserving monotonicity in anisotropic
+//!   diffusion. *J. Comput. Phys.* 227(1), 123–142.
 
 mod grid;
 #[cfg(test)]
@@ -75,8 +88,13 @@ const MAX_SUB_STEPS: f64 = 1e6;
 /// Coefficients of one scalar at the nodes of a row.
 #[derive(Debug, Clone)]
 pub(crate) struct Coefficients<T> {
-    /// Diffusivity `Γ`, with the two edge nodes.
+    /// Diffusivity `Γ`, with the two edge nodes. For a tensor, the component `Γ_xx`
+    /// along the row.
     pub(crate) diffusivity: Vec<T>,
+    /// `Γ_yy` across the rows. Empty for a scalar diffusivity.
+    pub(crate) diffusivity_across: Vec<T>,
+    /// `Γ_xy`. Empty for a scalar diffusivity.
+    pub(crate) diffusivity_cross: Vec<T>,
     /// Source `s` at the interior nodes. The edge entries are not used.
     pub(crate) source: Vec<T>,
     /// Coefficient `p` of the sink `p φ` at the interior nodes.
@@ -84,9 +102,12 @@ pub(crate) struct Coefficients<T> {
 }
 
 impl<T: RealField> Coefficients<T> {
-    fn new(nx: usize) -> Self {
+    fn new(nx: usize, tensor: bool) -> Self {
+        let tensor_nodes = if tensor { nx } else { 0 };
         Self {
             diffusivity: vec![T::ZERO; nx],
+            diffusivity_across: vec![T::ZERO; tensor_nodes],
+            diffusivity_cross: vec![T::ZERO; tensor_nodes],
             source: vec![T::ZERO; nx],
             sink: vec![T::ZERO; nx],
         }
@@ -95,6 +116,9 @@ impl<T: RealField> Coefficients<T> {
 
 /// Closure of a model with `N` transported scalars.
 pub(crate) trait Closure<T, const N: usize> {
+    /// Whether the diffusivity is a tensor.
+    const TENSOR: bool = false;
+
     /// Evaluate the coefficients at the nodes of row `j` from the fields before the
     /// step. The rows `j − 1`, `j` and `j + 1` hold these values. The first and the last
     /// row need the diffusivity only.
@@ -337,20 +361,24 @@ pub(crate) fn largest<T: RealField, const M: usize>(
     })
 }
 
-/// Upper bound of the transport rate `Λ` on a uniform grid from the largest nodal
-/// velocity components and an upper bound of the diffusivity.
+/// Upper bound of the transport rate `Λ` on a uniform grid from upper bounds of the
+/// nodal velocity components and of the diffusivity along each axis.
 pub(crate) fn rate_bound<T: RealField>(
     grid: &Grid<UniformAxis<T>, UniformAxis<T>>,
-    velocity: &[Vector2<T>],
-    diffusivity: T,
+    [u, v]: [T; 2],
+    [along, across]: [T; 2],
 ) -> T {
-    let abs = <T as NumericElement>::abs;
-    let [u, v] = largest(velocity.len(), |node| {
-        [abs(velocity[node][0]), abs(velocity[node][1])]
-    });
     let (x, y) = (grid.x.inverse_width(1), grid.y.inverse_width(1));
-    let rate = u * x + v * y + diffusivity * (x * x + y * y);
+    let rate = (u + along * x) * x + (v + across * y) * y;
     rate + rate
+}
+
+/// Largest magnitude of each velocity component.
+pub(crate) fn largest_velocity<T: RealField>(velocity: &[Vector2<T>]) -> [T; 2] {
+    let abs = <T as NumericElement>::abs;
+    largest(velocity.len(), |node| {
+        [abs(velocity[node][0]), abs(velocity[node][1])]
+    })
 }
 
 /// The larger of two numbers, compiled to one instruction. Returns `b` if `a` is NaN.
@@ -365,17 +393,50 @@ fn smaller<T: PartialOrd>(a: T, b: T) -> T {
     if a < b { a } else { b }
 }
 
+/// Derivatives at a node along an axis.
+struct Slopes<T> {
+    central: T,
+    /// The smaller and the larger one-sided difference.
+    range: [T; 2],
+}
+
+impl<T: RealField> Slopes<T> {
+    #[inline]
+    fn new(axis: &impl Axis<T>, i: usize, values: [T; 3]) -> Self {
+        let backward = (values[1] - values[0]) * axis.face(i - 1).inverse_distance;
+        let forward = (values[2] - values[1]) * axis.face(i).inverse_distance;
+        Self {
+            central: axis.derivative(i, values),
+            range: [smaller(backward, forward), larger(backward, forward)],
+        }
+    }
+
+    /// Interpolation of the central derivatives of two nodes, limited to zero or to
+    /// twice the smallest one-sided difference.
+    #[inline]
+    fn limited_mean(&self, other: &Self, weight: T) -> T {
+        let two = T::from_f64(2.0);
+        let mean = self.central + weight * (other.central - self.central);
+        let most = larger(two * smaller(self.range[0], other.range[0]), T::ZERO);
+        let least = smaller(two * larger(self.range[1], other.range[1]), T::ZERO);
+        smaller(larger(mean, least), most)
+    }
+}
+
 /// Conductance `Γ_f/d` and flux of one scalar at a row of faces.
 #[derive(Debug, Clone)]
 struct FaceRow<T> {
     conductance: Vec<T>,
+    /// `Γ_xy`. Empty for a scalar diffusivity.
+    cross: Vec<T>,
     flux: Vec<T>,
 }
 
 impl<T: RealField> FaceRow<T> {
-    fn new(faces: usize) -> Self {
+    fn new(faces: usize, tensor: bool) -> Self {
         Self {
             conductance: vec![T::ZERO; faces],
+            cross: vec![T::ZERO; if tensor { faces } else { 0 }],
             flux: vec![T::ZERO; faces],
         }
     }
@@ -392,6 +453,16 @@ impl<T: RealField> FaceRow<T> {
         for (i, conductance) in self.conductance.iter_mut().enumerate() {
             let face = geometry(i);
             *conductance = (below[i] + face.weight * (above[i] - below[i])) * face.inverse_distance;
+        }
+    }
+
+    /// Set `Γ_xy` from the values at the nodes on either side.
+    #[inline]
+    fn set_cross(&mut self, [below, above]: [&[T]; 2], weight: impl Fn(usize) -> T) {
+        let count = self.cross.len();
+        let (below, above) = (&below[..count], &above[..count]);
+        for (i, cross) in self.cross.iter_mut().enumerate() {
+            *cross = below[i] + weight(i) * (above[i] - below[i]);
         }
     }
 
@@ -466,13 +537,22 @@ pub(crate) struct ScalarTransport<T, const N: usize> {
 impl<T: RealField, const N: usize> ScalarTransport<T, N> {
     /// Buffers for rows of `nx` nodes. No memory is allocated for `nx = 0`.
     pub(crate) fn new(nx: usize) -> Self {
+        Self::with_diffusivity(nx, false)
+    }
+
+    /// Buffers for closures with a tensor diffusivity.
+    pub(crate) fn with_tensor_diffusivity(nx: usize) -> Self {
+        Self::with_diffusivity(nx, true)
+    }
+
+    fn with_diffusivity(nx: usize, tensor: bool) -> Self {
         let interior = nx.saturating_sub(2);
-        let coefficients = || std::array::from_fn(|_| Coefficients::new(nx));
+        let coefficients = || std::array::from_fn(|_| Coefficients::new(nx, tensor));
         Self {
             scalars: std::array::from_fn(|_| ScalarRows {
-                row: FaceRow::new(nx.saturating_sub(1)),
-                south: FaceRow::new(interior),
-                north: FaceRow::new(interior),
+                row: FaceRow::new(nx.saturating_sub(1), tensor),
+                south: FaceRow::new(interior, tensor),
+                north: FaceRow::new(interior, tensor),
                 below: vec![T::ZERO; nx],
                 here: vec![T::ZERO; nx],
             }),
@@ -486,13 +566,18 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
 
     /// Largest transport rate `Λ` of scalar `LIMITING` at the interior nodes. Not finite
     /// if the velocity or the diffusivity is not.
-    pub(crate) fn largest_rate<const LIMITING: usize, X: Axis<T>, Y: Axis<T>>(
+    pub(crate) fn largest_rate<const LIMITING: usize, X, Y, C>(
         &mut self,
         fields: [&[T]; N],
         grid: &Grid<X, Y>,
         flow: &impl FaceVelocity<T>,
-        closure: &mut impl Closure<T, N>,
-    ) -> T {
+        closure: &mut C,
+    ) -> T
+    where
+        X: Axis<T>,
+        Y: Axis<T>,
+        C: Closure<T, N>,
+    {
         let (nx, ny) = (grid.x.nodes(), grid.y.nodes());
         let mut rate = T::ZERO;
         if nx < 3 || ny < 3 {
@@ -503,9 +588,9 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
             std::mem::swap(&mut self.present, &mut self.next);
             closure.evaluate(j + 1, fields, &mut self.next);
             self.set_velocity(flow, j);
-            self.set_conductance(LIMITING, grid, j);
+            self.set_conductance::<_, _, C>(LIMITING, grid, j);
             if j > 0 {
-                let [row] = largest(nx - 2, |i| [self.rate(LIMITING, grid, i + 1, j)]);
+                let [row] = largest(nx - 2, |i| [self.rate::<_, _, C>(LIMITING, grid, i + 1, j)]);
                 if !<T as NumericElement>::is_finite(row) {
                     return row;
                 }
@@ -529,19 +614,20 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
     /// * `step` - Step length, at most `1/Λ` at every node
     /// * `floor` - Smallest admitted value of each field
     /// * `closure` - Diffusivities and sources
-    pub(crate) fn advance<X, Y, S>(
+    pub(crate) fn advance<X, Y, S, C>(
         &mut self,
         fields: &mut [&mut [T]; N],
         grid: &Grid<X, Y>,
         flow: &impl FaceVelocity<T>,
         step: &S,
         floor: [T; N],
-        closure: &mut impl Closure<T, N>,
+        closure: &mut C,
     ) -> T
     where
         X: Axis<T>,
         Y: Axis<T>,
         S: StepLength<T>,
+        C: Closure<T, N>,
     {
         let (nx, ny) = (grid.x.nodes(), grid.y.nodes());
         let (mut change, mut total) = ([T::ZERO; N], [T::ZERO; N]);
@@ -563,11 +649,14 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
             );
             self.set_velocity(flow, j);
             for n in 0..N {
-                self.set_conductance(n, grid, j);
+                self.set_conductance::<_, _, C>(n, grid, j);
                 self.set_flux(n, fields[n], grid, j);
+                if C::TENSOR {
+                    self.add_cross_flux(n, fields[n], grid, j);
+                }
                 if j > 0 {
                     let row = &mut fields[n][j * nx + 1..][..nx - 2];
-                    self.update_row(n, row, grid, j, step, floor[n]);
+                    self.update_row::<_, _, _, C>(n, row, grid, j, step, floor[n]);
                     if S::MONITORED {
                         for (&new, &old) in row.iter().zip(&self.scalars[n].here[1..]) {
                             change[n] += <T as NumericElement>::abs(new - old);
@@ -601,15 +690,65 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
 
     /// Conductances at the faces of row `j` and north of it.
     #[inline]
-    fn set_conductance<X: Axis<T>, Y: Axis<T>>(&mut self, n: usize, grid: &Grid<X, Y>, j: usize) {
+    fn set_conductance<X, Y, C>(&mut self, n: usize, grid: &Grid<X, Y>, j: usize)
+    where
+        X: Axis<T>,
+        Y: Axis<T>,
+        C: Closure<T, N>,
+    {
         let rows = &mut self.scalars[n];
-        let present = &self.present[n].diffusivity;
+        let (present, next) = (&self.present[n], &self.next[n]);
+        let [here, above] = if C::TENSOR {
+            [&present.diffusivity_across, &next.diffusivity_across]
+        } else {
+            [&present.diffusivity, &next.diffusivity]
+        };
         let face = grid.y.face(j);
         rows.north
-            .set_conductance([&present[1..], &self.next[n].diffusivity[1..]], |_| face);
+            .set_conductance([&here[1..], &above[1..]], |_| face);
         if j > 0 {
+            let along = &present.diffusivity;
             rows.row
-                .set_conductance([present, &present[1..]], |i| grid.x.face(i));
+                .set_conductance([along, &along[1..]], |i| grid.x.face(i));
+        }
+        if C::TENSOR {
+            let (here, above) = (&present.diffusivity_cross, &next.diffusivity_cross);
+            rows.north
+                .set_cross([&here[1..], &above[1..]], |_| face.weight);
+            if j > 0 {
+                rows.row
+                    .set_cross([here, &here[1..]], |i| grid.x.face(i).weight);
+            }
+        }
+    }
+
+    /// Add `−Γ_xy ∂φ/∂t` to the fluxes of [`Self::set_flux`].
+    #[inline]
+    fn add_cross_flux<X: Axis<T>, Y: Axis<T>>(
+        &mut self,
+        n: usize,
+        field: &[T],
+        grid: &Grid<X, Y>,
+        j: usize,
+    ) {
+        let nx = grid.x.nodes();
+        let rows = &mut self.scalars[n];
+        let (below, here) = (&rows.below[..nx], &rows.here[..nx]);
+        let above = &field[(j + 1) * nx..][..nx];
+
+        let weight = grid.y.face(j).weight;
+        let FaceRow { cross, flux, .. } = &mut rows.north;
+        for (i, (flux, &gamma)) in (1..nx - 1).zip(flux.iter_mut().zip(cross.iter())) {
+            let node = |row: &[T]| Slopes::new(&grid.x, i, [row[i - 1], row[i], row[i + 1]]);
+            *flux -= gamma * node(here).limited_mean(&node(above), weight);
+        }
+        if j > 0 {
+            let node = |i: usize| Slopes::new(&grid.y, j, [below[i], here[i], above[i]]);
+            let FaceRow { cross, flux, .. } = &mut rows.row;
+            for (i, (flux, &gamma)) in flux.iter_mut().zip(cross.iter()).enumerate() {
+                let weight = grid.x.face(i).weight;
+                *flux -= gamma * node(i).limited_mean(&node(i + 1), weight);
+            }
         }
     }
 
@@ -669,15 +808,20 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
 
     /// New values of the interior nodes of row `j`.
     #[inline]
-    fn update_row<X: Axis<T>, Y: Axis<T>>(
+    fn update_row<X, Y, S, C>(
         &self,
         n: usize,
         new: &mut [T],
         grid: &Grid<X, Y>,
         j: usize,
-        step: &impl StepLength<T>,
+        step: &S,
         floor: T,
-    ) {
+    ) where
+        X: Axis<T>,
+        Y: Axis<T>,
+        S: StepLength<T>,
+        C: Closure<T, N>,
+    {
         let count = new.len();
         let rows = &self.scalars[n];
         let old = &rows.here[1..][..count];
@@ -695,7 +839,7 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
                 * grid.x.inverse_width(i + 1)
                 + (south_flux[i] - north_flux[i] + phi * (north_velocity[i] - south_velocity[i]))
                     * inverse_height;
-            let dt = step.at(|| self.rate(n, grid, i + 1, j));
+            let dt = step.at(|| self.rate::<_, _, C>(n, grid, i + 1, j));
             let value = (phi + dt * (gain + source[i])) / (T::ONE + dt * sink[i]);
             // A value that is not a number stays one.
             new[i] = larger(floor, value);
@@ -711,14 +855,36 @@ impl<T: RealField, const N: usize> ScalarTransport<T, N> {
 
     /// Transport rate of node `(i, j)`, whose faces are in the buffers.
     #[inline]
-    fn rate<X: Axis<T>, Y: Axis<T>>(&self, n: usize, grid: &Grid<X, Y>, i: usize, j: usize) -> T {
+    fn rate<X, Y, C>(&self, n: usize, grid: &Grid<X, Y>, i: usize, j: usize) -> T
+    where
+        X: Axis<T>,
+        Y: Axis<T>,
+        C: Closure<T, N>,
+    {
         let abs = <T as NumericElement>::abs;
         let rows = &self.scalars[n];
-        (abs(self.row_velocity[i - 1])
-            + abs(self.row_velocity[i])
-            + rows.row.conductance[i - 1]
-            + rows.row.conductance[i])
-            * grid.x.inverse_width(i)
+        let cross = if C::TENSOR {
+            let steepest = |west: grid::Face<T>, east: grid::Face<T>| {
+                larger(west.inverse_distance, east.inverse_distance)
+            };
+            let along = steepest(grid.x.face(i - 1), grid.x.face(i));
+            let across = steepest(grid.y.face(j - 1), grid.y.face(j));
+            let sum = (abs(rows.row.cross[i - 1]) + abs(rows.row.cross[i]))
+                * across
+                * grid.x.inverse_width(i)
+                + (abs(rows.south.cross[i - 1]) + abs(rows.north.cross[i - 1]))
+                    * along
+                    * grid.y.inverse_width(j);
+            sum + sum
+        } else {
+            T::ZERO
+        };
+        cross
+            + (abs(self.row_velocity[i - 1])
+                + abs(self.row_velocity[i])
+                + rows.row.conductance[i - 1]
+                + rows.row.conductance[i])
+                * grid.x.inverse_width(i)
             + (abs(self.south_velocity[i - 1])
                 + abs(self.north_velocity[i - 1])
                 + rows.south.conductance[i - 1]
