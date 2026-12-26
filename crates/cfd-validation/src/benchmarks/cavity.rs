@@ -243,8 +243,10 @@ impl<T: CfdScalar + Copy + FloatElement> LidDrivenCavity<T> {
     /// the stability limit.
     ///
     /// The scheme is explicit, with upwind convection and central diffusion. No velocity
-    /// exceeds that of the lid, so `Δt (4/(Re h²) + 2/h) ≤ 1` is sufficient, in units of `L`
-    /// and `U`.
+    /// exceeds that of the lid, so `Δt (4/(Re h²) + 2/h) ≤ 1` is sufficient if all terms are at
+    /// one level of time, in units of `L` and `U`. The solver mixes the levels in the
+    /// convection (#740), for which this is not a proof. The mixture does not change the
+    /// steady solution, and `run` returns an error if the solution diverges.
     fn steps_per_unit(&self, config: &BenchmarkConfig<T>, spacing: f64) -> Result<usize> {
         let f64_of = <T as NumericElement>::to_f64;
         let diffusion = 4.0 / (f64_of(self.reynolds) * spacing * spacing);
@@ -454,6 +456,57 @@ mod tests {
         );
         assert!(cavity.validate(&fine).expect("a table for Re = 100"));
         assert!(!cavity.validate(&coarse).expect("a table for Re = 100"));
+    }
+
+    /// A valid result is not valid any more after one of its parts is wrong.
+    #[test]
+    fn validation_checks_steadiness_and_both_centrelines() {
+        let cavity = LidDrivenCavity::<f64>::new(1.0, 1.0, 100.0);
+        let valid = |result: &BenchmarkResult<f64>| cavity.validate(result).expect("a table");
+        let nodes = 33;
+        let solution = cavity.run(&config(nodes)).expect("a solution");
+        assert!(valid(&solution));
+
+        for change in [2.0 * STEADY_TOLERANCE, f64::NAN] {
+            let mut unsteady = solution.clone();
+            unsteady.convergence.push(change);
+            assert!(!valid(&unsteady), "last change {change}");
+        }
+        let mut without_history = solution.clone();
+        without_history.convergence.clear();
+        assert!(!valid(&without_history));
+
+        for (centreline, range) in [("u", 0..nodes), ("v", nodes..2 * nodes)] {
+            let mut wrong = solution.clone();
+            for value in &mut wrong.values[range] {
+                *value += 2.0 * GHIA_TOLERANCE;
+            }
+            assert!(!valid(&wrong), "{centreline}");
+        }
+    }
+
+    /// A time step of the configuration replaces that of the stability limit, and it is a time
+    /// in the units of the cavity.
+    #[test]
+    fn time_step_of_the_configuration_has_an_effect() {
+        // The first unit of time, which depends on the time step
+        let start = |cavity: LidDrivenCavity<f64>, time_step| {
+            let config = BenchmarkConfig {
+                time_step,
+                max_iterations: 1,
+                ..config(17)
+            };
+            cavity.run(&config).expect("a stable time step").convergence[0]
+        };
+        let unit = || LidDrivenCavity::<f64>::new(1.0, 1.0, 100.0);
+        let [automatic, coarse, fine] =
+            [None, Some(1.0 / 53.0), Some(1.0 / 200.0)].map(|step| start(unit(), step));
+        // 0.8 of the limit 0.0237 gives 53 steps.
+        assert_relative_eq!(automatic, coarse, epsilon = 1e-14);
+        assert!((fine - coarse).abs() > 1e-4, "{fine} and {coarse}");
+        // Here the unit of time is 4 ms.
+        let scaled = LidDrivenCavity::<f64>::new(1e-3, 0.25, 100.0);
+        assert_relative_eq!(start(scaled, Some(4e-3 / 200.0)), fine, epsilon = 1e-12);
     }
 
     /// The fields of a cavity at rest, which this benchmark used to return and to accept, and

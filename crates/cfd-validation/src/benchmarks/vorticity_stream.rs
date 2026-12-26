@@ -825,6 +825,16 @@ mod tests {
         assert!(!run(1.0, 16).1);
         let (unit, valid) = run(1.0, 4000);
         assert!(valid, "{:?}", unit.metrics);
+        for (metric, wrong) in [
+            ("Final Change Rate", 2.0 * STEADY_TOLERANCE),
+            ("Centerline U RMSE", 2.0 * GHIA_TOLERANCE),
+            ("Centerline V RMSE", 2.0 * GHIA_TOLERANCE),
+        ] {
+            let mut spoiled = unit.clone();
+            spoiled.metrics.insert(metric.to_string(), wrong);
+            let valid = benchmark(1.0).validate(&spoiled).expect("a table");
+            assert!(!valid, "{metric}");
+        }
         // The same Reynolds number with another lid velocity. The tolerances have units.
         let (fast, valid) = run(2.0, 4000);
         assert!(valid, "{:?}", fast.metrics);
