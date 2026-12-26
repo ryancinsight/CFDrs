@@ -84,9 +84,9 @@ def test_trifurcation_solves_the_given_flow() -> None:
     """The solver used to ignore its arguments and to return a fluid at rest."""
     width = 1.0e-3
     solver = cfd_python.TrifurcationSolver2D(width, 2.0e-3, 0.4, nx=40)
-    results = [solver.solve(flow_rate, "newtonian") for flow_rate in (1.0e-4, 2.0e-4)]
 
-    for flow_rate, result in zip((1.0e-4, 2.0e-4), results, strict=True):
+    for flow_rate in (1.0e-4, 2.0e-4):
+        result = solver.solve(flow_rate, "newtonian")
         assert math.isclose(result.q_parent, flow_rate, rel_tol=0.05)
         assert result.q_out > 0.0
         error = abs(result.q_parent - result.q_out) / result.q_parent
