@@ -32,7 +32,6 @@ use std::f64::consts::PI;
 
 /// Test RSM initialization and basic tensor operations
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_rsm_initialization() {
     let model = ReynoldsStressModel::<f64>::new(10, 10);
     let stresses = model.initialize_reynolds_stresses(1.0, 0.1);
@@ -45,14 +44,15 @@ fn test_rsm_initialization() {
     assert_relative_eq!(stresses.k[[5, 5]], 1.0, epsilon = 1e-10);
     assert_relative_eq!(stresses.epsilon[[5, 5]], 0.1, epsilon = 1e-10);
 
-    // Check tensor consistency: k = (1/2)(⟨u'u'⟩ + ⟨v'v'⟩)
-    let computed_k = 0.5 * (stresses.xx[[5, 5]] + stresses.yy[[5, 5]]);
+    // Check tensor consistency: k = (1/2)(⟨u'u'⟩ + ⟨v'v'⟩ + ⟨w'w'⟩), with three equal
+    // normal stresses. The sum used to leave out ⟨w'w'⟩, which gives (2/3)k.
+    assert_relative_eq!(stresses.zz(5, 5), expected_normal, epsilon = 1e-10);
+    let computed_k = 0.5 * (stresses.xx[[5, 5]] + stresses.yy[[5, 5]] + stresses.zz(5, 5));
     assert_relative_eq!(computed_k, stresses.k[[5, 5]], epsilon = 1e-10);
 }
 
 /// Test production term calculation
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_production_term() {
     let model = ReynoldsStressModel::<f64>::new(5, 5);
 
@@ -66,15 +66,15 @@ fn test_production_term() {
     let p_xx = model.production_term(&stresses, &velocity_gradient, 0, 0, 2, 2);
     assert_relative_eq!(p_xx, 0.0, epsilon = 1e-10); // Initially zero shear stress
 
-    // Test production for xy component: P_xy = -⟨u'u'⟩ du/dy - ⟨v'v'⟩ du/dy
+    // Test production for xy component: P_xy = -⟨v'v'⟩ du/dy (Pope 2000, eq. 7.179).
+    // ⟨u'u'⟩ multiplies dv/dx, which is zero here.
     let p_xy = model.production_term(&stresses, &velocity_gradient, 0, 1, 2, 2);
-    let expected_p_xy = -stresses.xx[[2, 2]] - stresses.yy[[2, 2]]; // Both terms equal
+    let expected_p_xy = -stresses.yy[[2, 2]];
     assert_relative_eq!(p_xy, expected_p_xy, epsilon = 1e-10);
 }
 
 /// Test pressure-strain correlation models
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_pressure_strain_models() {
     let model = ReynoldsStressModel::<f64>::new(5, 5);
     let stresses = model.initialize_reynolds_stresses(1.0, 0.1);
@@ -93,41 +93,35 @@ fn test_pressure_strain_models() {
     );
 }
 
-/// Test homogeneous shear flow analytical solution
+/// Test the first response of isotropic turbulence to a uniform shear `S`
+///
+/// Every model gives `d⟨u'v'⟩/dt = −c k S` with `c = 2/3` from the production alone.
+/// SSG opposes it with `(C₃/2) k S = 0.4 k S`, which is the exact result `4/15` of
+/// rapid distortion theory (Pope 2000, §11.4).
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_homogeneous_shear_flow() {
-    let model = ReynoldsStressModel::<f64>::new(1, 1); // Single cell for analytical test
-    let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
-
-    // Homogeneous shear: constant du/dy = S
-    let shear_rate = 1.0;
-    let _velocity_gradient = [[0.0, shear_rate], [0.0, 0.0]];
-
-    // Analytical solution for linear pressure-strain model
-    // d⟨u'v'⟩/dt = -⟨u'u'⟩ S - ⟨v'v'⟩ S - C1 ε/k ⟨u'v'⟩
-    let dt = 0.01;
-    let time_scale = stresses.k[[0, 0]] / stresses.epsilon[[0, 0]];
-
-    // Expected equilibrium shear stress
-    let _equilibrium_uv = -time_scale * (stresses.xx[[0, 0]] + stresses.yy[[0, 0]])
-        / (1.0 + model.c1 * time_scale / time_scale);
-
-    // Run a few time steps
-    for _ in 0..10 {
-        let velocity = [Array2::zeros([3, 3]), Array2::zeros([3, 3])]; // Dummy 3x3 for boundaries
-        let _ = model.update_reynolds_stresses(
-            &mut stresses,
-            &[velocity[0].clone(), velocity[1].clone()],
-            dt,
-            0.1,
-            0.1,
-        );
+    let (shear, spacing, dt) = (1.0, 1.0, 1e-4);
+    let mut u = Array2::zeros([5, 5]);
+    for i in 0..5 {
+        for j in 0..5 {
+            u[[i, j]] = shear * (j as f64 - 2.0) * spacing;
+        }
     }
-
-    // Check that shear stress develops towards equilibrium
-    assert!(stresses.xy[[0, 0]] < 0.0); // Negative in this shear configuration
-    assert!(stresses.xy[[0, 0]].abs() > 0.01); // Non-zero shear stress develops
+    let velocity = [u, Array2::zeros([5, 5])];
+    for (pressure_strain, coefficient) in [
+        (PressureStrainModel::LinearReturnToIsotropy, 2.0 / 3.0),
+        (PressureStrainModel::Quadratic, 2.0 / 3.0),
+        (PressureStrainModel::SSG, 4.0 / 15.0),
+    ] {
+        let mut model = ReynoldsStressModel::<f64>::new(5, 5);
+        model.pressure_strain_model = pressure_strain;
+        let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
+        model
+            .update_reynolds_stresses(&mut stresses, &velocity, dt, spacing, spacing)
+            .expect("invariant: valid RSM grid");
+        let rate = stresses.xy[[2, 2]] / dt;
+        assert_relative_eq!(rate, -coefficient * shear, epsilon = 1e-3);
+    }
 }
 
 /// Test wall boundary conditions
@@ -163,7 +157,6 @@ fn test_wall_boundary_conditions() {
 /// Test turbulent channel flow benchmark
 /// Based on DNS data from Moser et al. (1999) at Re_τ = 590
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_channel_flow_benchmark() {
     let model = ReynoldsStressModel::<f64>::new(20, 20);
     let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
@@ -208,15 +201,16 @@ fn test_channel_flow_benchmark() {
     assert_relative_eq!(stresses.k[[10, 0]], 0.0, epsilon = 1e-10);
     assert_relative_eq!(stresses.k[[10, 19]], 0.0, epsilon = 1e-10);
 
-    // Check channel center has non-zero values
-    assert!(stresses.k[[10, 10]] > 0.05);
+    // The channel center keeps the k of the profile above. The former limit of 0.05
+    // contradicted that profile, which is 0.01 from y⁺ = 100.
+    assert_relative_eq!(stresses.k[[10, 10]], 0.01, epsilon = 1e-12);
     assert!(stresses.xx[[10, 10]] > stresses.yy[[10, 10]]); // Streamwise > wall-normal
 }
 
 /// Test convergence and stability
 #[test]
 fn test_convergence_stability() {
-    let model = ReynoldsStressModel::<f64>::new(10, 10);
+    let mut model = ReynoldsStressModel::<f64>::new(10, 10);
     let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
 
     // Create simple velocity field
@@ -272,7 +266,6 @@ fn test_convergence_stability() {
 
 /// Test anisotropy development in boundary layer
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_boundary_layer_anisotropy() {
     let model = ReynoldsStressModel::<f64>::new(1, 20); // 1D in y-direction
     let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
@@ -311,10 +304,12 @@ fn test_boundary_layer_anisotropy() {
 
 /// Test pressure-strain model comparison
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_pressure_strain_model_comparison() {
     let mut model = ReynoldsStressModel::<f64>::new(5, 5);
-    let stresses = model.initialize_reynolds_stresses(1.0, 0.1);
+    // Without anisotropy the linear and the quadratic model are both zero.
+    let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
+    stresses.xx[[2, 2]] = 1.0;
+    stresses.xy[[2, 2]] = -0.3;
 
     let strain_rate = [[0.0, 0.5], [0.5, 0.0]];
     let rotation_rate = [[0.0, 0.5], [-0.5, 0.0]];
@@ -409,7 +404,6 @@ fn test_turbulence_model_trait() {
 
 /// Test numerical stability bounds
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_numerical_stability() {
     let model = ReynoldsStressModel::<f64>::new(10, 10);
     let mut stresses = model.initialize_reynolds_stresses(1.0, 0.1);
@@ -434,9 +428,8 @@ fn test_numerical_stability() {
 
 /// Integration test with simple flow solver
 #[test]
-#[ignore = "slow (>3 min) — run with `cargo test --test reynolds_stress_comprehensive_tests -- --ignored`"]
 fn test_rsm_with_simple_solver() {
-    let model = ReynoldsStressModel::<f64>::new(5, 5);
+    let mut model = ReynoldsStressModel::<f64>::new(5, 5);
     let mut stresses = model.initialize_reynolds_stresses(0.5, 0.05);
 
     // Create simple Couette flow velocity field
@@ -476,11 +469,13 @@ fn test_rsm_with_simple_solver() {
         }
     }
 
-    // Check that shear stress develops
-    let avg_shear = stresses.xy.iter().map(|&x| x.abs()).sum::<f64>() / 25.0;
-    assert!(
-        avg_shear > 0.01,
-        "Shear stress should develop in Couette flow"
+    // Shear stress develops at the initial rate −(4/15) k ∂u/∂y of the SSG model. The
+    // former limit of 0.01 is above what the production alone reaches in this time.
+    let (k, shear, time) = (0.5, 0.25 / dy, 10.0 * dt);
+    assert_relative_eq!(
+        stresses.xy[[2, 2]] / (-4.0 / 15.0 * k * shear * time),
+        1.0,
+        epsilon = 0.02
     );
 }
 
@@ -714,7 +709,7 @@ fn test_mms_pressure_strain_models() {
 #[test]
 fn test_mms_rsm_solver_integration() {
     let mms = ManufacturedReynoldsStressMMS::<f64>::standard_test_case();
-    let rsm_model = ReynoldsStressModel::<f64>::new(5, 5);
+    let mut rsm_model = ReynoldsStressModel::<f64>::new(5, 5);
 
     // Initialize with MMS exact solution at t=0
     let mut stresses = ReynoldsStressTensor {
