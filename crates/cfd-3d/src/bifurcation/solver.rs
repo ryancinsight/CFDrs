@@ -421,7 +421,7 @@ where
 
             for (i, cell) in problem.mesh.cells.iter().enumerate() {
                 let shear_rate_f64 =
-                    self.calculate_element_shear_rate_f64(cell, &problem.mesh, &updated_solution)?;
+                    self.calculate_element_shear_rate(cell, &problem.mesh, &updated_solution)?;
                 let shear_rate = <T as FloatElement>::from_f64(shear_rate_f64);
                 let new_visc_t = fluid.viscosity_at_shear(
                     shear_rate,
@@ -477,8 +477,8 @@ where
         solution.q_parent = self.config.inlet_flow_rate;
 
         // Calculate flows through daughters
-        let q_d1_f64 = self.calculate_boundary_flow_f64(mesh, &fem_solution, "outlet_0")?;
-        let q_d2_f64 = self.calculate_boundary_flow_f64(mesh, &fem_solution, "outlet_1")?;
+        let q_d1_f64 = self.calculate_boundary_flow(mesh, &fem_solution, "outlet_0")?;
+        let q_d2_f64 = self.calculate_boundary_flow(mesh, &fem_solution, "outlet_1")?;
         solution.q_daughter1 = <T as FloatElement>::from_f64(q_d1_f64);
         solution.q_daughter2 = <T as FloatElement>::from_f64(q_d2_f64);
 
@@ -497,7 +497,7 @@ where
         solution.p_daughter2_outlet = self.config.outlet_pressure;
 
         // Extract junction pressure
-        let p_junc_f64 = self.extract_point_pressure_f64(
+        let p_junc_f64 = self.extract_point_pressure(
             mesh,
             &fem_solution,
             LetoVector3::new(

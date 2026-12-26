@@ -49,8 +49,5 @@ pub use operations::{
 };
 pub use patterns::SparsePatterns;
 
-// Re-export the Atlas-owned sparse matrix type.
-pub use leto_ops::CsrMatrix as SparseMatrix;
-
 #[cfg(test)]
 mod tests;

@@ -33,16 +33,16 @@ impl<T: CfdScalar + Copy> NetworkGraphExt<T> for NetworkGraph<T> {
     }
 
     fn inlet_nodes(&self) -> Vec<NodeIndex> {
-        use super::NodeType;
+        use cfd_schematics::domain::model::NodeKind;
         self.node_indices()
-            .filter(|&idx| self[idx].node_type == NodeType::Inlet)
+            .filter(|&idx| self[idx].node_type == NodeKind::Inlet)
             .collect()
     }
 
     fn outlet_nodes(&self) -> Vec<NodeIndex> {
-        use super::NodeType;
+        use cfd_schematics::domain::model::NodeKind;
         self.node_indices()
-            .filter(|&idx| self[idx].node_type == NodeType::Outlet)
+            .filter(|&idx| self[idx].node_type == NodeKind::Outlet)
             .collect()
     }
 }

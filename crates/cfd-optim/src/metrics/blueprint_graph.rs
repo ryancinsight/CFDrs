@@ -60,9 +60,9 @@ pub fn solve_blueprint_candidate(
     let mut outlet_nodes = Vec::new();
     for index in network.graph.node_indices() {
         if let Some(node) = network.graph.node_weight(index) {
-            if node.node_type == cfd_1d::NodeType::Inlet {
+            if node.node_type == cfd_schematics::domain::model::NodeKind::Inlet {
                 inlet_nodes.push(index);
-            } else if node.node_type == cfd_1d::NodeType::Outlet {
+            } else if node.node_type == cfd_schematics::domain::model::NodeKind::Outlet {
                 outlet_nodes.push(index);
             }
         }

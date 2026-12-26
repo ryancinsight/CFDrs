@@ -515,7 +515,7 @@ mod tests {
     use crate::fields::SimulationFields;
     use cfd_core::physics::boundary::BoundaryCondition;
 
-    fn csr_value(matrix: &cfd_math::SparseMatrix<f64>, row: usize, col: usize) -> f64 {
+    fn csr_value(matrix: &leto_ops::CsrMatrix<f64>, row: usize, col: usize) -> f64 {
         let csr_row = matrix.row(row);
         for (&entry_col, &entry_value) in csr_row.col_indices().iter().zip(csr_row.values().iter())
         {

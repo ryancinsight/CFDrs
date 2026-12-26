@@ -164,7 +164,7 @@ impl<T: CfdScalar + EunomiaRealField + Copy + FloatElement> PoissonSolver<T> {
         source: &HashMap<(usize, usize), T>,
         dirichlet_boundaries: &HashMap<(usize, usize), T>,
         neumann_boundaries: &HashMap<(usize, usize), T>,
-    ) -> Result<cfd_math::SparseMatrix<T>> {
+    ) -> Result<leto_ops::CsrMatrix<T>> {
         matrix_builder.reset(n, n);
         let one: T = scalar::one();
 

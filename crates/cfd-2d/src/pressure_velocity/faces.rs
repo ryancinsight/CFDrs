@@ -7,9 +7,9 @@ use crate::grid::array2d::Array2D;
 use crate::physics::momentum::validate_boundary_consistency;
 use crate::scalar;
 use cfd_core::CfdScalar;
-use cfd_math::sparse::SparseMatrix;
 use eunomia::{FloatElement, NumericElement};
 use leto::Array1;
+use leto_ops::CsrMatrix;
 use leto_ops::norm_l2;
 use std::fmt::Debug;
 
@@ -98,7 +98,7 @@ fn face_pressure_row<T: CfdScalar + Copy + FloatElement>(
 }
 
 fn set_face_matrix_row<T: CfdScalar + Copy>(
-    matrix: &mut SparseMatrix<T>,
+    matrix: &mut CsrMatrix<T>,
     row_idx: usize,
     row: &FacePressureRow<T>,
 ) -> cfd_core::error::Result<()> {

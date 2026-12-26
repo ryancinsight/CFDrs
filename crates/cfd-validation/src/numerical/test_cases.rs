@@ -2,9 +2,9 @@
 
 use crate::scalar;
 use cfd_core::error::{Error, Result};
-use cfd_math::sparse::SparseMatrix as CsrMatrix;
 use eunomia::{FloatElement, RealField};
 use leto::Array1;
+use leto_ops::CsrMatrix;
 use leto_ops::Scalar as LetoScalar;
 
 // Named constants for test cases

@@ -6,9 +6,9 @@ use crate::solvers::fdm::PoissonSolver;
 use cfd_core::CfdScalar;
 use cfd_core::error::Result;
 use cfd_core::physics::boundary::BoundaryCondition;
-use cfd_math::sparse::SparseMatrix;
 use eunomia::{FloatElement, RealField as EunomiaRealField};
 use leto::Array1;
+use leto_ops::CsrMatrix;
 use std::collections::HashMap;
 
 /// SIMPLE (Semi-Implicit Method for Pressure-Linked Equations) algorithm
@@ -18,7 +18,7 @@ pub struct SimpleAlgorithm<T: CfdScalar + EunomiaRealField + Copy + FloatElement
     pub(crate) velocity_relaxation: T,
     pub(crate) max_iterations: usize,
     pub(crate) tolerance: T,
-    pub(crate) pressure_matrix: Option<SparseMatrix<T>>,
+    pub(crate) pressure_matrix: Option<CsrMatrix<T>>,
     pub(crate) matrix_builder: Option<cfd_math::sparse::SparseMatrixBuilder<T>>,
     pub(crate) rhs: Option<Array1<T>>,
     pub(crate) p_prime: Option<Array1<T>>,

@@ -89,7 +89,10 @@ impl<T: CfdScalar + Copy + NumericElement + SafeFromUsize + Sum> PerformanceAnal
         use petgraph::graph::NodeIndex;
         let mut total = T::ZERO;
         for (idx, node) in network.nodes().enumerate() {
-            if matches!(node.node_type, crate::domain::network::NodeType::Outlet) {
+            if matches!(
+                node.node_type,
+                cfd_schematics::domain::model::NodeKind::Outlet
+            ) {
                 let node_idx = NodeIndex::new(idx);
                 for edge_ref in network.graph.edges(node_idx) {
                     let edge_idx = edge_ref.id();

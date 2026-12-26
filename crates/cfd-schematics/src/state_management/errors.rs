@@ -1,7 +1,7 @@
-//! Error types for the state management system.
+//! Error result aliases for the state management system.
 //!
 //! All error types are centralized in `cfd_core::error`. This module provides
-//! re-exports and backward-compatible result type aliases.
+//! backward-compatible result type aliases without alias re-export shims.
 
 use cfd_core::error::{ParameterErrorKind, Result};
 
@@ -10,16 +10,6 @@ pub type StateManagementResult<T> = Result<T>;
 
 /// Result type for parameter operations
 pub type ParameterResult<T> = std::result::Result<T, ParameterErrorKind>;
-
-// Re-export Kind types for direct construction via inherent methods
-pub use cfd_core::error::{
-    ConstraintErrorKind as ConstraintError, DependencyErrorKind as DependencyError,
-    ParameterErrorKind as ParameterError, RegistryErrorKind as RegistryError,
-    ValidationErrorKind as ValidationError,
-};
-
-// Re-export the main error type
-pub use cfd_core::error::Error as StateManagementError;
 
 #[cfg(test)]
 mod tests {

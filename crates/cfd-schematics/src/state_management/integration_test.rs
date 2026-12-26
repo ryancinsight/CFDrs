@@ -112,11 +112,9 @@ mod tests {
             .validate_all()
             .expect_err("wall_clearance must stay below channel_width");
         match err {
-            crate::state_management::errors::StateManagementError::Parameter(
-                crate::state_management::errors::ParameterError::InvalidValue {
-                    name,
-                    constraint,
-                    ..
+            cfd_core::error::Error::Parameter(
+                cfd_core::error::ParameterErrorKind::InvalidValue {
+                    name, constraint, ..
                 },
             ) => {
                 assert_eq!(name, "wall_clearance");

@@ -2,9 +2,10 @@
 
 use crate::state_management::{
     constraints::ParameterConstraints,
-    errors::{ParameterError, ParameterResult},
+    errors::ParameterResult,
     parameters::{ConfigurableParameter, ParameterMetadata},
 };
+use cfd_core::error::ParameterErrorKind;
 
 use super::ParameterManager;
 
@@ -178,7 +179,7 @@ impl ParameterManager for ArcParameterManager {
             "enable_adaptive_curvature" => {
                 Ok(Box::new(*self.enable_adaptive_curvature.get_raw_value()))
             }
-            _ => Err(ParameterError::not_found(name, "arc")),
+            _ => Err(ParameterErrorKind::not_found(name, "arc")),
         }
     }
 
@@ -193,24 +194,24 @@ impl ParameterManager for ArcParameterManager {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.curvature_factor.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "smoothness" => {
                 if let Some(val) = value.downcast_ref::<usize>() {
                     self.smoothness.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "usize", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "usize", "unknown"))
                 }
             }
             "enable_collision_prevention" => {
                 if let Some(val) = value.downcast_ref::<bool>() {
                     self.enable_collision_prevention.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "bool", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "bool", "unknown"))
                 }
             }
-            _ => Err(ParameterError::not_found(name, "arc")),
+            _ => Err(ParameterErrorKind::not_found(name, "arc")),
         }
     }
 
@@ -250,7 +251,7 @@ impl ParameterManager for ArcParameterManager {
             "max_curvature_reduction" => Ok(self.max_curvature_reduction.metadata()),
             "enable_collision_prevention" => Ok(self.enable_collision_prevention.metadata()),
             "enable_adaptive_curvature" => Ok(self.enable_adaptive_curvature.metadata()),
-            _ => Err(ParameterError::not_found(name, "arc")),
+            _ => Err(ParameterErrorKind::not_found(name, "arc")),
         }
     }
 

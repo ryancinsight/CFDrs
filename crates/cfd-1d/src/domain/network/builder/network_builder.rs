@@ -3,9 +3,10 @@
 //! Prefer [`network_from_blueprint`](super::blueprint_conversion::network_from_blueprint)
 //! for any network derived from a [`cfd_schematics`] topology.
 
-use super::super::{Edge, EdgeType, NetworkGraph, Node, NodeType};
+use super::super::{Edge, NetworkGraph, Node};
 use cfd_core::CfdScalar;
 use cfd_core::error::Result;
+use cfd_schematics::domain::model::{EdgeKind, NodeKind};
 use eunomia::NumericElement;
 use petgraph::visit::EdgeRef;
 
@@ -45,17 +46,17 @@ impl<T: CfdScalar + Copy> NetworkBuilder<T> {
 
     /// Create an inlet node
     pub fn add_inlet(&mut self, id: String) -> petgraph::graph::NodeIndex {
-        self.add_node(Node::new(id, NodeType::Inlet))
+        self.add_node(Node::new(id, NodeKind::Inlet))
     }
 
     /// Create an outlet node
     pub fn add_outlet(&mut self, id: String) -> petgraph::graph::NodeIndex {
-        self.add_node(Node::new(id, NodeType::Outlet))
+        self.add_node(Node::new(id, NodeKind::Outlet))
     }
 
     /// Create a junction node
     pub fn add_junction(&mut self, id: String) -> petgraph::graph::NodeIndex {
-        self.add_node(Node::new(id, NodeType::Junction))
+        self.add_node(Node::new(id, NodeKind::Junction))
     }
 
     /// Connect two nodes with a pipe
@@ -65,7 +66,7 @@ impl<T: CfdScalar + Copy> NetworkBuilder<T> {
         to: petgraph::graph::NodeIndex,
         id: String,
     ) -> petgraph::graph::EdgeIndex {
-        self.add_edge(from, to, Edge::new(id, EdgeType::Pipe))
+        self.add_edge(from, to, Edge::new(id, EdgeKind::Pipe))
     }
 
     /// Build the final network with validation
@@ -79,11 +80,11 @@ impl<T: CfdScalar + Copy> NetworkBuilder<T> {
         let has_inlet = self
             .graph
             .node_weights()
-            .any(|n| matches!(n.node_type, NodeType::Inlet));
+            .any(|n| matches!(n.node_type, NodeKind::Inlet));
         let has_outlet = self
             .graph
             .node_weights()
-            .any(|n| matches!(n.node_type, NodeType::Outlet));
+            .any(|n| matches!(n.node_type, NodeKind::Outlet));
 
         if !has_inlet {
             return Err(cfd_core::error::Error::InvalidConfiguration(

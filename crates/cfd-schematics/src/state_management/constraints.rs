@@ -4,7 +4,8 @@
 //! It supports range constraints, set constraints, custom validation functions,
 //! and composite constraints that can be combined for complex validation logic.
 
-use crate::state_management::errors::{ConstraintError, ParameterResult};
+use crate::state_management::errors::ParameterResult;
+use cfd_core::error::ConstraintErrorKind;
 use cfd_core::error::{Error as CoreError, Result as CoreResult};
 use std::fmt::Debug;
 
@@ -108,7 +109,7 @@ where
         match self {
             Self::Range { min, max } => {
                 if value < min || value > max {
-                    Err(ConstraintError::range_violation(value, min, max).into())
+                    Err(ConstraintErrorKind::range_violation(value, min, max).into())
                 } else {
                     Ok(())
                 }
@@ -120,12 +121,13 @@ where
                 } else {
                     let allowed_debug: Vec<&dyn Debug> =
                         allowed_values.iter().map(|v| v as &dyn Debug).collect();
-                    Err(ConstraintError::set_violation(value, &allowed_debug).into())
+                    Err(ConstraintErrorKind::set_violation(value, &allowed_debug).into())
                 }
             }
 
-            Self::Custom { name, validator } => validator(value)
-                .map_err(|msg| ConstraintError::custom_violation(&format!("{name}: {msg}")).into()),
+            Self::Custom { name, validator } => validator(value).map_err(|msg| {
+                ConstraintErrorKind::custom_violation(&format!("{name}: {msg}")).into()
+            }),
 
             Self::LengthRange { min, max } => {
                 // This only works for String types
@@ -134,7 +136,7 @@ where
                     if len >= *min && len <= *max {
                         Ok(())
                     } else {
-                        Err(ConstraintError::custom_violation(&format!(
+                        Err(ConstraintErrorKind::custom_violation(&format!(
                             "length {len} is not between {min} and {max}"
                         ))
                         .into())
@@ -150,7 +152,7 @@ where
                     if string_val.contains(pattern) {
                         Ok(())
                     } else {
-                        Err(ConstraintError::custom_violation(&format!(
+                        Err(ConstraintErrorKind::custom_violation(&format!(
                             "string does not contain '{pattern}'"
                         ))
                         .into())
@@ -181,7 +183,7 @@ where
                 }
 
                 // If we get here, all constraints failed
-                Err(ConstraintError::custom_violation(&format!(
+                Err(ConstraintErrorKind::custom_violation(&format!(
                     "All alternative constraints failed: {errors:?}"
                 ))
                 .into())

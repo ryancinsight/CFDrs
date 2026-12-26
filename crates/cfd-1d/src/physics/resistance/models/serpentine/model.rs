@@ -205,7 +205,7 @@ impl<T: CfdScalar> ResistanceModel<T> for SerpentineModel<T> {
         let q_mag = if let Some(q) = conditions.flow_rate.map(aequitas::Quantity::into_base) {
             if q >= T::ZERO { q } else { -q }
         } else if let Some(v) = conditions.velocity.map(aequitas::Quantity::into_base) {
-            let area = <T as FloatElement>::from_f64(self.cross_section.area());
+            let area = <T as FloatElement>::from_f64(self.cross_section.area().into_base());
             let v_abs = if v >= T::ZERO { v } else { -v };
             v_abs * area
         } else {
@@ -227,7 +227,7 @@ impl<T: CfdScalar> ResistanceModel<T> for SerpentineModel<T> {
         let density = state.density.into_base();
 
         let dh = <T as FloatElement>::from_f64(self.cross_section.hydraulic_diameter());
-        let area = <T as FloatElement>::from_f64(self.cross_section.area());
+        let area = <T as FloatElement>::from_f64(self.cross_section.area().into_base());
 
         // Get velocity orientation, then use its magnitude for scalar losses.
         let velocity = if let Some(v) = conditions.velocity.map(aequitas::Quantity::into_base) {

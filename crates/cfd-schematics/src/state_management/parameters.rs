@@ -6,8 +6,9 @@
 use crate::state_management::{
     adaptive::{AdaptationError, AdaptiveParameter, ChannelGenerationContext},
     constraints::ParameterConstraints,
-    errors::{ParameterError, ParameterResult},
+    errors::ParameterResult,
 };
+use cfd_core::error::ParameterErrorKind;
 use std::collections::HashMap;
 use std::fmt::Debug;
 
@@ -206,7 +207,7 @@ where
     pub fn set_value(&mut self, value: T, reason: &str) -> ParameterResult<()> {
         // Check if parameter is mutable
         if !self.metadata.is_mutable {
-            return Err(ParameterError::read_only(&self.metadata.name));
+            return Err(ParameterErrorKind::read_only(&self.metadata.name));
         }
 
         // Validate the new value
@@ -233,7 +234,7 @@ where
     /// Reset to default value
     pub fn reset(&mut self, reason: &str) -> ParameterResult<()> {
         if !self.metadata.is_mutable {
-            return Err(ParameterError::read_only(&self.metadata.name));
+            return Err(ParameterErrorKind::read_only(&self.metadata.name));
         }
 
         let default_value = self.default.clone();

@@ -20,9 +20,10 @@ use cfd_core::physics::boundary::BoundaryCondition;
 use cfd_math::linear_solver::IterativeSolverConfig;
 
 use cfd_core::CfdScalar;
-use cfd_math::sparse::{SparseMatrix, SparseMatrixBuilder};
+use cfd_math::sparse::SparseMatrixBuilder;
 use eunomia::FloatElement;
 use leto::Array1;
+use leto_ops::CsrMatrix;
 use std::collections::HashMap;
 
 /// Component of momentum equation (U or V)
@@ -68,8 +69,8 @@ pub struct MomentumSolver<T: CfdScalar + Copy> {
     /// V-momentum coefficients
     pub(crate) coeffs_v: MomentumCoefficients<T>,
 
-    pub(crate) matrix_u: Option<SparseMatrix<T>>,
-    pub(crate) matrix_v: Option<SparseMatrix<T>>,
+    pub(crate) matrix_u: Option<CsrMatrix<T>>,
+    pub(crate) matrix_v: Option<CsrMatrix<T>>,
     pub(crate) matrix_builder_u: Option<SparseMatrixBuilder<T>>,
     pub(crate) matrix_builder_v: Option<SparseMatrixBuilder<T>>,
     pub(crate) rhs_u: Option<Array1<T>>,

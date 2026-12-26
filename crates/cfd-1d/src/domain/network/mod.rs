@@ -15,8 +15,6 @@ mod wrapper;
 
 pub use blueprint_validation::validate_blueprint_for_1d_solve;
 pub use builder::{NetworkBuilder, apply_blueprint_boundary_conditions, network_from_blueprint};
-pub use cfd_schematics::domain::model::EdgeKind as EdgeType;
-pub use cfd_schematics::domain::model::NodeKind as NodeType;
 pub use component_type::ComponentType;
 pub use edge::{ChannelProperties, Edge};
 pub use graph::{NetworkGraph, NetworkGraphExt};

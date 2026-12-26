@@ -131,7 +131,10 @@ impl<T: CfdScalar + Copy + SafeFromF64> FlowAnalyzer<T> {
         use petgraph::graph::NodeIndex;
         let mut total = T::ZERO;
         for (idx, node) in network.nodes().enumerate() {
-            if matches!(node.node_type, crate::domain::network::NodeType::Outlet) {
+            if matches!(
+                node.node_type,
+                cfd_schematics::domain::model::NodeKind::Outlet
+            ) {
                 // Sum flow rates of edges connected to this outlet node
                 let node_idx = NodeIndex::new(idx);
                 for edge_ref in network.graph.edges(node_idx) {

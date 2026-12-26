@@ -3,9 +3,10 @@
 use crate::config::constants::primitives as constants;
 use crate::state_management::{
     constraints::ParameterConstraints,
-    errors::{ParameterError, ParameterResult},
+    errors::ParameterResult,
     parameters::{ConfigurableParameter, ParameterMetadata},
 };
+use cfd_core::error::ParameterErrorKind;
 
 use super::ParameterManager;
 
@@ -99,7 +100,7 @@ impl ParameterManager for GeometryParameterManager {
             "wall_clearance" => Ok(Box::new(*self.wall_clearance.get_raw_value())),
             "channel_width" => Ok(Box::new(*self.channel_width.get_raw_value())),
             "channel_height" => Ok(Box::new(*self.channel_height.get_raw_value())),
-            _ => Err(ParameterError::not_found(name, "geometry")),
+            _ => Err(ParameterErrorKind::not_found(name, "geometry")),
         }
     }
 
@@ -114,24 +115,24 @@ impl ParameterManager for GeometryParameterManager {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.wall_clearance.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "channel_width" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.channel_width.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
             "channel_height" => {
                 if let Some(val) = value.downcast_ref::<f64>() {
                     self.channel_height.set_value(*val, reason)
                 } else {
-                    Err(ParameterError::type_mismatch(name, "f64", "unknown"))
+                    Err(ParameterErrorKind::type_mismatch(name, "f64", "unknown"))
                 }
             }
-            _ => Err(ParameterError::not_found(name, "geometry")),
+            _ => Err(ParameterErrorKind::not_found(name, "geometry")),
         }
     }
 
@@ -155,7 +156,7 @@ impl ParameterManager for GeometryParameterManager {
         let wall_clearance = *self.wall_clearance.get_raw_value();
         let channel_width = *self.channel_width.get_raw_value();
         if wall_clearance >= channel_width {
-            return Err(ParameterError::invalid_value(
+            return Err(ParameterErrorKind::invalid_value(
                 "wall_clearance",
                 &wall_clearance,
                 "must be less than channel_width",
@@ -170,7 +171,7 @@ impl ParameterManager for GeometryParameterManager {
             "wall_clearance" => Ok(self.wall_clearance.metadata()),
             "channel_width" => Ok(self.channel_width.metadata()),
             "channel_height" => Ok(self.channel_height.metadata()),
-            _ => Err(ParameterError::not_found(name, "geometry")),
+            _ => Err(ParameterErrorKind::not_found(name, "geometry")),
         }
     }
 

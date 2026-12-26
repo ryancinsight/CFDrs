@@ -363,7 +363,7 @@ fn asymmetric_bifurcation_flow_ratio_matches_resistance_ratio() {
 ///   4. Total outlet flow equals total inlet flow.
 #[test]
 fn primitive_selective_tree_trace_all_nodes_channels() {
-    use cfd_1d::NodeType;
+    use cfd_schematics::domain::model::NodeKind;
     use cfd_schematics::geometry::generator::PrimitiveSelectiveSplitKind;
     use cfd_schematics::interface::presets::primitive_selective_split_tree_rect;
 
@@ -399,7 +399,7 @@ fn primitive_selective_tree_trace_all_nodes_channels() {
             network
                 .graph
                 .node_weight(i)
-                .is_some_and(|n| n.node_type == NodeType::Inlet)
+                .is_some_and(|n| n.node_type == NodeKind::Inlet)
         })
         .collect();
     let outlet_nodes: Vec<_> = network
@@ -409,7 +409,7 @@ fn primitive_selective_tree_trace_all_nodes_channels() {
             network
                 .graph
                 .node_weight(i)
-                .is_some_and(|n| n.node_type == NodeType::Outlet)
+                .is_some_and(|n| n.node_type == NodeKind::Outlet)
         })
         .collect();
 
@@ -463,7 +463,7 @@ fn primitive_selective_tree_trace_all_nodes_channels() {
         let is_outlet = network
             .graph
             .node_weight(petgraph::graph::NodeIndex::new(idx))
-            .is_some_and(|n| n.node_type == NodeType::Outlet);
+            .is_some_and(|n| n.node_type == NodeKind::Outlet);
         if is_outlet {
             assert!(
                 (p - P_REF).abs() < 1e-6,
@@ -502,7 +502,7 @@ fn primitive_selective_tree_trace_all_nodes_channels() {
             Some(n) => n,
             None => continue,
         };
-        if node.node_type == NodeType::Inlet || node.node_type == NodeType::Outlet {
+        if node.node_type == NodeKind::Inlet || node.node_type == NodeKind::Outlet {
             continue; // BCs applied at boundaries; skip
         }
 

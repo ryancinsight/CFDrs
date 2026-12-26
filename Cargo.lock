@@ -627,6 +627,7 @@ dependencies = [
  "serde",
  "thiserror 1.0.69",
  "tracing",
+ "tyche-core",
 ]
 
 [[package]]

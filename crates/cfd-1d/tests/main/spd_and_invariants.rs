@@ -9,7 +9,7 @@ use aequitas::systems::si::quantities::{
 use cfd_1d::domain::network::{
     EDGE_PROPERTY_HEMATOCRIT, EDGE_PROPERTY_LOCAL_APPARENT_VISCOSITY_PA_S,
     EDGE_PROPERTY_LOCAL_HEMATOCRIT, EDGE_PROPERTY_PLASMA_VISCOSITY_PA_S, Edge, EdgeProperties,
-    EdgeType, Network, NetworkBuilder, ResistanceUpdatePolicy,
+    Network, NetworkBuilder, ResistanceUpdatePolicy,
 };
 use cfd_1d::solver::core::{LinearSolverMethod, NetworkProblem, NetworkSolver};
 use cfd_1d::{
@@ -22,6 +22,7 @@ use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::blood::CarreauYasudaBlood;
 use cfd_core::physics::fluid::{ConstantPropertyFluid, FluidTrait};
+use cfd_schematics::domain::model::EdgeKind;
 use leto::Array1;
 
 fn network_two_node<T: cfd_core::CfdScalar + Copy + SafeFromF64>() -> (
@@ -33,7 +34,7 @@ fn network_two_node<T: cfd_core::CfdScalar + Copy + SafeFromF64>() -> (
     let mut builder = NetworkBuilder::<T>::new();
     let inlet = builder.add_inlet("in".to_string());
     let outlet = builder.add_outlet("out".to_string());
-    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeType::Pipe));
+    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
     let fluid = ConstantPropertyFluid::<T>::water_20c().expect("test invariant");
     let net = Network::new(graph, fluid);
@@ -203,7 +204,7 @@ fn flow_dependent_blood_microchannel_uses_hematocrit_aware_apparent_viscosity() 
     let mut builder = NetworkBuilder::<F>::new();
     let inlet = builder.add_inlet("in".to_string());
     let outlet = builder.add_outlet("out".to_string());
-    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeType::Pipe));
+    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
     let fluid = CarreauYasudaBlood::<F>::normal_blood();
     let mut net = Network::new(graph, fluid);
@@ -294,7 +295,7 @@ fn blood_microchannel_override_properties_change_resistance() -> Result<()> {
     let mut builder = NetworkBuilder::<F>::new();
     let inlet = builder.add_inlet("in".to_string());
     let outlet = builder.add_outlet("out".to_string());
-    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeType::Pipe));
+    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
     let fluid = CarreauYasudaBlood::<F>::normal_blood();
     let mut net = Network::new(graph, fluid);
@@ -377,7 +378,7 @@ fn local_apparent_viscosity_override_changes_blood_edge_resistance() -> Result<(
     let mut builder = NetworkBuilder::<F>::new();
     let inlet = builder.add_inlet("in".to_string());
     let outlet = builder.add_outlet("out".to_string());
-    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeType::Pipe));
+    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
     let fluid = CarreauYasudaBlood::<F>::normal_blood();
     let mut net = Network::new(graph, fluid);
@@ -451,7 +452,7 @@ fn flow_dependent_recompute_uses_shear_aware_reynolds_for_blood() -> Result<()> 
     let mut builder = NetworkBuilder::<F>::new();
     let inlet = builder.add_inlet("in".to_string());
     let outlet = builder.add_outlet("out".to_string());
-    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeType::Pipe));
+    let edge = builder.add_edge(inlet, outlet, Edge::new("e".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
     let fluid = CarreauYasudaBlood::<F>::normal_blood();
     let mut net = Network::new(graph, fluid);
@@ -556,17 +557,17 @@ fn bifurcation_transport_propagates_phase_separated_hematocrit() -> Result<()> {
     let parent = builder.add_edge(
         inlet,
         junction,
-        Edge::new("parent".to_string(), EdgeType::Pipe),
+        Edge::new("parent".to_string(), EdgeKind::Pipe),
     );
     let daughter_a = builder.add_edge(
         junction,
         outlet_a,
-        Edge::new("a".to_string(), EdgeType::Pipe),
+        Edge::new("a".to_string(), EdgeKind::Pipe),
     );
     let daughter_b = builder.add_edge(
         junction,
         outlet_b,
-        Edge::new("b".to_string(), EdgeType::Pipe),
+        Edge::new("b".to_string(), EdgeKind::Pipe),
     );
     let graph = builder.build().expect("test invariant");
     let fluid = CarreauYasudaBlood::<F>::normal_blood();
@@ -669,11 +670,11 @@ fn cascade_transport_uses_parent_daughter_hematocrit_as_next_feed() -> Result<()
     let outlet_b = builder.add_outlet("out_b".to_string());
     let outlet_c = builder.add_outlet("out_c".to_string());
     let outlet_d = builder.add_outlet("out_d".to_string());
-    let parent = builder.add_edge(inlet, j1, Edge::new("parent".to_string(), EdgeType::Pipe));
-    let branch_b = builder.add_edge(j1, outlet_b, Edge::new("b".to_string(), EdgeType::Pipe));
-    let trunk = builder.add_edge(j1, j2, Edge::new("trunk".to_string(), EdgeType::Pipe));
-    let branch_c = builder.add_edge(j2, outlet_c, Edge::new("c".to_string(), EdgeType::Pipe));
-    let branch_d = builder.add_edge(j2, outlet_d, Edge::new("d".to_string(), EdgeType::Pipe));
+    let parent = builder.add_edge(inlet, j1, Edge::new("parent".to_string(), EdgeKind::Pipe));
+    let branch_b = builder.add_edge(j1, outlet_b, Edge::new("b".to_string(), EdgeKind::Pipe));
+    let trunk = builder.add_edge(j1, j2, Edge::new("trunk".to_string(), EdgeKind::Pipe));
+    let branch_c = builder.add_edge(j2, outlet_c, Edge::new("c".to_string(), EdgeKind::Pipe));
+    let branch_d = builder.add_edge(j2, outlet_d, Edge::new("d".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
     let fluid = CarreauYasudaBlood::<F>::normal_blood();
     let mut net = Network::new(graph, fluid);
@@ -799,9 +800,9 @@ fn reconverging_transport_mixes_incoming_rbc_fluxes() -> Result<()> {
     let inlet_b = builder.add_inlet("in_b".to_string());
     let merge = builder.add_junction("merge".to_string());
     let outlet = builder.add_outlet("out".to_string());
-    let edge_a = builder.add_edge(inlet_a, merge, Edge::new("a".to_string(), EdgeType::Pipe));
-    let edge_b = builder.add_edge(inlet_b, merge, Edge::new("b".to_string(), EdgeType::Pipe));
-    let outlet_edge = builder.add_edge(merge, outlet, Edge::new("out".to_string(), EdgeType::Pipe));
+    let edge_a = builder.add_edge(inlet_a, merge, Edge::new("a".to_string(), EdgeKind::Pipe));
+    let edge_b = builder.add_edge(inlet_b, merge, Edge::new("b".to_string(), EdgeKind::Pipe));
+    let outlet_edge = builder.add_edge(merge, outlet, Edge::new("out".to_string(), EdgeKind::Pipe));
     let graph = builder.build().expect("test invariant");
     let fluid = CarreauYasudaBlood::<F>::normal_blood();
     let mut net = Network::new(graph, fluid);

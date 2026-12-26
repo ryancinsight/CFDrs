@@ -1,6 +1,7 @@
 #![allow(missing_docs)]
-use cfd_1d::domain::network::{Edge, EdgeType, NetworkBuilder, Node, NodeType};
+use cfd_1d::domain::network::{Edge, NetworkBuilder, Node};
 use cfd_core::test_support::assert_rejects;
+use cfd_schematics::domain::model::{EdgeKind, NodeKind};
 
 #[test]
 fn test_new_components_integration() {
@@ -8,15 +9,15 @@ fn test_new_components_integration() {
 
     // Add nodes including new Reservoir type
     // NetworkBuilder returns NodeIndex, which we need for edges
-    let inlet = builder.add_node(Node::new("inlet".to_string(), NodeType::Inlet));
-    let res1 = builder.add_node(Node::new("res1".to_string(), NodeType::Reservoir));
-    let j1 = builder.add_node(Node::new("j1".to_string(), NodeType::Junction));
-    let outlet = builder.add_node(Node::new("outlet".to_string(), NodeType::Outlet));
+    let inlet = builder.add_node(Node::new("inlet".to_string(), NodeKind::Inlet));
+    let res1 = builder.add_node(Node::new("res1".to_string(), NodeKind::Reservoir));
+    let j1 = builder.add_node(Node::new("j1".to_string(), NodeKind::Junction));
+    let outlet = builder.add_node(Node::new("outlet".to_string(), NodeKind::Outlet));
 
     // Add edges including Valve and Pump
-    builder.add_edge(inlet, res1, Edge::new("pump1".to_string(), EdgeType::Pump));
-    builder.add_edge(res1, j1, Edge::new("valve1".to_string(), EdgeType::Valve));
-    builder.add_edge(j1, outlet, Edge::new("pipe1".to_string(), EdgeType::Pipe));
+    builder.add_edge(inlet, res1, Edge::new("pump1".to_string(), EdgeKind::Pump));
+    builder.add_edge(res1, j1, Edge::new("valve1".to_string(), EdgeKind::Valve));
+    builder.add_edge(j1, outlet, Edge::new("pipe1".to_string(), EdgeKind::Pipe));
 
     let network = builder
         .build()
@@ -30,19 +31,19 @@ fn test_new_components_integration() {
         .edge_weights()
         .find(|e| e.id == "pump1")
         .expect("test invariant");
-    assert_eq!(pump.edge_type, EdgeType::Pump);
+    assert_eq!(pump.edge_type, EdgeKind::Pump);
 
     let valve = network
         .edge_weights()
         .find(|e| e.id == "valve1")
         .expect("test invariant");
-    assert_eq!(valve.edge_type, EdgeType::Valve);
+    assert_eq!(valve.edge_type, EdgeKind::Valve);
 
     let res = network
         .node_weights()
         .find(|n| n.id == "res1")
         .expect("test invariant");
-    assert_eq!(res.node_type, NodeType::Reservoir);
+    assert_eq!(res.node_type, NodeKind::Reservoir);
 }
 
 #[test]

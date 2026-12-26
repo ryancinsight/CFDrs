@@ -5,7 +5,7 @@
 //! and modification across the entire microfluidic design system.
 
 use crate::state_management::{
-    errors::{RegistryError, StateManagementError, StateManagementResult},
+    errors::StateManagementResult,
     managers::{
         ArcParameterManager, CollisionParameterManager, GeometryParameterManager, ParameterManager,
         SerpentineParameterManager, SymmetryParameterManager,
@@ -187,8 +187,8 @@ impl ParameterRegistry {
             "geometry" => Ok(&self.geometry_manager),
             "collision" => Ok(&self.collision_manager),
             "symmetry" => Ok(&self.symmetry_manager),
-            _ => Err(StateManagementError::Registry(
-                RegistryError::ManagerNotFound {
+            _ => Err(cfd_core::error::Error::Registry(
+                cfd_core::error::RegistryErrorKind::ManagerNotFound {
                     domain: domain.to_string(),
                 },
             )),
@@ -207,8 +207,8 @@ impl ParameterRegistry {
             "geometry" => Ok(&mut self.geometry_manager),
             "collision" => Ok(&mut self.collision_manager),
             "symmetry" => Ok(&mut self.symmetry_manager),
-            _ => Err(StateManagementError::Registry(
-                RegistryError::ManagerNotFound {
+            _ => Err(cfd_core::error::Error::Registry(
+                cfd_core::error::RegistryErrorKind::ManagerNotFound {
                     domain: domain.to_string(),
                 },
             )),
@@ -224,19 +224,19 @@ impl ParameterRegistry {
         // Validate each manager
         self.serpentine_manager
             .validate_all()
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.arc_manager
             .validate_all()
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.geometry_manager
             .validate_all()
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.collision_manager
             .validate_all()
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.symmetry_manager
             .validate_all()
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
 
         // Validate global rules and cross-manager relationships
         self.validate_cross_manager_relationships()?;
@@ -264,8 +264,8 @@ impl ParameterRegistry {
         if let (Some(wall_clearance), Some(channel_width)) = (wall_clearance, channel_width)
             && wall_clearance >= channel_width
         {
-            return Err(StateManagementError::Validation(
-                crate::state_management::errors::ValidationError::rule_failed(
+            return Err(cfd_core::error::Error::Validation(
+                cfd_core::error::ValidationErrorKind::rule_failed(
                     "wall_clearance+channel_width",
                     "wall_clearance must be less than channel_width",
                 ),
@@ -277,8 +277,8 @@ impl ParameterRegistry {
             && let Some(wavelength) = wavelength_any.downcast_ref::<f64>()
             && *wavelength <= 0.0
         {
-            return Err(StateManagementError::Validation(
-                crate::state_management::errors::ValidationError::rule_failed(
+            return Err(cfd_core::error::Error::Validation(
+                cfd_core::error::ValidationErrorKind::rule_failed(
                     "wavelength_factor",
                     "Wavelength factor must be positive",
                 ),
@@ -299,7 +299,7 @@ impl ParameterRegistry {
             for (parameter, update) in domain_updates {
                 manager
                     .set_parameter(&parameter, update.value, &updates.reason)
-                    .map_err(StateManagementError::Parameter)?;
+                    .map_err(cfd_core::error::Error::Parameter)?;
             }
         }
 
@@ -373,19 +373,19 @@ impl ParameterRegistry {
 
         self.serpentine_manager
             .reset_all(reason)
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.arc_manager
             .reset_all(reason)
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.geometry_manager
             .reset_all(reason)
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.collision_manager
             .reset_all(reason)
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
         self.symmetry_manager
             .reset_all(reason)
-            .map_err(StateManagementError::Parameter)?;
+            .map_err(cfd_core::error::Error::Parameter)?;
 
         self.version += 1;
         Ok(())
@@ -394,8 +394,8 @@ impl ParameterRegistry {
     /// Check if registry is not locked, return error if locked
     const fn check_not_locked(&self) -> StateManagementResult<()> {
         if self.is_locked {
-            Err(StateManagementError::Registry(
-                RegistryError::RegistryLocked,
+            Err(cfd_core::error::Error::Registry(
+                cfd_core::error::RegistryErrorKind::RegistryLocked,
             ))
         } else {
             Ok(())

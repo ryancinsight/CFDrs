@@ -129,8 +129,8 @@ pub use interface::presets::{
     venturi_chain, venturi_rect,
 };
 pub use state_management::{
-    ConfigurableParameter, ConstraintError, ParameterConstraints, ParameterError, ParameterManager,
-    ParameterRegistry, StateManagementError, StateManagementResult,
+    ConfigurableParameter, ParameterConstraints, ParameterManager, ParameterRegistry,
+    StateManagementResult,
 };
 pub use topology::presets::{
     Milestone12TopologyRequest, build_milestone12_blueprint, build_milestone12_topology_spec,

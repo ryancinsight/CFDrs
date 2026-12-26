@@ -12,4 +12,4 @@ pub mod vectorization;
 #[cfg(test)]
 mod tests;
 
-pub use ops::SimdOps;
+pub use ops::{SimdOps, SimdScalar};

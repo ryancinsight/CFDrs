@@ -1,3 +1,4 @@
+use aequitas::systems::si::quantities::Area;
 use cfd_core::CfdScalar;
 use eunomia::FloatElement;
 use serde::{Deserialize, Serialize};
@@ -73,13 +74,14 @@ impl SerpentineCrossSection {
         }
     }
 
-    /// Cross-sectional area \[m²]
+    /// Cross-sectional area
     #[must_use]
-    pub fn area(&self) -> f64 {
-        match self {
+    pub fn area(&self) -> Area<f64> {
+        let value = match self {
             Self::Circular { diameter } => std::f64::consts::PI * diameter * diameter / 4.0,
             Self::Rectangular { width, height } => width * height,
-        }
+        };
+        Area::from_base(value)
     }
 
     /// Aspect ratio for rectangular channels (max/min dimension)

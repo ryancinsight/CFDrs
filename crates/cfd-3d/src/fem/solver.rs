@@ -26,9 +26,10 @@ use athena_leto::{LinearSolverChain, LinearSolverState};
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::boundary::BoundaryCondition;
 use cfd_math::linear_solver::krylov::convergence_policy;
-use cfd_math::sparse::{SparseMatrix, SparseMatrixBuilder};
+use cfd_math::sparse::SparseMatrixBuilder;
 use eunomia::{FloatElement, NumericElement};
 use leto::{Array1, Vector3};
+use leto_ops::CsrMatrix;
 use tracing;
 
 use crate::fem::leto_bridge::build_with_vector_rhs;
@@ -87,7 +88,7 @@ struct ElementGeometry<T: CfdScalar + cfd_mesh::domain::core::Scalar> {
 }
 
 struct AssembledSystem<T> {
-    matrix: SparseMatrix<T>,
+    matrix: CsrMatrix<T>,
     rhs: Array1<T>,
     constrained_dofs: Vec<(usize, T)>,
 }
@@ -420,7 +421,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> FemSolver<T> 
     fn solve_reduced_system(
         &mut self,
         chain: &LinearSolverChain<T>,
-        matrix: &SparseMatrix<T>,
+        matrix: &CsrMatrix<T>,
         rhs: &Array1<T>,
         constrained_dofs: &[(usize, T)],
         n_velocity_dof: usize,
