@@ -13,7 +13,7 @@ use crate::physics::turbulence::constants::{
 };
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
-    admissible_diffusivity, everywhere, larger, largest_velocity, within,
+    admissible_diffusivity, check_edge, everywhere, larger, largest_velocity, within,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
 use crate::physics::turbulence::wall_functions::{WallFunction, WallTreatment};
@@ -237,8 +237,8 @@ impl<T: RealField> KEpsilonModel<T> {
             c_mu: &mut self.c_mu_row,
             production,
         };
-        let mut steps = SubSteps::try_new(dt)?;
         let fastest = largest_velocity(velocity);
+        let mut steps = SubSteps::try_new(dt, fastest)?;
         // σ_k ≤ σ_ε, so the k equation limits the step.
         let scale = largest_c_mu * closure.inverse_sigma[0];
         loop {
@@ -269,6 +269,7 @@ impl<T: RealField> KEpsilonModel<T> {
                 molecular_viscosity,
                 &self.boundaries,
             );
+            check_edge([&*k, &*epsilon], self.nx)?;
             if steps.is_done() {
                 return Ok(());
             }

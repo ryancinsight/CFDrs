@@ -138,9 +138,10 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
     ///
     /// # Errors
     /// Rejects arrays that do not fit the grid, a spacing that is not positive and
-    /// finite, a time step that is negative or not finite or takes more than a million
-    /// sub-steps, and fields that are not finite. An error is also returned if a value
-    /// overflows during a step. The fields are not usable then.
+    /// finite, a time step that is negative or not finite, and a velocity or stresses that
+    /// are not finite. The fields are unchanged then. A time step of more than a million
+    /// sub-steps is rejected after the stresses were made realizable. An error is also
+    /// returned if a value overflows during a step. The fields are not usable then.
     pub fn update_reynolds_stresses(
         &mut self,
         rs: &mut ReynoldsStressTensor<T>,
@@ -152,6 +153,12 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         let shape = [self.nx, self.ny];
         let [u, v] = velocity;
         let velocity = [elements(u, shape, "u")?, elements(v, shape, "v")?];
+        for component in [&rs.epsilon_xx, &rs.epsilon_xy, &rs.epsilon_yy]
+            .into_iter()
+            .flatten()
+        {
+            elements(component, shape, "dissipation tensor")?;
+        }
         let mut fields = [
             elements_mut(&mut rs.xx, shape, "xx")?,
             elements_mut(&mut rs.xy, shape, "xy")?,
@@ -164,18 +171,47 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             y: UniformAxis::try_new(self.nx, dx)?,
         };
 
+        // The first axis of the kernel is y.
+        let fastest = [velocity[1], velocity[0]].map(|component| {
+            let [fastest] = largest(component, |&value| [<T as NumericElement>::abs(value)]);
+            fastest
+        });
+        let mut steps = SubSteps::try_new(dt, fastest)?;
+        // The test of the first step comes before any change, because the limits below would
+        // hide a value that is not finite.
+        let limit = admissible_trace(&grid, fastest, dt);
+        let given = fields.each_ref().map(|field| &**field);
+        let whole_step = everywhere(given, |[xx, xy, yy, k, epsilon]| {
+            admits([xx, yy, spanwise_stress(k, xx, yy)], limit * epsilon)
+                & <T as NumericElement>::is_finite(k + xy)
+        });
+        if !whole_step {
+            steps.check(given)?;
+        }
+
         // The array of k holds ⟨w'w'⟩ during the step.
-        let [xx, _, yy, k, _] = &mut fields;
-        for ((k, &xx), &yy) in k.iter_mut().zip(xx.iter()).zip(yy.iter()) {
-            let zz = *k + *k - xx - yy;
-            *k = larger(T::ZERO, zz) + not_finite(zz);
+        let nodes = self.nx * self.ny;
+        let [xx, xy, yy, k, _] = &mut fields;
+        let (xx, yy) = (&xx[..nodes], &yy[..nodes]);
+        let (xy, k) = (&mut xy[..nodes], &mut k[..nodes]);
+        for node in 0..nodes {
+            k[node] = spanwise_stress(k[node], xx[node], yy[node]);
+            xy[node] = realizable_shear_stress(xy[node], xx[node], yy[node]);
         }
         // The closure borrows the model, so the row buffers leave it.
         let mut transport = std::mem::replace(
             &mut self.transport,
             ScalarTransport::with_tensor_diffusivity(0),
         );
-        let result = self.integrate(&mut transport, &mut fields, velocity, &grid, dt);
+        let result = self.integrate(
+            &mut transport,
+            &mut fields,
+            velocity,
+            &grid,
+            fastest,
+            steps,
+            whole_step,
+        );
         self.transport = transport;
         let [xx, _, yy, zz, epsilon] = fields;
         for ((zz, &xx), &yy) in zz.iter_mut().zip(xx.iter()).zip(yy.iter()) {
@@ -213,14 +249,17 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
         self.update_reynolds_stresses(rs, velocity, dt, dx, dy)
     }
 
-    /// Stable steps for `xx`, `xy`, `yy`, `zz` and `ε`.
+    /// Stable steps for `xx`, `xy`, `yy`, `zz` and `ε`. `whole_step` tells whether [`admits`]
+    /// holds for the interval.
     fn integrate(
         &self,
         transport: &mut ScalarTransport<T, 5>,
         fields: &mut [&mut [T]; 5],
         velocity: [&[T]; 2],
         grid: &Grid<UniformAxis<T>, UniformAxis<T>>,
-        dt: T,
+        fastest: [T; 2],
+        mut steps: SubSteps<T>,
+        whole_step: bool,
     ) -> Result<()> {
         let flow = ComponentVelocity {
             u: velocity[0],
@@ -232,12 +271,6 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             velocity,
             grid,
         };
-        let fastest = |component: &[T]| {
-            let [fastest] = largest(component, |&value| [<T as NumericElement>::abs(value)]);
-            fastest
-        };
-        // The first axis of the kernel is y.
-        let fastest = [fastest(velocity[1]), fastest(velocity[0])];
         let floor = [
             T::ZERO,
             <T as NumericElement>::MIN_VALUE,
@@ -246,22 +279,18 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
             Self::c(EPSILON_MIN),
         ];
 
-        let mut steps = SubSteps::try_new(dt)?;
-        project_onto_schwarz_interval(fields);
+        let mut whole_step = Some(whole_step);
         loop {
-            // The off-diagonal diffusivity is at most the geometric mean of the diagonal
-            // ones, and its part of the transport rate at most twice theirs.
             let present = fields.each_ref().map(|field| &**field);
             let step = steps.next(
                 present,
                 |dt| {
-                    // 3 C_s (k/ε) R is the bound of the diffusivity, with k half of the trace.
-                    let limit =
-                        admissible_diffusivity(grid, fastest, dt) / Self::c(1.5 * STRESS_TRANSPORT);
-                    everywhere(present, |[xx, xy, yy, zz, epsilon]| {
-                        let trace = xx + yy + zz;
-                        within(trace * larger(xx, yy), limit * epsilon)
-                            & <T as NumericElement>::is_finite(trace + xy)
+                    whole_step.take().unwrap_or_else(|| {
+                        let limit = admissible_trace(grid, fastest, dt);
+                        let [xx, _, yy, zz, epsilon] = present;
+                        everywhere([xx, yy, zz, epsilon], |[xx, yy, zz, epsilon]| {
+                            admits([xx, yy, zz], limit * epsilon)
+                        })
                     })
                 },
                 || transport.largest_rate(present, grid, &flow, &mut closure),
@@ -274,7 +303,10 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
                     field[(i + 1) * self.ny - 1] = T::ZERO;
                 }
             }
-            project_onto_schwarz_interval(fields);
+            let [xx, xy, yy, ..] = &mut *fields;
+            for ((xy, &xx), &yy) in xy.iter_mut().zip(xx.iter()).zip(yy.iter()) {
+                *xy = realizable_shear_stress(*xy, xx, yy);
+            }
             if steps.is_done() {
                 return Ok(());
             }
@@ -371,19 +403,38 @@ impl<T: RealField + Copy> ReynoldsStressModel<T> {
     }
 }
 
-/// Zero for a finite value and NaN for another one. Added to a limited value, it keeps the
-/// limit from hiding an invalid input before the fields are checked.
+/// `⟨w'w'⟩` from `k` and the other two normal stresses, and zero for a `k` below their half.
 #[inline]
-fn not_finite<T: RealField>(value: T) -> T {
-    value * T::ZERO
+fn spanwise_stress<T: RealField>(k: T, xx: T, yy: T) -> T {
+    larger(T::ZERO, k + k - xx - yy)
 }
 
-/// Schwarz inequality: `|⟨u'v'⟩|² ≤ ⟨u'u'⟩⟨v'v'⟩`
-fn project_onto_schwarz_interval<T: RealField>([xx, xy, yy, _, _]: &mut [&mut [T]; 5]) {
-    for ((xy, &xx), &yy) in xy.iter_mut().zip(xx.iter()).zip(yy.iter()) {
-        let bound = <T as NumericElement>::sqrt(xx * yy);
-        *xy = smaller(bound, larger(-bound, *xy)) + not_finite(*xy);
-    }
+/// `⟨u'v'⟩` limited by the Schwarz inequality `|⟨u'v'⟩|² ≤ ⟨u'u'⟩⟨v'v'⟩`.
+#[inline]
+fn realizable_shear_stress<T: RealField>(xy: T, xx: T, yy: T) -> T {
+    let bound = <T as NumericElement>::sqrt(xx * yy);
+    smaller(bound, larger(-bound, xy))
+}
+
+/// Largest `(R_xx + R_yy + R_zz) max(R_xx, R_yy)/ε` for which a step of length `dt` is
+/// stable, see [`admissible_diffusivity`].
+///
+/// The off-diagonal diffusivity is at most the geometric mean of the diagonal ones, and its
+/// part of the transport rate at most twice theirs. `3 C_s (k/ε) R` is therefore the bound of
+/// the diffusivity, with `k` half of the trace.
+fn admissible_trace<T: RealField>(
+    grid: &Grid<UniformAxis<T>, UniformAxis<T>>,
+    fastest: [T; 2],
+    dt: T,
+) -> T {
+    admissible_diffusivity(grid, fastest, dt) / T::from_f64(1.5 * STRESS_TRANSPORT)
+}
+
+/// Whether the normal stresses at a node admit the step, with `limit` from
+/// [`admissible_trace`] times `ε`.
+#[inline]
+fn admits<T: RealField>([xx, yy, zz]: [T; 3], limit: T) -> bool {
+    within((xx + yy + zz) * larger(xx, yy), limit)
 }
 
 /// Coefficients of the equations of `xx`, `xy`, `yy`, `zz` and `ε`.

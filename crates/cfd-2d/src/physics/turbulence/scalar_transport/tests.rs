@@ -5,8 +5,8 @@
 
 use super::{
     Axis, CellAxis, Closure, Coefficients, FaceVelocity, GlobalStep, Grid, LocalStep,
-    NodalVelocity, ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, everywhere,
-    largest, largest_velocity, within,
+    NodalVelocity, ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, check_edge,
+    everywhere, largest, largest_velocity, within,
 };
 use eunomia::assert_relative_eq;
 use leto::geometry::Vector2;
@@ -414,7 +414,7 @@ fn stretched_axis_is_second_order() {
 #[test]
 fn sub_steps_respect_the_stability_limit() {
     let field = [1.0; 3];
-    let mut steps = SubSteps::try_new(1.0).expect("valid interval");
+    let mut steps = SubSteps::try_new(1.0, [0.0; 2]).expect("valid interval");
     let (mut time, mut count, mut rate) = (0.0, 0, 3.5);
     while !steps.is_done() {
         let GlobalStep(step) = steps
@@ -428,16 +428,19 @@ fn sub_steps_respect_the_stability_limit() {
     assert_relative_eq!(time, 1.0, epsilon = 1e-15);
     assert!(count > 4);
 
-    let GlobalStep(step) = SubSteps::try_new(0.1)
+    let GlobalStep(step) = SubSteps::try_new(0.1, [0.0; 2])
         .and_then(|mut steps| steps.next([&field], |step| step * 2.0 <= 1.0, || unreachable!()))
         .expect("finite rate");
     assert_relative_eq!(step, 0.1, epsilon = 1e-17);
 
     for interval in [-1.0, f64::NAN, f64::INFINITY] {
-        assert!(SubSteps::try_new(interval).is_err());
+        assert!(SubSteps::try_new(interval, [0.0; 2]).is_err());
+    }
+    for fastest in [[f64::NAN, 0.0], [0.0, f64::INFINITY]] {
+        assert!(SubSteps::try_new(1.0, fastest).is_err());
     }
     for rate in [f64::NAN, f64::INFINITY, 1e7] {
-        let mut steps = SubSteps::try_new(1.0).expect("valid interval");
+        let mut steps = SubSteps::try_new(1.0, [0.0; 2]).expect("valid interval");
         assert!(
             steps
                 .next([&field], |step| step * rate <= 1.0, || rate)
@@ -672,8 +675,15 @@ fn fields_that_are_not_finite_are_rejected() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(!within(value.abs(), 1.0) && !within(1.0, value) && !within(value.abs(), value));
         let field = [1.0, value, 2.0];
-        let mut steps = SubSteps::try_new(1.0).expect("valid interval");
+        let mut steps = SubSteps::try_new(1.0, [0.0; 2]).expect("valid interval");
         assert!(steps.next([&field], |_| false, || 0.5).is_err());
+        assert!(steps.check([&[1.0], &field]).is_err());
+        for node in 0..20 {
+            let mut field = [1.0; 20];
+            field[node] = value;
+            let on_edge = node / 5 % 3 == 0 || node % 5 % 4 == 0;
+            assert_eq!(check_edge([&[1.0; 20], &field], 5).is_err(), on_edge);
+        }
     }
     assert!(within(1.0, 1.0) && !within(2.0, 1.0));
 }

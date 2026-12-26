@@ -26,7 +26,7 @@ use crate::physics::turbulence::constants::{
 };
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, FaceVelocity, Grid, LocalStep, NodalVelocity, Rows,
-    ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, everywhere, larger,
+    ScalarTransport, SubSteps, UniformAxis, admissible_diffusivity, check_edge, everywhere, larger,
     largest_velocity, within,
 };
 use crate::physics::turbulence::traits::TurbulenceModel;
@@ -193,7 +193,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
             [K_MIN, OMEGA_MIN].map(T::from_f64),
             &mut closure,
         )?;
-        self.apply_boundary_conditions(k, omega, grid, &nu);
+        self.apply_boundary_conditions(k, omega, grid, &nu)?;
         Ok(change)
     }
 
@@ -220,13 +220,16 @@ impl<T: RealField> KOmegaSSTModel<T> {
 
     /// Apply positivity to the edge columns, and `k = 0` and Menter's ω to the two walls.
     /// The kernel keeps the interior positive.
+    ///
+    /// # Errors
+    /// Returns an error if a value is not finite.
     fn apply_boundary_conditions<X: Axis<T>, Y: Axis<T>>(
         &self,
         k: &mut [T],
         omega: &mut [T],
         grid: &Grid<X, Y>,
         nu: &impl Fn(usize) -> T,
-    ) {
+    ) -> Result<()> {
         let k_min = T::from_f64(K_MIN);
         let omega_min = T::from_f64(OMEGA_MIN);
 
@@ -244,6 +247,7 @@ impl<T: RealField> KOmegaSSTModel<T> {
                     wall_specific_dissipation(KinematicViscosity::from_base(nu(node)), distance);
             }
         }
+        check_edge([k, omega], self.nx)
     }
 }
 
@@ -494,8 +498,8 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
             |_, j: usize| T::ONE / (T::from_f64(j.min(ny - 1 - j) as f64) * dy);
 
         let abs = <T as NumericElement>::abs;
-        let mut steps = SubSteps::try_new(dt)?;
         let fastest = largest_velocity(velocity);
+        let mut steps = SubSteps::try_new(dt, fastest)?;
         loop {
             let mut closure = SstClosure {
                 f2: &mut self.f2,
@@ -531,7 +535,7 @@ impl<T: RealField> TurbulenceModel<T> for KOmegaSSTModel<T> {
                 [K_MIN, OMEGA_MIN].map(T::from_f64),
                 &mut closure,
             )?;
-            self.apply_boundary_conditions(k, omega, &grid, &nu);
+            self.apply_boundary_conditions(k, omega, &grid, &nu)?;
             if steps.is_done() {
                 return Ok(());
             }

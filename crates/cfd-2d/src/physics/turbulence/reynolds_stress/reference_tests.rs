@@ -550,31 +550,42 @@ fn invalid_input_is_reported() {
     }
 }
 
-/// A stress, `k` or `ε` that is not finite is an error, with a step below and above the
-/// stability limit. An infinite `ε` gives a zero diffusivity, and `k = NaN` used to become
-/// `⟨w'w'⟩ = 0`.
+/// A stress, `k`, `ε` or velocity that is not finite is an error and changes nothing, with
+/// a step below and above the stability limit. An infinite `ε` gives a zero diffusivity,
+/// `k = NaN` used to become `⟨w'w'⟩ = 0`, and no flux and no gradient needs the velocity
+/// at a corner.
 #[test]
-fn stresses_that_are_not_finite_are_reported() {
-    let rest = [Array2::<f64>::zeros([N, N]), Array2::zeros([N, N])];
+fn values_that_are_not_finite_are_reported() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        for component in 0..5 {
+        for (component, node) in (0..7).flat_map(|c| [(c, [N - 1, 0]), (c, [2, 0]), (c, [2, 1])]) {
             for dt in [1e-6, 10.0] {
                 let mut rsm = ReynoldsStressModel::<f64>::new(N, N);
-                let mut rs = rsm.initialize_reynolds_stresses(1.0, 0.1);
-                let ReynoldsStressTensor {
-                    xx,
-                    xy,
-                    yy,
-                    k,
-                    epsilon,
-                    ..
-                } = &mut rs;
-                [xx, xy, yy, k, epsilon][component][[2, 1]] = value;
-                let result = rsm.update_reynolds_stresses(&mut rs, &rest, dt, 1.0, 1.0);
-                assert!(
-                    result.is_err(),
-                    "component {component} = {value}, dt = {dt}"
-                );
+                let mut rs = rsm.initialize_reynolds_stresses(0.7, 0.1);
+                let mut velocity = [Array2::<f64>::zeros([N, N]), Array2::zeros([N, N])];
+                {
+                    let [u, v] = &mut velocity;
+                    let fields = [&mut rs.xx, &mut rs.xy, &mut rs.yy, &mut rs.k];
+                    let [xx, xy, yy, k] = fields;
+                    [xx, xy, yy, k, &mut rs.epsilon, u, v][component][node] = value;
+                }
+                let before = rs.clone();
+                let result = rsm.update_reynolds_stresses(&mut rs, &velocity, dt, 1.0, 1.0);
+                let case = format!("component {component} = {value} at {node:?}, dt = {dt}");
+                assert!(result.is_err(), "{case}");
+                for (after, before) in [
+                    (&rs.xx, &before.xx),
+                    (&rs.xy, &before.xy),
+                    (&rs.yy, &before.yy),
+                    (&rs.k, &before.k),
+                    (&rs.epsilon, &before.epsilon),
+                ] {
+                    for i in 0..N {
+                        for j in 0..N {
+                            let [after, before] = [after, before].map(|field| field[[i, j]]);
+                            assert_eq!(after.to_bits(), before.to_bits(), "{case}");
+                        }
+                    }
+                }
             }
         }
     }

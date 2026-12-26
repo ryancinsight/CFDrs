@@ -11,6 +11,7 @@
 //!   turbulent shear flow with bounded energy states", ICASE 92-32, NASA CR-189682
 //!   (1992), for `C_ε1 = 1.44` and `C_ε2 = 1.83`.
 
+use super::boundary_conditions::TurbulenceBoundaryCondition;
 use super::k_omega_sst::KOmegaSSTModel;
 use super::k_omega_sst::blending::compute_blending_functions;
 use super::reynolds_stress::{PressureStrainModel, ReynoldsStressModel};
@@ -496,42 +497,107 @@ fn ssg_term_is_frame_invariant() {
     }
 }
 
-/// A field that is not finite is an error and stays as it is, with a step below and above
-/// the stability limit. An infinite `ε` or `ω` gives a finite diffusivity and used to pass.
+/// A field or a velocity that is not finite is an error and changes nothing, with a step
+/// below and above the stability limit. An infinite `ε` or `ω` gives a finite diffusivity
+/// and used to pass. So did the velocity at a corner, which no flux and no gradient needs,
+/// and in the SST model `u` on a wall, which only the gradient next to it needs.
 #[test]
-fn fields_that_are_not_finite_are_reported() {
+fn values_that_are_not_finite_are_reported() {
     type NewModel = fn(usize, usize) -> Box<dyn TurbulenceModel<f64>>;
     let (nx, ny, spacing) = (6, 5, 0.1);
     let nu = KinematicViscosity::from_base(1e-3);
-    let velocity = vec![Vector2::new(0.1, 0.0); nx * ny];
     let models: [NewModel; 4] = [
         |nx, ny| Box::new(KEpsilonModel::new(nx, ny)),
         |nx, ny| Box::new(KEpsilonModel::new_realizable(nx, ny)),
         |nx, ny| Box::new(KOmegaSSTModel::new(nx, ny)),
         |nx, ny| Box::new(SpalartAllmaras::new(nx, ny)),
     ];
+    let start = [0.01, 0.1, 0.2, 0.0];
+    let (corner, wall, interior) = (nx * ny - 1, 3, 2 * nx + 3);
     for (index, model) in models.into_iter().enumerate() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            // Spalart-Allmaras does not read the first field.
-            for field in usize::from(index == 3)..2 {
-                for dt in [1e-6, 10.0] {
-                    let mut fields = [vec![0.01; nx * ny], vec![0.1; nx * ny]];
-                    fields[field][2 * nx + 3] = value;
-                    let [k, second] = &mut fields;
+            // k, the second field, u and v. Spalart-Allmaras does not read the first one.
+            for field in usize::from(index == 3)..4 {
+                for (node, dt) in [corner, wall, interior]
+                    .into_iter()
+                    .flat_map(|node| [(node, 1e-6), (node, 10.0)])
+                {
+                    let mut fields = start.map(|start| vec![start; nx * ny]);
+                    fields[field][node] = value;
+                    let velocity: Vec<_> = (0..nx * ny)
+                        .map(|node| Vector2::new(fields[2][node], fields[3][node]))
+                        .collect();
+                    let [k, second, ..] = &mut fields;
                     let result =
                         model(nx, ny).update(k, second, &velocity, nu, dt, spacing, spacing);
-                    assert!(
-                        result.is_err(),
-                        "model {index}, field {field} = {value}, dt = {dt}"
-                    );
-                    for (n, start) in [0.01, 0.1].into_iter().enumerate() {
-                        for (node, &present) in fields[n].iter().enumerate() {
-                            let changed = present != start;
-                            assert_eq!(changed, n == field && node == 2 * nx + 3);
+                    let case = format!("model {index}, field {field}[{node}] = {value}, dt = {dt}");
+                    assert!(result.is_err(), "{case}");
+                    for (n, start) in start.into_iter().enumerate() {
+                        for (at, &present) in fields[n].iter().enumerate() {
+                            assert_eq!(present != start, (n, at) == (field, node), "{case}");
                         }
                     }
                 }
             }
         }
     }
+}
+
+/// An inlet without a finite `k`, `ε` or `ν̃` is an error. The first step used to succeed,
+/// with an infinite `ε` on the boundary, or with `k = 0` in the place of NaN.
+#[test]
+fn boundary_values_that_are_not_finite_are_reported() {
+    let (nx, ny) = (6, 5);
+    let nu = 1e-3;
+    let velocity = vec![Vector2::new(0.1, 0.0); nx * ny];
+    // Turbulence intensity, length scale and velocity
+    for (inlet, valid) in [
+        ([0.05, 0.01, 1.0], [true, true]),
+        ([0.05, 0.0, 1.0], [false, true]),
+        ([f64::NAN, 0.01, 1.0], [false, false]),
+        ([0.05, f64::NAN, 1.0], [false, false]),
+        ([0.05, 0.01, f64::INFINITY], [false, false]),
+    ] {
+        for side in ["west", "east", "south", "north"] {
+            let boundaries = || {
+                let [
+                    turbulence_intensity,
+                    turbulence_length_scale,
+                    reference_velocity,
+                ] = inlet;
+                let inlet = TurbulenceBoundaryCondition::Inlet {
+                    turbulence_intensity,
+                    turbulence_length_scale,
+                    reference_velocity,
+                };
+                vec![(side.to_string(), inlet)]
+            };
+            let (mut k, mut epsilon) = (vec![0.01; nx * ny], vec![0.1; nx * ny]);
+            let mut model = KEpsilonModel::<f64>::new(nx, ny);
+            model.set_boundaries(boundaries());
+            let viscosity = KinematicViscosity::from_base(nu);
+            let k_epsilon =
+                model.update(&mut k, &mut epsilon, &velocity, viscosity, 1e-6, 0.1, 0.1);
+            let mut nu_tilde = vec![1e-3; nx * ny];
+            let mut model = SpalartAllmaras::<f64>::new(nx, ny);
+            model.set_boundaries(boundaries());
+            let spalart_allmaras = model.update(&mut nu_tilde, &velocity, nu, 0.1, 0.1, 1e-6);
+            let accepted = [k_epsilon.is_ok(), spalart_allmaras.is_ok()];
+            assert_eq!(accepted, valid, "{side} inlet {inlet:?}");
+        }
+    }
+
+    // Menter's ω at a wall, 60ν/(β₁y₁²), overflows in single precision.
+    let (mut k, mut omega) = (vec![0.0_f32; nx * ny], vec![1.0; nx * ny]);
+    KOmegaSSTModel::<f32>::new(nx, ny)
+        .update(
+            &mut k,
+            &mut omega,
+            &vec![Vector2::new(0.0, 0.0); nx * ny],
+            KinematicViscosity::from_base(0.1),
+            0.0,
+            1.0,
+            1e-19,
+        )
+        .expect_err("the value at the wall overflows");
 }

@@ -1,4 +1,5 @@
 use crate::physics::turbulence::constants::{C_MU, EPSILON_MIN, OMEGA_MIN};
+use crate::physics::turbulence::scalar_transport::larger;
 use crate::physics::turbulence::wall_functions::WallTreatment;
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::Error;
@@ -157,8 +158,9 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
 
         let eps_min = T::from_f64(EPSILON_MIN);
         for i in 0..k.len() {
-            k[i] = k[i].max_scalar(T::ZERO);
-            epsilon[i] = epsilon[i].max_scalar(eps_min);
+            // This order of the arguments keeps NaN.
+            k[i] = larger(T::ZERO, k[i]);
+            epsilon[i] = larger(eps_min, epsilon[i]);
         }
     }
 
@@ -179,8 +181,8 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
 
         let omega_min = T::from_f64(OMEGA_MIN);
         for i in 0..k.len() {
-            k[i] = k[i].max_scalar(T::ZERO);
-            omega[i] = omega[i].max_scalar(omega_min);
+            k[i] = larger(T::ZERO, k[i]);
+            omega[i] = larger(omega_min, omega[i]);
         }
     }
 
@@ -195,7 +197,7 @@ impl<T: RealField> TurbulenceBoundaryManager<T> {
         self.apply_outlet_boundaries_sa(nu_tilde, boundaries);
 
         for val in nu_tilde.iter_mut() {
-            *val = (*val).max_scalar(T::ZERO);
+            *val = larger(T::ZERO, *val);
         }
     }
 

@@ -5,7 +5,7 @@ use crate::physics::turbulence::boundary_conditions::TurbulenceBoundaryManager;
 use crate::physics::turbulence::constants::EPSILON_MIN;
 use crate::physics::turbulence::scalar_transport::{
     Axis, Closure, Coefficients, Grid, NodalVelocity, Rows, ScalarTransport, SubSteps, UniformAxis,
-    admissible_diffusivity, everywhere, larger, largest_velocity, within,
+    admissible_diffusivity, check_edge, everywhere, larger, largest_velocity, within,
 };
 use aequitas::systems::si::quantities::KinematicViscosity;
 use cfd_core::error::{Error, Result};
@@ -19,9 +19,10 @@ impl<T: RealField> SpalartAllmaras<T> {
     /// This method allows providing custom wall distances (e.g., for DES where d is replaced by min(d, Cdes*Delta))
     ///
     /// # Errors
-    /// Rejects a spacing or a step that is not finite and positive, and fields that are
-    /// not finite. The field is unchanged then. An error is also returned if a value
-    /// overflows during a step. The field is not usable then.
+    /// Rejects a spacing or a step that is not finite and positive, and a velocity or a
+    /// field that is not finite. The field is unchanged then. An error is also returned if
+    /// a boundary condition gives a value that is not finite, or if a value overflows
+    /// during a step. The field is not usable then.
     #[instrument(skip(
         self,
         nu_tilde,
@@ -69,9 +70,10 @@ impl<T: RealField> SpalartAllmaras<T> {
     /// sub-steps.
     ///
     /// # Errors
-    /// Rejects a spacing or a step that is not finite and positive, and fields that are
-    /// not finite. The field is unchanged then. An error is also returned if a value
-    /// overflows during a step. The field is not usable then.
+    /// Rejects a spacing or a step that is not finite and positive, and a velocity or a
+    /// field that is not finite. The field is unchanged then. An error is also returned if
+    /// a boundary condition gives a value that is not finite, or if a value overflows
+    /// during a step. The field is not usable then.
     #[instrument(skip(self, nu_tilde, velocity, molecular_viscosity, dx, dy, dt))]
     pub fn update(
         &mut self,
@@ -124,8 +126,8 @@ impl<T: RealField> SpalartAllmaras<T> {
             wall_distance,
         };
         let mut integrate = || {
-            let mut steps = SubSteps::try_new(dt)?;
             let fastest = largest_velocity(velocity);
+            let mut steps = SubSteps::try_new(dt, fastest)?;
             loop {
                 let step = steps.next(
                     [&*nu_tilde],
@@ -151,6 +153,7 @@ impl<T: RealField> SpalartAllmaras<T> {
                     &mut closure,
                 )?;
                 model.apply_boundary_conditions(manager, nu_tilde);
+                check_edge([&*nu_tilde], model.nx)?;
                 if steps.is_done() {
                     return Ok(());
                 }

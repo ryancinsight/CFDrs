@@ -291,18 +291,43 @@ pub(crate) struct SubSteps<T> {
 }
 
 impl<T: RealField> SubSteps<T> {
+    /// # Arguments
+    /// * `interval` - Time to cover
+    /// * `fastest` - Largest velocity components, see [`largest_velocity`]
+    ///
     /// # Errors
-    /// Rejects an interval that is negative or not finite.
-    pub(crate) fn try_new(interval: T) -> Result<Self> {
+    /// Rejects an interval that is negative or not finite, and a velocity that is not
+    /// finite. Not every node of the velocity takes part in a step: the corners of the
+    /// grid do not, and those next to a wall only in the gradient.
+    pub(crate) fn try_new(interval: T, fastest: [T; 2]) -> Result<Self> {
         if !(<T as NumericElement>::is_finite(interval) && interval >= T::ZERO) {
             return Err(Error::InvalidConfiguration(format!(
                 "scalar transport: time step must be finite and non-negative, got {interval:?}"
             )));
         }
+        if !fastest.into_iter().all(<T as NumericElement>::is_finite) {
+            return Err(not_finite_input());
+        }
         Ok(Self {
             remaining: interval,
             checked: false,
         })
+    }
+
+    /// Check the fields before the first step. Without this call the first
+    /// [`Self::next`] checks them where its cheap test does not.
+    ///
+    /// # Errors
+    /// Returns an error if a value is not finite.
+    pub(crate) fn check<const N: usize>(&mut self, fields: [&[T]; N]) -> Result<()> {
+        let finite = <T as NumericElement>::is_finite;
+        for field in fields {
+            if !everywhere([field], |[value]| finite(value)) {
+                return Err(not_finite_input());
+            }
+        }
+        self.checked = true;
+        Ok(())
     }
 
     /// Whether the interval is covered.
@@ -333,23 +358,14 @@ impl<T: RealField> SubSteps<T> {
         } else {
             // An infinite ε or ω gives a finite rate, so the rate alone does not tell.
             // Later steps start from values that `advance` has checked.
-            let finite = <T as NumericElement>::is_finite;
-            if !self.checked
-                && !fields
-                    .iter()
-                    .all(|&field| everywhere([field], |[x]| finite(x)))
-            {
-                f64::NAN
-            } else {
-                <T as NumericElement>::to_f64(self.remaining * largest()).ceil()
+            if !self.checked {
+                self.check(fields)?;
             }
+            <T as NumericElement>::to_f64(self.remaining * largest()).ceil()
         };
         self.checked = true;
         if !steps.is_finite() {
-            return Err(Error::InvalidInput(
-                "scalar transport: velocity, viscosity or turbulence field is not finite"
-                    .to_string(),
-            ));
+            return Err(not_finite_input());
         }
         if steps > MAX_SUB_STEPS {
             return Err(Error::InvalidInput(format!(
@@ -363,6 +379,34 @@ impl<T: RealField> SubSteps<T> {
             T::ZERO
         };
         Ok(GlobalStep(step))
+    }
+}
+
+fn not_finite_input() -> Error {
+    Error::InvalidInput(
+        "scalar transport: velocity, viscosity or turbulence field is not finite".to_string(),
+    )
+}
+
+/// Check the values that the boundary conditions store on the edge of the grid with rows of
+/// `nx` nodes.
+///
+/// # Errors
+/// Returns an error if one is not finite.
+pub(crate) fn check_edge<T: RealField, const N: usize>(fields: [&[T]; N], nx: usize) -> Result<()> {
+    let finite = |&value: &T| <T as NumericElement>::is_finite(value);
+    let holds = fields.iter().all(|field| {
+        let mut rows = field.chunks_exact(nx);
+        rows.next().is_none_or(|row| row.iter().all(finite))
+            && rows.next_back().is_none_or(|row| row.iter().all(finite))
+            && rows.all(|row| finite(&row[0]) && finite(&row[nx - 1]))
+    });
+    if holds {
+        Ok(())
+    } else {
+        Err(Error::Solver(
+            "scalar transport: a boundary condition gives a value that is not finite".to_string(),
+        ))
     }
 }
 
