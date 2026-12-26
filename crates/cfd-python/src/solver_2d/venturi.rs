@@ -133,7 +133,7 @@ impl PyVenturiSolver2D {
             cp_throat: sol.cp_throat,
             pressure_recovery: sol.cp_recovery,
             velocity_ratio: sol.u_throat / sol.u_inlet.max(1e-30),
-            mass_conservation_error: ((sol.u_inlet - sol.u_outlet) / sol.u_inlet.max(1e-30)).abs(),
+            mass_conservation_error: solver.mass_conservation_error(),
         })
     }
 }

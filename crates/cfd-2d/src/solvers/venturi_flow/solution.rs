@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Solution to the Venturi flow problem
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct VenturiFlowSolution<T: CfdScalar + Copy> {
-    /// Inlet velocity \[m/s]
+    /// Area-averaged inlet velocity \[m/s]
     pub u_inlet: T,
     /// Inlet pressure \[Pa]
     pub p_inlet: T,
@@ -17,7 +17,7 @@ pub struct VenturiFlowSolution<T: CfdScalar + Copy> {
     pub u_throat_mean: T,
     /// Throat pressure \[Pa]
     pub p_throat: T,
-    /// Outlet velocity \[m/s]
+    /// Area-averaged outlet velocity \[m/s]
     pub u_outlet: T,
     /// Outlet pressure \[Pa]
     pub p_outlet: T,
