@@ -53,6 +53,11 @@
 
 ### Fixed
 
+- [patch] The workspace asks Eunomia for its `derive` feature. Without it
+  the crates did not compile outside this workspace with `gpu` on, because
+  `hephaestus-core` 0.32 uses the `Pod` and `Zeroable` derives, which
+  Eunomia 0.12.2 made optional (#862).
+
 - [patch] Rectangular-duct resistances now use the exact Shah & London
   series for the Poiseuille number. `RectangularChannelModel`,
   `resistance_rectangular` and the parallel-branch flow split each kept
