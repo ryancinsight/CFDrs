@@ -49,7 +49,7 @@ aequitas = { version = "0.5.0", default-features = false, features = ["std"] }
 proteus = { package = "proteus-mat", version = "0.3.0" }
 hyperion = { package = "hyperion-transport", version = "0.3.0", default-features = false, features = ["std"] }
 tyche-core = "0.6.0"
-eunomia = { version = "0.12.1", default-features = false, features = ["std"] }
+eunomia = { version = "0.12.2", default-features = false, features = ["std", "derive"] }
 iris = { package = "iris-viz", version = "0.1.4" }
 bytemuck = "1.14"
 rand = "0.8"
