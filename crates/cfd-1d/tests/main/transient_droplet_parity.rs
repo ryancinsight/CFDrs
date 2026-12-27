@@ -8,18 +8,19 @@ use cfd_1d::solver::core::{
     InletCompositionEvent, MixtureComposition, PressureBoundaryEvent, SplitMode,
     TransientCompositionSimulator, TransientDropletSimulator,
 };
+use horae::time::Instant;
 use std::collections::HashMap;
 
 fn fraction(value: f64) -> Dimensionless<f64> {
     Dimensionless::from_base(value)
 }
 
-fn time(value: f64) -> Time<f64> {
-    Time::from_base(value)
+fn instant(value: f64) -> Instant<f64> {
+    Instant::new(Time::from_base(value)).expect("finite test instant")
 }
 
-fn typed_timepoints(values: &[f64]) -> Vec<Time<f64>> {
-    values.iter().copied().map(time).collect()
+fn typed_timepoints(values: &[f64]) -> Vec<Instant<f64>> {
+    values.iter().copied().map(instant).collect()
 }
 
 fn flow(value: f64) -> VolumetricFlowRate<f64> {
@@ -46,12 +47,16 @@ fn composition_over_times(
     times: Vec<f64>,
 ) -> Vec<CompositionState<f64>> {
     let events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet_node,
         mixture: pure(1),
     }];
-    TransientCompositionSimulator::simulate(network, events, times.into_iter().map(time).collect())
-        .expect("composition")
+    TransientCompositionSimulator::simulate(
+        network,
+        events,
+        times.into_iter().map(instant).collect(),
+    )
+    .expect("composition")
 }
 
 #[test]
@@ -72,7 +77,7 @@ fn droplet_transitions_to_sink_with_channel_occupancy_tracking() {
         droplet_id: 7,
         fluid_id: 1,
         volume: volume(1e-12),
-        injection_time: time(0.2),
+        injection_time: instant(0.2),
         channel_index: e0.index(),
         relative_position: fraction(0.1),
     }];
@@ -117,7 +122,7 @@ fn droplet_transitions_to_trapped_when_no_outgoing_path() {
         droplet_id: 8,
         fluid_id: 1,
         volume: volume(1e-12),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.5),
     }];
@@ -154,7 +159,7 @@ fn droplet_splits_flow_weighted_with_volume_conservation() {
         droplet_id: 11,
         fluid_id: 1,
         volume: volume(0.3),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.2),
     }];
@@ -202,7 +207,7 @@ fn split_branches_merge_back_at_reconvergence() {
         droplet_id: 12,
         fluid_id: 1,
         volume: volume(0.2),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.1),
     }];
@@ -245,7 +250,7 @@ fn auto_policy_uses_no_split_for_dominant_branch_scenarios() {
         droplet_id: 21,
         fluid_id: 1,
         volume: volume(0.3),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.2),
     }];
@@ -285,19 +290,19 @@ fn pressure_event_droplet_api_matches_manual_composition_pipeline() {
     network.set_pressure(out, Pressure::from_base(0.0));
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
 
     let pressure_events = vec![
         PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             pressure: pressure(1.0),
         },
         PressureBoundaryEvent {
-            time: time(0.5),
+            time: instant(0.5),
             node_index: inlet.index(),
             pressure: pressure(2.0),
         },
@@ -308,7 +313,7 @@ fn pressure_event_droplet_api_matches_manual_composition_pipeline() {
         droplet_id: 40,
         fluid_id: 1,
         volume: volume(1e-3),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.1),
     }];
@@ -338,7 +343,9 @@ fn pressure_event_droplet_api_matches_manual_composition_pipeline() {
 
     assert_eq!(states_api.len(), states_manual.len());
     for (api, manual) in states_api.iter().zip(states_manual.iter()) {
-        assert!((api.time.into_base() - manual.time.into_base()).abs() < 1e-12);
+        assert!(
+            (api.time.into_time().into_base() - manual.time.into_time().into_base()).abs() < 1e-12
+        );
         let d_api = &api.droplets[&40];
         let d_manual = &manual.droplets[&40];
         assert_eq!(d_api.state, d_manual.state);
@@ -360,7 +367,7 @@ fn higher_pressure_event_drives_faster_droplet_progress() {
     network.set_pressure(out, Pressure::from_base(0.0));
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
@@ -370,7 +377,7 @@ fn higher_pressure_event_drives_faster_droplet_progress() {
         droplet_id: 41,
         fluid_id: 1,
         volume: volume(1e-3),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.1),
     }];
@@ -381,7 +388,7 @@ fn higher_pressure_event_drives_faster_droplet_progress() {
         composition_events.clone(),
         timepoints.clone(),
         vec![PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             pressure: pressure(1.0),
         }],
@@ -394,7 +401,7 @@ fn higher_pressure_event_drives_faster_droplet_progress() {
         composition_events,
         timepoints,
         vec![PressureBoundaryEvent {
-            time: time(0.0),
+            time: instant(0.0),
             node_index: inlet.index(),
             pressure: pressure(2.0),
         }],
@@ -428,18 +435,18 @@ fn flow_event_droplet_api_matches_manual_composition_pipeline() {
     network.set_flow_rate(e0, VolumetricFlowRate::from_base(1.0));
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
     let flow_events = vec![
         EdgeFlowEvent {
-            time: time(0.0),
+            time: instant(0.0),
             edge_index: e0.index(),
             flow_rate: flow(1.0),
         },
         EdgeFlowEvent {
-            time: time(0.5),
+            time: instant(0.5),
             edge_index: e0.index(),
             flow_rate: flow(2.0),
         },
@@ -450,7 +457,7 @@ fn flow_event_droplet_api_matches_manual_composition_pipeline() {
         droplet_id: 50,
         fluid_id: 1,
         volume: volume(1e-3),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.1),
     }];
@@ -480,7 +487,9 @@ fn flow_event_droplet_api_matches_manual_composition_pipeline() {
 
     assert_eq!(states_api.len(), states_manual.len());
     for (api, manual) in states_api.iter().zip(states_manual.iter()) {
-        assert!((api.time.into_base() - manual.time.into_base()).abs() < 1e-12);
+        assert!(
+            (api.time.into_time().into_base() - manual.time.into_time().into_base()).abs() < 1e-12
+        );
         let d_api = &api.droplets[&50];
         let d_manual = &manual.droplets[&50];
         assert_eq!(d_api.state, d_manual.state);
@@ -508,23 +517,23 @@ fn end_to_end_flow_event_policy_controls_branching_behavior() {
     network.set_flow_rate(e2, VolumetricFlowRate::from_base(0.1));
 
     let composition_events = vec![InletCompositionEvent {
-        time: time(0.0),
+        time: instant(0.0),
         node_index: inlet.index(),
         mixture: pure(1),
     }];
     let flow_events = vec![
         EdgeFlowEvent {
-            time: time(0.3),
+            time: instant(0.3),
             edge_index: e1.index(),
             flow_rate: flow(1.0),
         },
         EdgeFlowEvent {
-            time: time(0.3),
+            time: instant(0.3),
             edge_index: e2.index(),
             flow_rate: flow(1.0),
         },
         EdgeFlowEvent {
-            time: time(0.3),
+            time: instant(0.3),
             edge_index: e0.index(),
             flow_rate: flow(2.0),
         },
@@ -534,7 +543,7 @@ fn end_to_end_flow_event_policy_controls_branching_behavior() {
         droplet_id: 51,
         fluid_id: 1,
         volume: volume(0.3),
-        injection_time: time(0.0),
+        injection_time: instant(0.0),
         channel_index: e0.index(),
         relative_position: fraction(0.2),
     }];

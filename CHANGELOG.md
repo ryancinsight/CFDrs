@@ -28,6 +28,29 @@
 
 ## Unreleased
 
+### Breaking
+
+- [minor] Simulation time **points** are `horae::time::Instant` (package
+  `horae-time` 0.4.0, library `horae`). Durations that may be zero stay
+  aequitas `Time`. Strictly positive steps are `horae::time::StepSize`.
+  This covers `FieldState` and `StateSnapshot`, 1-D network/event/composition
+  and droplet times, `IncompressibleFlowSolution`, checkpoint and CSV time,
+  the DG solver clock and final time, validation `TimeIntegrationResult`, and
+  the Taylor–Green benchmark horizon. Checkpoint JSON/bincode still stores
+  SI seconds and Unix seconds. `CsvRecord` now has separate `time` and
+  `iteration` fields.
+- [minor] `CheckpointMetadata` grid counts are `GridDims { nx, ny }` (columns,
+  rows) and `domain_size` is a pair of aequitas lengths in metres. The wall
+  clock is `UtcTimestamp`, serialized as the same Unix-second integer.
+- [minor] `CavitationDamage::mdpr` returns the mean depth-of-penetration
+  **rate** (`Velocity`) and no longer takes an exposure time. The 3-D VOF
+  solver accumulates `(rate * dt)` as a length. The steel coefficient is
+  unchanged, so the accumulated depth matches the previous product.
+- [minor] `RANSModel::dissipation_rate` returns
+  `Vec<TurbulentDissipationRate<T>>`, an alias of aequitas `AbsorbedDoseRate`
+  (m²/s³).
+- [minor] Workspace crates move from 0.3.0 to 0.4.0.
+
 ### Fixed
 
 - [patch] Rectangular-duct resistances now use the exact Shah & London

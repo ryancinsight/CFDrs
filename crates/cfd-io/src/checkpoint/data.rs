@@ -55,7 +55,8 @@ impl<T: RealField> Checkpoint<T> {
     /// the metadata's grid dimensions.
     pub fn validate(&self) -> Result<()> {
         // Check dimensions consistency
-        let (nx, ny) = self.metadata.dimensions;
+        let nx = self.metadata.dimensions.nx;
+        let ny = self.metadata.dimensions.ny;
         let [u_rows, u_cols] = self.u_velocity.shape();
         if u_cols != nx || u_rows != ny {
             return Err(Error::InvalidInput(format!(
@@ -78,8 +79,8 @@ impl<T: RealField> Checkpoint<T> {
         Ok(())
     }
 
-    /// Get grid dimensions as (nx, ny)
-    pub fn dimensions(&self) -> (usize, usize) {
+    /// Grid counts. `nx` is the column count and `ny` is the row count.
+    pub fn dimensions(&self) -> crate::checkpoint::GridDims {
         self.metadata.dimensions
     }
 }
@@ -187,22 +188,22 @@ impl Checkpoint<f64> {
 
         let meta = &self.metadata;
         hasher1.write_u32(meta.version);
-        hasher1.write_u64(meta.time.to_bits());
+        hasher1.write_u64(meta.time.into_time().into_base().to_bits());
         hasher1.write_u64(meta.iteration as u64);
-        hasher1.write_u64(meta.dimensions.0 as u64);
-        hasher1.write_u64(meta.dimensions.1 as u64);
-        hasher1.write_u64(meta.domain_size.0.to_bits());
-        hasher1.write_u64(meta.domain_size.1.to_bits());
-        hasher1.write_u64(meta.timestamp);
+        hasher1.write_u64(meta.dimensions.nx as u64);
+        hasher1.write_u64(meta.dimensions.ny as u64);
+        hasher1.write_u64(meta.domain_size.0.into_base().to_bits());
+        hasher1.write_u64(meta.domain_size.1.into_base().to_bits());
+        hasher1.write_u64(meta.timestamp.unix_seconds() as u64);
 
         hasher2.write_u32(meta.version);
-        hasher2.write_u64(meta.time.to_bits());
+        hasher2.write_u64(meta.time.into_time().into_base().to_bits());
         hasher2.write_u64(meta.iteration as u64);
-        hasher2.write_u64(meta.dimensions.0 as u64);
-        hasher2.write_u64(meta.dimensions.1 as u64);
-        hasher2.write_u64(meta.domain_size.0.to_bits());
-        hasher2.write_u64(meta.domain_size.1.to_bits());
-        hasher2.write_u64(meta.timestamp);
+        hasher2.write_u64(meta.dimensions.nx as u64);
+        hasher2.write_u64(meta.dimensions.ny as u64);
+        hasher2.write_u64(meta.domain_size.0.into_base().to_bits());
+        hasher2.write_u64(meta.domain_size.1.into_base().to_bits());
+        hasher2.write_u64(meta.timestamp.unix_seconds() as u64);
 
         fn hash_matrix(
             matrix: &Array2<f64>,

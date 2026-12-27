@@ -28,6 +28,7 @@ pub mod physics;
 pub mod scalar;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_support;
+pub mod time;
 
 pub use crate::scalar::CfdScalar;
 

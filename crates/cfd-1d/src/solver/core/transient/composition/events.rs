@@ -1,12 +1,13 @@
 use super::state::MixtureComposition;
-use aequitas::systems::si::quantities::{Dimensionless, Pressure, Time, VolumetricFlowRate};
+use aequitas::systems::si::quantities::{Dimensionless, Pressure, VolumetricFlowRate};
 use cfd_core::CfdScalar;
+use horae::time::Instant;
 
 /// Piecewise-constant inlet hematocrit event for blood-fraction transport.
 #[derive(Debug, Clone)]
 pub struct InletHematocritEvent<T: CfdScalar + Copy> {
     /// Event activation time.
-    pub time: Time<T>,
+    pub time: Instant<T>,
     /// Node index where the inlet hematocrit applies.
     pub node_index: usize,
     /// Feed hematocrit after this event.
@@ -17,7 +18,7 @@ pub struct InletHematocritEvent<T: CfdScalar + Copy> {
 #[derive(Debug, Clone)]
 pub struct InletCompositionEvent<T: CfdScalar + Copy> {
     /// Event activation time.
-    pub time: Time<T>,
+    pub time: Instant<T>,
     /// Node index where the inlet composition applies.
     pub node_index: usize,
     /// Mixture after this event.
@@ -28,7 +29,7 @@ pub struct InletCompositionEvent<T: CfdScalar + Copy> {
 #[derive(Debug, Clone)]
 pub struct EdgeFlowEvent<T: CfdScalar + Copy> {
     /// Event activation time.
-    pub time: Time<T>,
+    pub time: Instant<T>,
     /// Edge index whose flow is updated.
     pub edge_index: usize,
     /// Flow rate after this event.
@@ -39,7 +40,7 @@ pub struct EdgeFlowEvent<T: CfdScalar + Copy> {
 #[derive(Debug, Clone)]
 pub struct PressureBoundaryEvent<T: CfdScalar + Copy> {
     /// Event activation time.
-    pub time: Time<T>,
+    pub time: Instant<T>,
     /// Node index whose pressure boundary is updated.
     pub node_index: usize,
     /// Pressure value after this event.

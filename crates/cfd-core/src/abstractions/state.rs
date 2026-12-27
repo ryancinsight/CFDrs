@@ -5,22 +5,24 @@ use indexmap::IndexMap;
 use leto::{Array1, geometry::Vector3};
 use serde::{Deserialize, Serialize};
 
+use crate::time::{self, Instant, StepSize};
+
 /// Trait for simulation states
 pub trait SimulationState: Send + Sync {
     /// Scalar type
-    type Scalar: RealField;
+    type Scalar: RealField + FloatElement;
 
-    /// Get the current time
-    fn time(&self) -> Self::Scalar;
+    /// Current simulation time point.
+    fn time(&self) -> Instant<Self::Scalar>;
 
-    /// Set the current time
-    fn set_time(&mut self, time: Self::Scalar);
+    /// Set the current simulation time point.
+    fn set_time(&mut self, time: Instant<Self::Scalar>);
 
-    /// Get the time step
-    fn time_step(&self) -> Self::Scalar;
+    /// Strictly positive time step.
+    fn time_step(&self) -> StepSize<Self::Scalar>;
 
-    /// Set the time step
-    fn set_time_step(&mut self, dt: Self::Scalar);
+    /// Set the strictly positive time step.
+    fn set_time_step(&mut self, dt: StepSize<Self::Scalar>);
 
     /// Get the iteration count
     fn iteration(&self) -> usize;
@@ -87,11 +89,11 @@ impl<T: RealField + Copy> FieldData<T> {
 
 /// Simulation state implementation for field variables and time integration
 #[derive(Debug, Clone)]
-pub struct FieldState<T: RealField + Copy> {
-    /// Current simulation time
-    pub time: T,
-    /// Time step
-    pub time_step: T,
+pub struct FieldState<T: RealField + FloatElement + Copy> {
+    /// Current simulation time point.
+    pub time: Instant<T>,
+    /// Strictly positive time step.
+    pub time_step: StepSize<T>,
     /// Iteration count
     pub iteration: usize,
     /// Field variables
@@ -99,19 +101,20 @@ pub struct FieldState<T: RealField + Copy> {
 }
 
 impl<T: RealField + FloatElement + Copy> FieldState<T> {
-    /// Create a new field state
+    /// Create a new field state at the epoch with a 1 ms step.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            time: T::ZERO,
-            time_step: <T as FloatElement>::from_f64(1e-3),
+            time: time::epoch(),
+            time_step: time::step_from_seconds(<T as FloatElement>::from_f64(1e-3))
+                .unwrap_or_else(|_| unreachable!("1e-3 s is a finite positive step")),
             iteration: 0,
             fields: IndexMap::new(),
         }
     }
 }
 
-impl<T: RealField + Copy> FieldState<T> {
+impl<T: RealField + FloatElement + Copy> FieldState<T> {
     /// Add a scalar field
     pub fn add_scalar_field(&mut self, var: FieldVariable, size: usize) {
         self.fields.insert(var, FieldData::scalar(size));
@@ -161,22 +164,22 @@ impl<T: RealField + FloatElement + Copy> Default for FieldState<T> {
     }
 }
 
-impl<T: RealField + Copy> SimulationState for FieldState<T> {
+impl<T: RealField + FloatElement + Copy> SimulationState for FieldState<T> {
     type Scalar = T;
 
-    fn time(&self) -> Self::Scalar {
+    fn time(&self) -> Instant<Self::Scalar> {
         self.time
     }
 
-    fn set_time(&mut self, time: Self::Scalar) {
+    fn set_time(&mut self, time: Instant<Self::Scalar>) {
         self.time = time;
     }
 
-    fn time_step(&self) -> Self::Scalar {
+    fn time_step(&self) -> StepSize<Self::Scalar> {
         self.time_step
     }
 
-    fn set_time_step(&mut self, dt: Self::Scalar) {
+    fn set_time_step(&mut self, dt: StepSize<Self::Scalar>) {
         self.time_step = dt;
     }
 
@@ -189,7 +192,7 @@ impl<T: RealField + Copy> SimulationState for FieldState<T> {
     }
 
     fn reset(&mut self) {
-        self.time = T::ZERO;
+        self.time = time::epoch();
         self.iteration = 0;
         // Reset field data to zeros
         for field in self.fields.values_mut() {
@@ -203,9 +206,15 @@ impl<T: RealField + Copy> SimulationState for FieldState<T> {
 
 /// State snapshot for checkpointing
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StateSnapshot<T: RealField + Copy> {
-    /// Simulation time
-    pub time: T,
+#[serde(bound(
+    serialize = "T: serde::Serialize + FloatElement",
+    deserialize = "T: serde::Deserialize<'de> + FloatElement"
+))]
+pub struct StateSnapshot<T: RealField + FloatElement + Copy> {
+    /// Simulation time point, stored as SI seconds.
+    #[serde(serialize_with = "time::serialize_instant")]
+    #[serde(deserialize_with = "time::deserialize_instant")]
+    pub time: Instant<T>,
     /// Iteration number
     pub iteration: usize,
     /// Serialized state data
@@ -215,6 +224,7 @@ pub struct StateSnapshot<T: RealField + Copy> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time;
     use leto::Storage;
 
     #[test]
@@ -227,9 +237,9 @@ mod tests {
         assert!(state.scalar_field(FieldVariable::Pressure).is_some());
         assert!(state.vector_field(FieldVariable::Velocity).is_some());
 
-        state.set_time(1.0);
+        state.set_time(time::instant_from_seconds(1.0).expect("finite test time"));
         state.increment_iteration();
-        assert_eq!(state.time(), 1.0);
+        assert_eq!(time::instant_seconds(state.time()), 1.0);
         assert_eq!(state.iteration(), 1);
     }
 
@@ -245,12 +255,12 @@ mod tests {
         state
             .vector_field_mut(FieldVariable::Velocity)
             .expect("velocity field registered")[0] = Vector3::new(1.0, 2.0, 3.0);
-        state.set_time(2.0);
+        state.set_time(time::instant_from_seconds(2.0).expect("finite test time"));
         state.increment_iteration();
 
         state.reset();
 
-        assert_eq!(state.time(), 0.0);
+        assert_eq!(state.time(), time::epoch());
         assert_eq!(state.iteration(), 0);
         assert_eq!(
             state

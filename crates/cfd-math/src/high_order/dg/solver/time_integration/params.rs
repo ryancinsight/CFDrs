@@ -3,6 +3,9 @@
 //! Split out of `time_integration.rs` so the integrator implementations keep
 //! their own file; every public path is re-exported from the parent module.
 
+use aequitas::systems::si::quantities::Time;
+use horae::time::Instant;
+
 /// Type of time integration method
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeIntegration {
@@ -44,8 +47,8 @@ pub struct TimeIntegrationParams {
     pub method: TimeIntegration,
     /// Time step size (if fixed)
     pub dt: Option<f64>,
-    /// Final time
-    pub t_final: f64,
+    /// Final simulation time point.
+    pub t_final: Instant<f64>,
     /// Maximum number of time steps
     pub max_steps: usize,
     /// Relative tolerance for adaptive time stepping
@@ -73,7 +76,7 @@ impl Default for TimeIntegrationParams {
         Self {
             method: TimeIntegration::SSPRK3,
             dt: None,
-            t_final: 1.0,
+            t_final: instant_at(1.0),
             max_steps: 1000,
             rtol: 1e-4,
             atol: 1e-6,
@@ -103,9 +106,9 @@ impl TimeIntegrationParams {
         self
     }
 
-    /// Set the final time
+    /// Set the final simulation time point from SI seconds.
     pub fn with_t_final(mut self, t_final: f64) -> Self {
-        self.t_final = t_final;
+        self.t_final = instant_at(t_final);
         self
     }
 
@@ -170,8 +173,8 @@ impl TimeIntegrationParams {
 /// Result of a time step
 #[derive(Debug, Clone)]
 pub struct TimeStepResult {
-    /// Time at the end of the step
-    pub t: f64,
+    /// Simulation time point at the end of the step.
+    pub t: Instant<f64>,
     /// Time step size used
     pub dt: f64,
     /// Whether the step was accepted
@@ -190,10 +193,17 @@ pub struct TimeStepResult {
     pub message: Option<String>,
 }
 
+fn instant_at(seconds: f64) -> Instant<f64> {
+    match Instant::new(Time::from_base(seconds)) {
+        Ok(instant) => instant,
+        Err(error) => unreachable!("DG simulation time must be finite: {error}"),
+    }
+}
+
 impl Default for TimeStepResult {
     fn default() -> Self {
         Self {
-            t: 0.0,
+            t: instant_at(0.0),
             dt: 0.0,
             accepted: false,
             error: None,

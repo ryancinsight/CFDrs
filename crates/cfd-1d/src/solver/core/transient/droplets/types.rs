@@ -1,5 +1,5 @@
 use crate::solver::core::transient::composition::MixtureComposition;
-use aequitas::systems::si::quantities::{Dimensionless, Time, Volume};
+use aequitas::systems::si::quantities::{Dimensionless, Volume};
 use cfd_core::CfdScalar;
 use eunomia::FloatElement;
 use std::collections::HashMap;
@@ -64,8 +64,8 @@ pub struct DropletInjection<T: CfdScalar + Copy> {
     pub fluid_id: i32,
     /// Droplet volume \[m³].
     pub volume: Volume<T>,
-    /// Injection time.
-    pub injection_time: Time<T>,
+    /// Injection time point.
+    pub injection_time: horae::time::Instant<T>,
     /// Injection edge index.
     pub channel_index: usize,
     /// Relative position in edge [0, 1].
@@ -169,8 +169,8 @@ impl<T: CfdScalar + Copy> DropletSnapshot<T> {
 /// Droplet tracking state at one timepoint.
 #[derive(Debug, Clone)]
 pub struct DropletTrackingState<T: CfdScalar + Copy> {
-    /// Simulation time.
-    pub time: Time<T>,
+    /// Simulation time point.
+    pub time: horae::time::Instant<T>,
     /// Droplet snapshots keyed by droplet id.
     pub droplets: HashMap<i32, DropletSnapshot<T>>,
 }

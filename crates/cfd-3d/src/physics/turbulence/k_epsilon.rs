@@ -231,8 +231,16 @@ impl<T: cfd_mesh::domain::core::Scalar + FloatElement> TurbulenceModel<T> for KE
 }
 
 impl<T: cfd_mesh::domain::core::Scalar + FloatElement> RANSModel<T> for KEpsilonModel<T> {
-    fn dissipation_rate(&self, flow_field: &FlowField<T>) -> Vec<T> {
-        self.state_for_flow(flow_field).epsilon.clone()
+    fn dissipation_rate(
+        &self,
+        flow_field: &FlowField<T>,
+    ) -> Vec<cfd_core::physics::fluid_dynamics::TurbulentDissipationRate<T>> {
+        self.state_for_flow(flow_field)
+            .epsilon
+            .iter()
+            .copied()
+            .map(cfd_core::physics::fluid_dynamics::TurbulentDissipationRate::from_base)
+            .collect()
     }
 
     fn constants(&self) -> &dyn std::any::Any {

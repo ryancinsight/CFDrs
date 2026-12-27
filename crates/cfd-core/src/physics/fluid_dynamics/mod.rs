@@ -15,7 +15,7 @@ pub mod turbulence;
 pub use fields::{FlowField, PressureField, ScalarField, VelocityField};
 pub use flow_regimes::{FlowClassifier, FlowRegime};
 pub use operations::FlowOperations;
-pub use rans::RANSModel;
+pub use rans::{RANSModel, TurbulentDissipationRate};
 pub use rhie_chow::RhieChowInterpolation;
 pub use service::FluidDynamicsService;
 pub use turbulence::TurbulenceModel;

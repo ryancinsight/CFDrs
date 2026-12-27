@@ -1,4 +1,4 @@
-use aequitas::systems::si::quantities::{Dimensionless, Time, VolumetricFlowRate};
+use aequitas::systems::si::quantities::{Dimensionless, VolumetricFlowRate};
 use cfd_core::CfdScalar;
 use std::collections::HashMap;
 
@@ -147,8 +147,8 @@ impl<T: CfdScalar + Copy> MixtureComposition<T> {
 /// Composition state at one simulation timepoint.
 #[derive(Debug, Clone)]
 pub struct CompositionState<T: CfdScalar + Copy> {
-    /// Simulation time.
-    pub time: Time<T>,
+    /// Simulation time point.
+    pub time: horae::time::Instant<T>,
     /// Node mixture compositions keyed by node index.
     pub node_mixtures: HashMap<usize, MixtureComposition<T>>,
     /// Edge mixture compositions keyed by edge index.
