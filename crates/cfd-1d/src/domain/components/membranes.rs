@@ -1,13 +1,13 @@
 //! Membrane and organ components for organ-on-chip style 1D simulations.
 
-use super::{Component, real_from_f64};
+use super::Component;
 use crate::physics::resistance::models::{FlowConditions, MembranePoreModel, ResistanceModel};
 use aequitas::systems::si::quantities::Velocity;
 use aequitas::systems::si::quantities::{Area, Length, Volume};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::ConstantPropertyFluid;
+use eunomia::FloatElement;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -28,7 +28,7 @@ pub struct PorousMembrane<T: CfdScalar + Copy> {
     pub parameters: HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> PorousMembrane<T> {
+impl<T: CfdScalar + Copy> PorousMembrane<T> {
     /// Create a new porous membrane component.
     pub fn new(
         thickness: Length<T>,
@@ -53,7 +53,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> PorousMembrane<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for PorousMembrane<T> {
+impl<T: CfdScalar + Copy> Component<T> for PorousMembrane<T> {
     fn resistance(&self, fluid: &ConstantPropertyFluid<T>) -> T {
         let model = MembranePoreModel::new(
             self.thickness.into_base(),
@@ -66,7 +66,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for PorousMembrane<T> {
         model
             .calculate_resistance(fluid, &conditions)
             .map(aequitas::Quantity::into_base)
-            .unwrap_or_else(|_| real_from_f64(1e12))
+            .unwrap_or_else(|_| <T as FloatElement>::from_f64(1e12))
     }
 
     fn component_type(&self) -> &'static str {
@@ -113,7 +113,7 @@ pub struct OrganCompartment<T: CfdScalar + Copy> {
     pub parameters: HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> OrganCompartment<T> {
+impl<T: CfdScalar + Copy> OrganCompartment<T> {
     /// Create a new organ compartment component.
     pub fn new(
         length: Length<T>,
@@ -136,7 +136,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> OrganCompartment<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for OrganCompartment<T> {
+impl<T: CfdScalar + Copy> Component<T> for OrganCompartment<T> {
     fn resistance(&self, _fluid: &ConstantPropertyFluid<T>) -> T {
         self.hydraulic_resistance
     }

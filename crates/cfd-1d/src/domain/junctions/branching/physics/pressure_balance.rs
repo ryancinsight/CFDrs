@@ -1,8 +1,7 @@
 //! Shared scalar pressure-balance utilities for branching junction solvers.
 
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
-use eunomia::NumericElement;
+use eunomia::{FloatElement, NumericElement};
 
 /// Scalar tolerances used by bracketed bisection solves.
 #[derive(Debug, Clone, Copy)]
@@ -15,13 +14,14 @@ pub(super) struct ScalarSolveTolerances<T: CfdScalar + Copy> {
     pub max_iterations: usize,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> ScalarSolveTolerances<T> {
+impl<T: CfdScalar + Copy> ScalarSolveTolerances<T> {
     /// Tolerances for flow-root solves over `[0, q_parent]`.
     pub(super) fn for_flow_interval(q_parent: T) -> Self {
-        let tiny = T::from_f64_or_one(1e-18);
+        let tiny = <T as FloatElement>::from_f64(1e-18);
         Self {
-            value_tolerance: T::from_f64_or_one(1e-12),
-            interval_tolerance: <T as NumericElement>::abs(q_parent) * T::from_f64_or_one(1e-10)
+            value_tolerance: <T as FloatElement>::from_f64(1e-12),
+            interval_tolerance: <T as NumericElement>::abs(q_parent)
+                * <T as FloatElement>::from_f64(1e-10)
                 + tiny,
             max_iterations: 80,
         }
@@ -29,11 +29,13 @@ impl<T: CfdScalar + Copy + SafeFromF64> ScalarSolveTolerances<T> {
 
     /// Tolerances for monotone target inversion.
     pub(super) fn for_target(target: T, interval_scale: T) -> Self {
-        let tiny = T::from_f64_or_one(1e-18);
+        let tiny = <T as FloatElement>::from_f64(1e-18);
         Self {
-            value_tolerance: <T as NumericElement>::abs(target) * T::from_f64_or_one(1e-10) + tiny,
+            value_tolerance: <T as NumericElement>::abs(target)
+                * <T as FloatElement>::from_f64(1e-10)
+                + tiny,
             interval_tolerance: <T as NumericElement>::abs(interval_scale)
-                * T::from_f64_or_one(1e-10)
+                * <T as FloatElement>::from_f64(1e-10)
                 + tiny,
             max_iterations: 80,
         }
@@ -49,7 +51,7 @@ pub(super) fn bisect_root<T, F>(
     residual: F,
 ) -> T
 where
-    T: CfdScalar + Copy + SafeFromF64,
+    T: CfdScalar + Copy,
     F: Fn(T) -> T,
 {
     let mut lower = lower;
@@ -68,7 +70,7 @@ where
     }
 
     for _ in 0..tolerances.max_iterations {
-        let midpoint = (lower + upper) / T::from_f64_or_one(2.0);
+        let midpoint = (lower + upper) / <T as FloatElement>::from_f64(2.0);
         let midpoint_residual = residual(midpoint);
 
         if <T as NumericElement>::abs(midpoint_residual) <= tolerances.value_tolerance
@@ -84,7 +86,7 @@ where
         }
     }
 
-    (lower + upper) / T::from_f64_or_one(2.0)
+    (lower + upper) / <T as FloatElement>::from_f64(2.0)
 }
 
 /// Invert a monotone nondecreasing scalar function by bracketed bisection.
@@ -96,7 +98,7 @@ pub(super) fn bisect_monotone_target<T, F>(
     value: F,
 ) -> T
 where
-    T: CfdScalar + Copy + SafeFromF64,
+    T: CfdScalar + Copy,
     F: Fn(T) -> T,
 {
     let mut lower = lower;
@@ -107,7 +109,7 @@ where
     }
 
     for _ in 0..tolerances.max_iterations {
-        let midpoint = (lower + upper) / T::from_f64_or_one(2.0);
+        let midpoint = (lower + upper) / <T as FloatElement>::from_f64(2.0);
         let midpoint_value = value(midpoint);
 
         if <T as NumericElement>::abs(midpoint_value - target) <= tolerances.value_tolerance
@@ -123,7 +125,7 @@ where
         }
     }
 
-    (lower + upper) / T::from_f64_or_one(2.0)
+    (lower + upper) / <T as FloatElement>::from_f64(2.0)
 }
 
 #[cfg(test)]

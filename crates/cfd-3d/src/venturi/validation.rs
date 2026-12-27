@@ -22,7 +22,6 @@
 
 use super::solver::{VenturiConfig3D, VenturiSolution3D};
 use crate::scalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Error;
 use cfd_mesh::VenturiMeshBuilder;
 use eunomia::FloatElement;
@@ -75,7 +74,7 @@ pub struct VenturiValidator3D<T: cfd_mesh::domain::core::Scalar + RealField + Fl
 
 impl<T> VenturiValidator3D<T>
 where
-    T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeFromF64,
+    T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy,
 {
     /// Create a new Venturi validator from the mesh builder
     pub fn new(mesh_builder: VenturiMeshBuilder) -> Self {

@@ -6,7 +6,6 @@
 
 use aequitas::systems::si::quantities::Volume;
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::ConstantPropertyFluid;
 use eunomia::NumericElement;
@@ -66,25 +65,4 @@ pub trait Component<T: CfdScalar + Copy + NumericElement> {
     fn volume(&self) -> Option<Volume<T>> {
         None
     }
-}
-
-/// Convert a compile-time `f64` constant into a real scalar.
-///
-/// This is used for infallible component defaults where a panic would be a
-/// worse failure mode than a saturated fallback for exotic scalar types.
-#[inline]
-pub(crate) fn real_from_f64<T>(value: f64) -> T
-where
-    T: CfdScalar + Copy + SafeFromF64,
-{
-    T::from_f64_or_zero(value)
-}
-
-/// Convert a compile-time `f64` constant into a real scalar or return an error.
-#[inline]
-pub(crate) fn try_real_from_f64<T>(value: f64, _context: &str) -> Result<T>
-where
-    T: CfdScalar + Copy + SafeFromF64,
-{
-    T::try_from_f64(value)
 }

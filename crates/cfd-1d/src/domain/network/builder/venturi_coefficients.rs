@@ -12,9 +12,9 @@ use aequitas::systems::si::quantities::{
     HydraulicResistance, QuadraticHydraulicResistance, VolumetricFlowRate,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::FluidTrait;
+use eunomia::FloatElement;
 
 /// Compute venturi (R, K) pair from schematics geometry metadata.
 ///
@@ -25,7 +25,7 @@ pub(crate) fn venturi_coefficients<T, F>(
     fluid: &F,
 ) -> Result<(HydraulicResistance<T>, QuadraticHydraulicResistance<T>)>
 where
-    T: CfdScalar + Copy + SafeFromF64,
+    T: CfdScalar + Copy,
     F: FluidTrait<T> + Clone,
 {
     use crate::physics::resistance::models::{
@@ -77,11 +77,11 @@ where
     let diff_len = venturi_taper_length_m(outlet_width, throat_width, divergent_angle)?;
     let total_length = throat_length + conv_len + diff_len;
 
-    let inlet_d_t = T::try_from_f64(inlet_d)?;
-    let throat_d_t = T::try_from_f64(throat_d)?;
-    let outlet_d_t = T::try_from_f64(outlet_d)?;
-    let throat_len_t = T::try_from_f64(throat_length)?;
-    let total_len_t = T::try_from_f64(total_length)?;
+    let inlet_d_t = <T as FloatElement>::from_f64(inlet_d);
+    let throat_d_t = <T as FloatElement>::from_f64(throat_d);
+    let outlet_d_t = <T as FloatElement>::from_f64(outlet_d);
+    let throat_len_t = <T as FloatElement>::from_f64(throat_length);
+    let total_len_t = <T as FloatElement>::from_f64(total_length);
 
     let mut model = VenturiModel::new(inlet_d_t, throat_d_t, outlet_d_t, throat_len_t, total_len_t)
         .with_geometry(VenturiGeometry::Custom {
@@ -92,10 +92,10 @@ where
         .with_expansion(ExpansionType::Gradual {
             half_angle_deg: divergent_angle,
         });
-    model.throat_roughness = T::from_f64_or_zero(1e-7);
+    model.throat_roughness = <T as FloatElement>::from_f64(1e-7);
 
     let conds = ModelFlowConditions::from_flow_rate(VolumetricFlowRate::from_base(
-        T::from_f64_or_zero(1e-12),
+        <T as FloatElement>::from_f64(1e-12),
     ));
     model.calculate_coefficients(fluid, &conds)
 }

@@ -5,7 +5,6 @@ use crate::domain::network::Network;
 use crate::solver::analysis::PerformanceMetrics;
 use aequitas::systems::si::quantities::{Dimensionless, Power, Pressure, VolumetricFlowRate};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromUsize;
 use cfd_core::error::Result;
 use eunomia::NumericElement;
 use petgraph::visit::EdgeRef;
@@ -32,9 +31,7 @@ impl<T: CfdScalar + Copy> PerformanceAnalyzer<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + NumericElement + SafeFromUsize + Sum> NetworkAnalyzer<T>
-    for PerformanceAnalyzer<T>
-{
+impl<T: CfdScalar + Copy + NumericElement + Sum> NetworkAnalyzer<T> for PerformanceAnalyzer<T> {
     type Result = PerformanceMetrics<T>;
 
     fn analyze(&mut self, network: &Network<T>) -> Result<PerformanceMetrics<T>> {
@@ -64,7 +61,7 @@ impl<T: CfdScalar + Copy + NumericElement + SafeFromUsize + Sum> NetworkAnalyzer
     }
 }
 
-impl<T: CfdScalar + Copy + NumericElement + SafeFromUsize + Sum> PerformanceAnalyzer<T> {
+impl<T: CfdScalar + Copy + NumericElement + Sum> PerformanceAnalyzer<T> {
     fn calculate_total_pressure_drop(&self, network: &Network<T>) -> T {
         let pressures = network.pressures();
         if pressures.is_empty() {

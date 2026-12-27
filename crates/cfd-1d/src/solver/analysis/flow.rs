@@ -7,8 +7,7 @@ use aequitas::systems::si::quantities::{
     Dimensionless, Pressure, ReciprocalTime, Time, Velocity, VolumetricFlowRate,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::{SafeFromF64, SafeFromUsize};
-use eunomia::NumericElement;
+use eunomia::{FloatElement, NumericElement};
 use std::collections::HashMap;
 use std::iter::Sum;
 
@@ -31,7 +30,7 @@ pub struct FlowAnalysis<T: CfdScalar + Copy> {
     pub flow_regimes: HashMap<String, FlowRegime>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromUsize + Sum> FlowAnalysis<T> {
+impl<T: CfdScalar + Copy + Sum> FlowAnalysis<T> {
     /// Create a new flow analysis
     #[must_use]
     pub fn new() -> Self {
@@ -96,7 +95,9 @@ impl<T: CfdScalar + Copy + SafeFromUsize + Sum> FlowAnalysis<T> {
                 .values()
                 .map(|flow| flow.into_base())
                 .sum();
-            VolumetricFlowRate::from_base(sum / T::from_usize_or_one(self.component_flows.len()))
+            VolumetricFlowRate::from_base(
+                sum / <T as FloatElement>::from_f64(self.component_flows.len() as f64),
+            )
         }
     }
 
@@ -163,7 +164,7 @@ impl<T: CfdScalar + Copy + SafeFromUsize + Sum> FlowAnalysis<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + Sum + SafeFromF64> FlowAnalysis<T> {
+impl<T: CfdScalar + Copy + Sum> FlowAnalysis<T> {
     /// Flag components whose time-integrated hemolysis exceeds configured limits.
     ///
     /// Residence times are provided externally because the reduced-order flow
@@ -190,13 +191,13 @@ impl<T: CfdScalar + Copy + Sum + SafeFromF64> FlowAnalysis<T> {
             let duration_s = <T as NumericElement>::to_f64(exposure_time_s.into_base());
 
             let giersiepen_value = limits.max_giersiepen_hi.map(|_| {
-                Dimensionless::from_base(T::from_f64_or_zero(giersiepen_hi(
+                Dimensionless::from_base(<T as FloatElement>::from_f64(giersiepen_hi(
                     Pressure::from_base(shear_pa),
                     Time::from_base(duration_s),
                 )))
             });
             let taskin_value = limits.max_taskin_hi.map(|_| {
-                Dimensionless::from_base(T::from_f64_or_zero(taskin_hi(
+                Dimensionless::from_base(<T as FloatElement>::from_f64(taskin_hi(
                     Pressure::from_base(shear_pa),
                     Time::from_base(duration_s),
                 )))
@@ -243,7 +244,7 @@ impl<T: CfdScalar + Copy + Sum + SafeFromF64> FlowAnalysis<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromUsize + Sum> Default for FlowAnalysis<T> {
+impl<T: CfdScalar + Copy + Sum> Default for FlowAnalysis<T> {
     fn default() -> Self {
         Self::new()
     }

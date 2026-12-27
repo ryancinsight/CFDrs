@@ -24,11 +24,11 @@
 //! - `opening ∈ [0, 1]`: clamped on set
 //! - `Cv > 0`: physically required (positive conductance)
 
-use super::{Component, real_from_f64};
+use super::Component;
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::ConstantPropertyFluid;
+use eunomia::FloatElement;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -67,7 +67,7 @@ pub struct Microvalve<T: CfdScalar + Copy> {
     pub parameters: HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Microvalve<T> {
+impl<T: CfdScalar + Copy> Microvalve<T> {
     /// Create a new microvalve with specified flow coefficient (fully open)
     pub fn new(cv: T) -> Self {
         Self {
@@ -83,7 +83,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> Microvalve<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for Microvalve<T> {
+impl<T: CfdScalar + Copy> Component<T> for Microvalve<T> {
     /// Returns the linear hydraulic resistance.
     ///
     /// - **Closed** (`opening ≤ 0`): large linear resistance `1e12` Pa·s/m³ prevents
@@ -91,7 +91,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for Microvalve<T> {
     /// - **Open**: `0.0` — all losses are quadratic (captured by `coefficients`).
     fn resistance(&self, _fluid: &ConstantPropertyFluid<T>) -> T {
         if self.opening <= T::ZERO {
-            real_from_f64(CLOSED_VALVE_RESISTANCE)
+            <T as FloatElement>::from_f64(CLOSED_VALVE_RESISTANCE)
         } else {
             T::ZERO
         }
@@ -99,7 +99,10 @@ impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for Microvalve<T> {
 
     fn coefficients(&self, fluid: &ConstantPropertyFluid<T>) -> (T, T) {
         if self.opening <= T::ZERO {
-            (real_from_f64(CLOSED_VALVE_RESISTANCE), T::ZERO)
+            (
+                <T as FloatElement>::from_f64(CLOSED_VALVE_RESISTANCE),
+                T::ZERO,
+            )
         } else {
             // k = 1 / (Cv * opening)^2
             let cv_eff = self.effective_cv();

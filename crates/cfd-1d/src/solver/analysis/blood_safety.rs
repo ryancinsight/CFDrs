@@ -5,7 +5,7 @@
 
 use aequitas::systems::si::quantities::{Dimensionless, Pressure, ReciprocalTime, Time};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
+use eunomia::FloatElement;
 
 /// Configurable blood shear limits used to flag potentially unsafe conditions.
 #[derive(Debug, Clone)]
@@ -20,7 +20,7 @@ pub struct BloodShearLimits<T: CfdScalar + Copy> {
     pub max_taskin_hi: Option<Dimensionless<T>>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> BloodShearLimits<T> {
+impl<T: CfdScalar + Copy> BloodShearLimits<T> {
     /// Conservative default profile for FDA-oriented whole-blood design screening.
     ///
     /// FDA guidance is risk-based and does not prescribe a single universal shear
@@ -29,7 +29,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> BloodShearLimits<T> {
     #[must_use]
     pub fn fda_conservative_whole_blood() -> Self {
         Self {
-            max_wall_shear_stress_pa: Pressure::from_base(T::from_f64_or_one(150.0)),
+            max_wall_shear_stress_pa: Pressure::from_base(<T as FloatElement>::from_f64(150.0)),
             max_wall_shear_rate_per_s: None,
             max_giersiepen_hi: None,
             max_taskin_hi: None,

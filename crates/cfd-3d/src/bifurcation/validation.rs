@@ -20,7 +20,6 @@ use super::geometry::BifurcationGeometry3D;
 use super::solver::BifurcationSolver3D;
 use super::types::{BifurcationConfig3D, BifurcationSolution3D};
 use crate::scalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Error;
 use cfd_core::physics::fluid::traits::Fluid as FluidTrait;
 use cfd_core::physics::fluid::traits::NonNewtonianFluid;
@@ -69,7 +68,7 @@ pub struct BifurcationValidator3D<T: cfd_mesh::domain::core::Scalar + RealField 
 
 impl<T> BifurcationValidator3D<T>
 where
-    T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeFromF64,
+    T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy,
 {
     /// Create new validator
     pub fn new(geometry: BifurcationGeometry3D<T>, mesh_config: MeshRefinementConfig<T>) -> Self {
@@ -274,7 +273,7 @@ where
 /// A library does not own the program's output: the same report has to reach
 /// a terminal, a log line, an assertion message and a test snapshot, and only
 /// the caller knows which. `println!("{report}")` recovers the old behaviour.
-impl<T: cfd_mesh::domain::core::Scalar + RealField + Copy + SafeFromF64> fmt::Display
+impl<T: cfd_mesh::domain::core::Scalar + RealField + Copy> fmt::Display
     for BifurcationValidationResult3D<T>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

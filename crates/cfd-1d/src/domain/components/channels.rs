@@ -29,14 +29,14 @@
 //! ```
 //! The `RectangularChannelModel` in `resistance::models` computes Po(α) accurately.
 
-use super::{Component, real_from_f64};
+use super::Component;
 use crate::physics::resistance::models::ResistanceModel;
 use aequitas::systems::si::quantities::Velocity;
 use aequitas::systems::si::quantities::{Area, Length, Volume};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Result;
 use cfd_core::physics::fluid::ConstantPropertyFluid;
+use eunomia::FloatElement;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -55,7 +55,7 @@ pub struct RectangularChannel<T: CfdScalar + Copy> {
     pub parameters: HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> RectangularChannel<T> {
+impl<T: CfdScalar + Copy> RectangularChannel<T> {
     /// Create a new rectangular channel
     pub fn new(
         length: Length<T>,
@@ -96,7 +96,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> RectangularChannel<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for RectangularChannel<T> {
+impl<T: CfdScalar + Copy> Component<T> for RectangularChannel<T> {
     fn resistance(&self, fluid: &ConstantPropertyFluid<T>) -> T {
         // Use the validated RectangularChannelModel for consistency
         let model = crate::physics::resistance::models::RectangularChannelModel {
@@ -114,7 +114,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for RectangularChannel<T> {
             .map(aequitas::Quantity::into_base)
             .unwrap_or_else(|_| {
                 // Fallback for safety, though model should be valid
-                real_from_f64(1e12)
+                <T as FloatElement>::from_f64(1e12)
             })
     }
 
@@ -164,7 +164,7 @@ pub struct CircularChannel<T: CfdScalar + Copy> {
     pub parameters: HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> CircularChannel<T> {
+impl<T: CfdScalar + Copy> CircularChannel<T> {
     /// Create a new circular channel
     pub fn new(length: Length<T>, diameter: Length<T>, roughness: Length<T>) -> Self {
         Self {
@@ -190,7 +190,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> CircularChannel<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for CircularChannel<T> {
+impl<T: CfdScalar + Copy> Component<T> for CircularChannel<T> {
     fn resistance(&self, fluid: &ConstantPropertyFluid<T>) -> T {
         // Use Hagen-Poiseuille model for laminar circular flow
         let model = crate::physics::resistance::models::HagenPoiseuilleModel {
@@ -202,7 +202,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> Component<T> for CircularChannel<T> {
         model
             .calculate_resistance(fluid, &conditions)
             .map(aequitas::Quantity::into_base)
-            .unwrap_or_else(|_| real_from_f64(1e12))
+            .unwrap_or_else(|_| <T as FloatElement>::from_f64(1e12))
     }
 
     fn coefficients(&self, fluid: &ConstantPropertyFluid<T>) -> (T, T) {

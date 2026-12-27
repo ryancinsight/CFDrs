@@ -11,7 +11,6 @@ use super::physics::{
     ThreeWayBranchJunction, ThreeWayBranchSolution, TwoWayBranchJunction, TwoWayBranchSolution,
 };
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::physics::fluid::traits::Fluid as FluidTrait;
 use cfd_core::physics::fluid::traits::NonNewtonianFluid;
 use eunomia::{FloatElement, NumericElement};
@@ -31,9 +30,7 @@ const GCI_SAFETY_FACTOR_FS: f64 = 1.25;
 /// not own the program's output: the same report has to reach a terminal, a
 /// log line, an assertion message and a test snapshot, and only the caller
 /// knows which. `println!("{report}")` recovers the old behaviour exactly.
-impl<T: CfdScalar + Copy + SafeFromF64 + fmt::Display> fmt::Display
-    for BranchingValidationResult<T>
-{
+impl<T: CfdScalar + Copy + fmt::Display> fmt::Display for BranchingValidationResult<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let rule = "=".repeat(70);
         writeln!(f, "{rule}")?;
@@ -118,7 +115,7 @@ pub struct BranchingValidationResult<T: CfdScalar + Copy> {
     pub error_message: Option<String>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64 + fmt::Display> BranchingValidationResult<T> {
+impl<T: CfdScalar + Copy + fmt::Display> BranchingValidationResult<T> {
     /// Create a new validation result
     pub fn new(test_name: String, expected_order: T) -> Self {
         Self {
@@ -147,7 +144,7 @@ pub struct BranchingValidator<T: CfdScalar + Copy> {
     config: BranchingValidationConfig<T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
+impl<T: CfdScalar + Copy> BranchingValidator<T> {
     /// Create new validator with configuration
     pub fn new(config: BranchingValidationConfig<T>) -> Self {
         Self { config }
@@ -188,8 +185,10 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
                 fluid,
                 self.config.q_parent,
                 self.config.p_parent,
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD),
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::P_ATM),
+                <T as FloatElement>::from_f64(
+                    cfd_core::physics::constants::physics::thermo::T_STANDARD,
+                ),
+                <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM),
             )
             .map_err(|e| cfd_core::error::Error::Solver(format!("Coarse solution failed: {e}")))?;
 
@@ -199,38 +198,41 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
                 fluid,
                 self.config.q_parent,
                 self.config.p_parent,
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD),
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::P_ATM),
+                <T as FloatElement>::from_f64(
+                    cfd_core::physics::constants::physics::thermo::T_STANDARD,
+                ),
+                <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM),
             )
             .map_err(|e| cfd_core::error::Error::Solver(format!("Fine solution failed: {e}")))?;
 
         // Approximate relative error (using Q_1 as representative variable)
         let error_coarse = <T as NumericElement>::abs(solution_coarse.q_1 - solution_fine.q_1)
-            / (<T as NumericElement>::abs(solution_fine.q_1) + T::from_f64_or_one(1e-15));
+            / (<T as NumericElement>::abs(solution_fine.q_1)
+                + <T as FloatElement>::from_f64(1e-15));
 
         // Grid Convergence Index (Roache 1998)
         let r = self.config.refinement_factor;
         let p = expected_order;
         let e_a = error_coarse; // Approximate relative error
-        let gci = T::from_f64_or_one(GCI_SAFETY_FACTOR_FS) * e_a
+        let gci = <T as FloatElement>::from_f64(GCI_SAFETY_FACTOR_FS) * e_a
             / (<T as FloatElement>::powf(r, p) - T::ONE);
 
         // Validation criteria
-        let gci_threshold = T::from_f64_or_one(0.05); // 5% threshold
+        let gci_threshold = <T as FloatElement>::from_f64(0.05); // 5% threshold
         let validation_passed = gci < gci_threshold;
 
         let mut result =
             BranchingValidationResult::new("Branching Convergence".to_string(), expected_order);
         result.solution_coarse = Some(solution_coarse);
         result.solution_fine = Some(solution_fine);
-        result.gci_percent = Some(gci * T::from_f64_or_one(100.0));
+        result.gci_percent = Some(gci * <T as FloatElement>::from_f64(100.0));
         result.observed_order = None;
         result.validation_passed = validation_passed;
 
         if !validation_passed {
             result.error_message = Some(format!(
                 "GCI = {:.2}% exceeds 5% threshold",
-                <T as NumericElement>::to_f64(gci * T::from_f64_or_one(100.0))
+                <T as NumericElement>::to_f64(gci * <T as FloatElement>::from_f64(100.0))
             ));
         }
 
@@ -263,31 +265,34 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
                 fluid,
                 self.config.q_parent,
                 self.config.p_parent,
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD),
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::P_ATM),
+                <T as FloatElement>::from_f64(
+                    cfd_core::physics::constants::physics::thermo::T_STANDARD,
+                ),
+                <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM),
             )
             .map_err(|e| {
                 cfd_core::error::Error::Solver(format!("Two-way branch solve failed: {e}"))
             })?;
 
         // For symmetric two-way branch, Q_1 should equal Q_2
-        let q_analytical_1 = self.config.q_parent / T::from_f64_or_one(2.0);
+        let q_analytical_1 = self.config.q_parent / <T as FloatElement>::from_f64(2.0);
         let q_error = <T as NumericElement>::abs(solution.q_1 - q_analytical_1)
             / <T as NumericElement>::abs(q_analytical_1);
 
         // For symmetric two-way branch with equal geometry, P_1 should equal P_2
         let p_error = <T as NumericElement>::abs(solution.p_1 - solution.p_2)
-            / (<T as NumericElement>::abs(self.config.p_parent) + T::from_f64_or_one(1.0));
+            / (<T as NumericElement>::abs(self.config.p_parent)
+                + <T as FloatElement>::from_f64(1.0));
 
         let l2_error = <T as NumericElement>::sqrt(q_error * q_error + p_error * p_error);
 
         let mut result = BranchingValidationResult::new(
             "Branching vs Analytical".to_string(),
-            T::from_f64_or_one(1.0),
+            <T as FloatElement>::from_f64(1.0),
         );
         result.solution_coarse = Some(solution);
         result.l2_error = Some(l2_error);
-        result.validation_passed = l2_error < T::from_f64_or_one(0.01); // < 1% error
+        result.validation_passed = l2_error < <T as FloatElement>::from_f64(0.01); // < 1% error
 
         if !result.validation_passed {
             result.error_message = Some(format!(
@@ -323,22 +328,24 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
                 blood,
                 self.config.q_parent,
                 self.config.p_parent,
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD),
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::P_ATM),
+                <T as FloatElement>::from_f64(
+                    cfd_core::physics::constants::physics::thermo::T_STANDARD,
+                ),
+                <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM),
             )
             .map_err(|e| cfd_core::error::Error::Solver(format!("Blood flow solve failed: {e}")))?;
 
         // Verify shear rates are physiological
-        let gamma_min = T::from_f64_or_one(1.0);
-        let gamma_max = T::from_f64_or_one(100000.0);
+        let gamma_min = <T as FloatElement>::from_f64(1.0);
+        let gamma_max = <T as FloatElement>::from_f64(100000.0);
         let gamma_physiological = solution.gamma_1 > gamma_min
             && solution.gamma_1 < gamma_max
             && solution.gamma_2 > gamma_min
             && solution.gamma_2 < gamma_max;
 
         // Verify viscosities are reasonable for blood
-        let mu_min = T::from_f64_or_one(0.001); // 1 mPa·s (lower bound)
-        let mu_max = T::from_f64_or_one(0.1); // 100 mPa·s (upper bound)
+        let mu_min = <T as FloatElement>::from_f64(0.001); // 1 mPa·s (lower bound)
+        let mu_max = <T as FloatElement>::from_f64(0.1); // 100 mPa·s (upper bound)
         let mu_reasonable = solution.mu_1 > mu_min
             && solution.mu_1 < mu_max
             && solution.mu_2 > mu_min
@@ -346,7 +353,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
 
         let mut result = BranchingValidationResult::new(
             "Blood Flow in Branching".to_string(),
-            T::from_f64_or_one(1.0),
+            <T as FloatElement>::from_f64(1.0),
         );
         result.solution_coarse = Some(solution);
         result.validation_passed = gamma_physiological && mu_reasonable;
@@ -381,25 +388,28 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
                 fluid,
                 self.config.q_parent,
                 self.config.p_parent,
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD),
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::P_ATM),
+                <T as FloatElement>::from_f64(
+                    cfd_core::physics::constants::physics::thermo::T_STANDARD,
+                ),
+                <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM),
             )
             .map_err(|e| {
                 cfd_core::error::Error::Solver(format!("Three-way branch solve failed: {e}"))
             })?;
 
-        let q_expected = self.config.q_parent / T::from_f64_or_one(3.0);
+        let q_expected = self.config.q_parent / <T as FloatElement>::from_f64(3.0);
         let q_err_1 = <T as NumericElement>::abs(solution.q_1 - q_expected)
-            / q_expected.max(T::from_f64_or_one(1e-15));
+            / q_expected.max(<T as FloatElement>::from_f64(1e-15));
         let q_err_2 = <T as NumericElement>::abs(solution.q_2 - q_expected)
-            / q_expected.max(T::from_f64_or_one(1e-15));
+            / q_expected.max(<T as FloatElement>::from_f64(1e-15));
         let q_err_3 = <T as NumericElement>::abs(solution.q_3 - q_expected)
-            / q_expected.max(T::from_f64_or_one(1e-15));
+            / q_expected.max(<T as FloatElement>::from_f64(1e-15));
 
         let p_max = solution.p_1.max(solution.p_2).max(solution.p_3);
         let p_min = solution.p_1.min(solution.p_2).min(solution.p_3);
         let p_err = <T as NumericElement>::abs(p_max - p_min)
-            / (<T as NumericElement>::abs(self.config.p_parent) + T::from_f64_or_one(1.0));
+            / (<T as NumericElement>::abs(self.config.p_parent)
+                + <T as FloatElement>::from_f64(1.0));
 
         let murray_err = branch_junction.murray_law_deviation();
         let l2_error = <T as NumericElement>::sqrt(
@@ -408,14 +418,14 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
 
         let mut result = BranchingValidationResult::new(
             "Three-Way Branch vs Analytical".to_string(),
-            T::from_f64_or_one(1.0),
+            <T as FloatElement>::from_f64(1.0),
         );
         result.solution_three_way = Some(solution);
         result.l2_error = Some(l2_error);
         result.linf_error = Some(q_err_1.max(q_err_2).max(q_err_3).max(p_err).max(murray_err));
-        result.validation_passed = l2_error < T::from_f64_or_one(0.01)
-            && murray_err < T::from_f64_or_one(0.05)
-            && solution.mass_conservation_error < T::from_f64_or_one(1e-10);
+        result.validation_passed = l2_error < <T as FloatElement>::from_f64(0.01)
+            && murray_err < <T as FloatElement>::from_f64(0.05)
+            && solution.mass_conservation_error < <T as FloatElement>::from_f64(1e-10);
 
         if !result.validation_passed {
             result.error_message = Some(format!(
@@ -440,17 +450,19 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
                 blood,
                 self.config.q_parent,
                 self.config.p_parent,
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::T_STANDARD),
-                T::from_f64_or_one(cfd_core::physics::constants::physics::thermo::P_ATM),
+                <T as FloatElement>::from_f64(
+                    cfd_core::physics::constants::physics::thermo::T_STANDARD,
+                ),
+                <T as FloatElement>::from_f64(cfd_core::physics::constants::physics::thermo::P_ATM),
             )
             .map_err(|e| {
                 cfd_core::error::Error::Solver(format!("Three-way blood solve failed: {e}"))
             })?;
 
-        let gamma_min = T::from_f64_or_one(1.0);
-        let gamma_max = T::from_f64_or_one(100000.0);
-        let mu_min = T::from_f64_or_one(0.001);
-        let mu_max = T::from_f64_or_one(0.1);
+        let gamma_min = <T as FloatElement>::from_f64(1.0);
+        let gamma_max = <T as FloatElement>::from_f64(100000.0);
+        let mu_min = <T as FloatElement>::from_f64(0.001);
+        let mu_max = <T as FloatElement>::from_f64(0.1);
 
         let gamma_ok = solution.gamma_1 > gamma_min
             && solution.gamma_1 < gamma_max
@@ -468,7 +480,7 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingValidator<T> {
 
         let mut result = BranchingValidationResult::new(
             "Three-Way Blood Flow".to_string(),
-            T::from_f64_or_one(1.0),
+            <T as FloatElement>::from_f64(1.0),
         );
         result.solution_three_way = Some(solution);
         result.validation_passed = gamma_ok && mu_ok;

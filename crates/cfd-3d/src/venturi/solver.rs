@@ -59,7 +59,6 @@
 //! power-law systems." *Math. Comp.* 82:1247–1268.
 
 use crate::scalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::traits::Fluid as FluidTrait;
 use cfd_mesh::VenturiMeshBuilder;
@@ -131,7 +130,7 @@ fn pressure_coefficients_from_throat_flux<
 
 impl<T> VenturiSolver3D<T>
 where
-    T: cfd_mesh::domain::core::Scalar + eunomia::RealField + FloatElement + Copy + SafeFromF64,
+    T: cfd_mesh::domain::core::Scalar + eunomia::RealField + FloatElement + Copy,
 {
     /// Create new solver from mesh builder and config
     pub fn new(builder: VenturiMeshBuilder, config: VenturiConfig3D<T>) -> Self {

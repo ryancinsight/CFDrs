@@ -5,11 +5,11 @@
 
 use super::physics::{TwoWayBranchJunction, TwoWayBranchSolution};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::Error;
 use cfd_core::physics::constants::physics::thermo::P_ATM;
 use cfd_core::physics::fluid::traits::Fluid as FluidTrait;
 use cfd_core::physics::fluid::traits::NonNewtonianFluid;
+use eunomia::FloatElement;
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -31,14 +31,14 @@ pub struct BranchingNetworkConfig<T: CfdScalar + Copy> {
     pub convergence_tolerance: T,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Default for BranchingNetworkConfig<T> {
+impl<T: CfdScalar + Copy> Default for BranchingNetworkConfig<T> {
     fn default() -> Self {
         Self {
-            inlet_pressure: T::from_f64_or_one(1000.0),
-            inlet_flow_rate: T::from_f64_or_one(1e-6),
+            inlet_pressure: <T as FloatElement>::from_f64(1000.0),
+            inlet_flow_rate: <T as FloatElement>::from_f64(1e-6),
             outlet_pressure: T::ZERO,
             max_iterations: 100,
-            convergence_tolerance: T::from_f64_or_one(1e-6),
+            convergence_tolerance: <T as FloatElement>::from_f64(1e-6),
         }
     }
 }
@@ -80,7 +80,7 @@ pub struct BranchingNetworkSolver<T: CfdScalar + Copy> {
     config: BranchingNetworkConfig<T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> BranchingNetworkSolver<T> {
+impl<T: CfdScalar + Copy> BranchingNetworkSolver<T> {
     /// Create new network solver
     pub fn new(config: BranchingNetworkConfig<T>) -> Self {
         Self { config }
@@ -98,8 +98,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingNetworkSolver<T> {
             fluid,
             inlet_flow_rate,
             inlet_pressure,
-            T::from_f64_or_one(293.15), // 20°C standard temperature [K]
-            T::from_f64_or_one(P_ATM),  // 1 atm [Pa]
+            <T as FloatElement>::from_f64(293.15), // 20°C standard temperature [K]
+            <T as FloatElement>::from_f64(P_ATM),  // 1 atm [Pa]
         )
     }
 
@@ -160,8 +160,8 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingNetworkSolver<T> {
                 fluid,
                 current_flow,
                 current_pressure,
-                T::from_f64_or_one(293.15),
-                T::from_f64_or_one(P_ATM),
+                <T as FloatElement>::from_f64(293.15),
+                <T as FloatElement>::from_f64(P_ATM),
             )?;
 
             solutions.push(solution);
@@ -217,23 +217,25 @@ impl<T: CfdScalar + Copy + SafeFromF64> BranchingNetworkSolver<T> {
             &fluid,
             q_ref,
             &junction.parent,
-            T::from_f64_or_one(293.15),
-            T::from_f64_or_one(P_ATM),
-        ) / (q_ref + T::from_f64_or_one(1e-15));
+            <T as FloatElement>::from_f64(293.15),
+            <T as FloatElement>::from_f64(P_ATM),
+        ) / (q_ref + <T as FloatElement>::from_f64(1e-15));
         let r_1 = TwoWayBranchJunction::pressure_drop(
             &fluid,
-            q_ref / T::from_f64_or_one(2.0),
+            q_ref / <T as FloatElement>::from_f64(2.0),
             &junction.daughter1,
-            T::from_f64_or_one(293.15),
-            T::from_f64_or_one(P_ATM),
-        ) / (q_ref / T::from_f64_or_one(2.0) + T::from_f64_or_one(1e-15));
+            <T as FloatElement>::from_f64(293.15),
+            <T as FloatElement>::from_f64(P_ATM),
+        ) / (q_ref / <T as FloatElement>::from_f64(2.0)
+            + <T as FloatElement>::from_f64(1e-15));
         let r_2 = TwoWayBranchJunction::pressure_drop(
             &fluid,
-            q_ref / T::from_f64_or_one(2.0),
+            q_ref / <T as FloatElement>::from_f64(2.0),
             &junction.daughter2,
-            T::from_f64_or_one(293.15),
-            T::from_f64_or_one(P_ATM),
-        ) / (q_ref / T::from_f64_or_one(2.0) + T::from_f64_or_one(1e-15));
+            <T as FloatElement>::from_f64(293.15),
+            <T as FloatElement>::from_f64(P_ATM),
+        ) / (q_ref / <T as FloatElement>::from_f64(2.0)
+            + <T as FloatElement>::from_f64(1e-15));
 
         (r_parent, r_1, r_2)
     }

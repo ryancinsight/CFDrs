@@ -24,7 +24,7 @@
 
 use aequitas::systems::si::quantities::{Dimensionless, Power, Pressure, Time, VolumetricFlowRate};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromUsize;
+use eunomia::FloatElement;
 use std::collections::HashMap;
 use std::iter::Sum;
 
@@ -43,7 +43,7 @@ pub struct PerformanceMetrics<T: CfdScalar + Copy> {
     pub residence_times: HashMap<String, Time<T>>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromUsize + Sum> PerformanceMetrics<T> {
+impl<T: CfdScalar + Copy + Sum> PerformanceMetrics<T> {
     /// Create new performance metrics
     #[must_use]
     pub fn new() -> Self {
@@ -121,7 +121,7 @@ impl<T: CfdScalar + Copy + SafeFromUsize + Sum> PerformanceMetrics<T> {
                 .values()
                 .map(|time| time.into_base())
                 .sum();
-            Time::from_base(sum / T::from_usize_or_one(self.residence_times.len()))
+            Time::from_base(sum / <T as FloatElement>::from_f64(self.residence_times.len() as f64))
         }
     }
 
@@ -155,7 +155,7 @@ impl<T: CfdScalar + Copy + SafeFromUsize + Sum> PerformanceMetrics<T> {
     }
 }
 
-impl<T: CfdScalar + Copy + SafeFromUsize + Sum> Default for PerformanceMetrics<T> {
+impl<T: CfdScalar + Copy + Sum> Default for PerformanceMetrics<T> {
     fn default() -> Self {
         Self::new()
     }

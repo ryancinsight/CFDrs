@@ -2,7 +2,6 @@
 
 use aequitas::systems::si::quantities::{Pressure, ThermodynamicTemperature};
 use cfd_core::CfdScalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_schematics::domain::model::NodeKind;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +17,7 @@ pub struct Node<T: CfdScalar + Copy> {
 }
 
 use cfd_schematics::domain::model::NodeSpec;
+use eunomia::FloatElement;
 
 impl<T: CfdScalar + Copy> From<&NodeSpec> for Node<T> {
     fn from(spec: &NodeSpec) -> Self {
@@ -58,11 +58,11 @@ pub struct NodeProperties<T: CfdScalar + Copy> {
     pub metadata: std::collections::HashMap<String, T>,
 }
 
-impl<T: CfdScalar + Copy + SafeFromF64> Default for NodeProperties<T> {
+impl<T: CfdScalar + Copy> Default for NodeProperties<T> {
     fn default() -> Self {
         Self {
             pressure: Pressure::from_base(T::ZERO),
-            temperature: ThermodynamicTemperature::from_base(T::from_f64_or_zero(293.15)), // 20°C default
+            temperature: ThermodynamicTemperature::from_base(<T as FloatElement>::from_f64(293.15)), // 20°C default
             metadata: std::collections::HashMap::new(),
         }
     }

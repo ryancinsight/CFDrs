@@ -48,7 +48,6 @@
 
 use crate::linalg::{Matrix3, matrix3x4_from_columns, symmetric_part, vector3_from_indexed};
 use crate::scalar;
-use cfd_core::conversion::SafeFromF64;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid::traits::Fluid as FluidTrait;
 use cfd_mesh::SerpentineMeshBuilder;
@@ -108,9 +107,7 @@ pub struct SerpentineSolver3D<T: cfd_mesh::domain::core::Scalar + RealField + Fl
     config: SerpentineConfig3D<T>,
 }
 
-impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy + SafeFromF64>
-    SerpentineSolver3D<T>
-{
+impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> SerpentineSolver3D<T> {
     /// Create new solver from mesh builder and config
     pub fn new(builder: SerpentineMeshBuilder, config: SerpentineConfig3D<T>) -> Self {
         Self { builder, config }
