@@ -37,7 +37,8 @@ unsafe impl eunomia::Pod for PoissonParams {}
 pub struct GpuPoissonSolver {
     provider: WgpuDevice,
     jacobi_kernel: WgslMultiStorageKernel,
-    red_black_kernel: WgslMultiStorageKernel,
+    red_kernel: WgslMultiStorageKernel,
+    black_kernel: WgslMultiStorageKernel,
     residual_kernel: WgslMultiStorageKernel,
     nx: usize,
     ny: usize,
@@ -72,10 +73,16 @@ impl GpuPoissonSolver {
             "jacobi_iteration",
             &storage_layouts,
         )?;
-        let red_black_kernel = Self::compile_kernel(
+        let red_kernel = Self::compile_kernel(
             &provider,
-            "CFD Poisson Red-Black",
-            "red_black_iteration",
+            "CFD Poisson Red",
+            "red_iteration",
+            &storage_layouts,
+        )?;
+        let black_kernel = Self::compile_kernel(
+            &provider,
+            "CFD Poisson Black",
+            "black_iteration",
             &storage_layouts,
         )?;
         let residual_kernel = Self::compile_kernel(
@@ -88,7 +95,8 @@ impl GpuPoissonSolver {
         Ok(Self {
             provider,
             jacobi_kernel,
-            red_black_kernel,
+            red_kernel,
+            black_kernel,
             residual_kernel,
             nx,
             ny,
@@ -169,6 +177,10 @@ impl GpuPoissonSolver {
         ]
     }
 
+    fn pool_work_buffer(len: usize) -> bool {
+        len >= 16 && len.is_power_of_two()
+    }
+
     fn upload_pair(
         &self,
         phi: &[f32],
@@ -178,8 +190,16 @@ impl GpuPoissonSolver {
             .provider
             .upload(phi)
             .map_err(|error| Error::GpuCompute(format!("Hephaestus phi upload failed: {error}")))?;
-        let phi_b = self.provider.upload(phi).map_err(|error| {
-            Error::GpuCompute(format!("Hephaestus work-buffer upload failed: {error}"))
+        // The first sweep writes every logical element, including boundaries
+        // and the inactive color. Only pool power-of-two grids with an exact
+        // slab size. Other shapes keep their original storage footprint.
+        let phi_b = if Self::pool_work_buffer(phi.len()) {
+            self.provider.allocate_uninitialized_slab(phi.len())
+        } else {
+            self.provider.alloc_zeroed(phi.len())
+        }
+        .map_err(|error| {
+            Error::GpuCompute(format!("Hephaestus work allocation failed: {error}"))
         })?;
         let source = self.provider.upload(source).map_err(|error| {
             Error::GpuCompute(format!("Hephaestus source upload failed: {error}"))
@@ -209,6 +229,9 @@ impl GpuPoissonSolver {
         self.validate_field_lengths(phi, source)?;
         let params = self.params(omega)?;
         let grid = self.dispatch_grid()?;
+        if iterations == 0 {
+            return Ok(());
+        }
         let (phi_a, phi_b, source_buffer) = self.upload_pair(phi, source)?;
 
         for iter in 0..iterations {
@@ -234,7 +257,12 @@ impl GpuPoissonSolver {
         } else {
             &phi_b
         };
-        self.download_into(final_buffer, phi)
+        self.download_into(final_buffer, phi)?;
+        // Successful synchronous readback completes both ping-pong buffers.
+        if Self::pool_work_buffer(phi.len()) {
+            self.provider.recycle_storage_buffer(phi_b);
+        }
+        Ok(())
     }
 
     /// Solve Poisson equation using Red-Black Gauss-Seidel iteration.
@@ -253,10 +281,13 @@ impl GpuPoissonSolver {
         self.validate_field_lengths(phi, source)?;
         let params = self.params(omega)?;
         let grid = self.dispatch_grid()?;
+        if iterations == 0 {
+            return Ok(());
+        }
         let (phi_a, phi_b, source_buffer) = self.upload_pair(phi, source)?;
 
         for _ in 0..iterations {
-            self.red_black_kernel
+            self.red_kernel
                 .dispatch(
                     &self.provider,
                     Self::storage_bindings(&phi_a, &source_buffer, &phi_b),
@@ -266,7 +297,7 @@ impl GpuPoissonSolver {
                 .map_err(|error| {
                     Error::GpuCompute(format!("Hephaestus red sweep dispatch failed: {error}"))
                 })?;
-            self.red_black_kernel
+            self.black_kernel
                 .dispatch(
                     &self.provider,
                     Self::storage_bindings(&phi_b, &source_buffer, &phi_a),
@@ -278,7 +309,12 @@ impl GpuPoissonSolver {
                 })?;
         }
 
-        self.download_into(&phi_a, phi)
+        self.download_into(&phi_a, phi)?;
+        // Successful synchronous readback completes both ping-pong buffers.
+        if Self::pool_work_buffer(phi.len()) {
+            self.provider.recycle_storage_buffer(phi_b);
+        }
+        Ok(())
     }
 
     /// Calculate residual for convergence checking.
@@ -315,8 +351,10 @@ impl GpuPoissonSolver {
                 Error::GpuCompute(format!("Hephaestus residual dispatch failed: {error}"))
             })?;
 
-        let mut residuals = vec![0.0_f32; phi.len()];
-        self.download_into(&residual_buffer, &mut residuals)?;
+        let residuals = self
+            .provider
+            .download_owned(&residual_buffer)
+            .map_err(|error| Error::GpuCompute(format!("Hephaestus download failed: {error}")))?;
         let l2_norm_squared: f32 = residuals.iter().map(|&r| r * r).sum();
         Ok(l2_norm_squared.sqrt())
     }

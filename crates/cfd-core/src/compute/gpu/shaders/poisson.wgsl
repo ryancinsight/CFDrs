@@ -62,26 +62,30 @@ fn jacobi_iteration(@builtin(global_invocation_id) global_id: vec3<u32>) {
     phi_out[idx] = (1.0 - params.omega) * phi_in[idx] + params.omega * new_value;
 }
 
-// Red-Black Gauss-Seidel for better convergence
+// Each dispatch reads a stable snapshot. Copy the inactive color so
+// the next pass sees both the new values and the old relaxation term.
 @compute @workgroup_size(8, 8)
-fn red_black_iteration(
-    @builtin(global_invocation_id) global_id: vec3<u32>,
-    @builtin(workgroup_id) workgroup_id: vec3<u32>
-) {
-    let i = global_id.x;
-    let j = global_id.y;
-    
-    // Determine if this is a red or black point
-    let is_red = (i + j) % 2u == 0u;
-    
-    // Skip if wrong color for this pass
-    // (controlled by dispatch parameter)
-    
-    if (i == 0u || i >= params.nx - 1u || j == 0u || j >= params.ny - 1u) {
+fn red_iteration(@builtin(global_invocation_id) id: vec3<u32>) {
+    sweep(id.xy, 0u);
+}
+
+@compute @workgroup_size(8, 8)
+fn black_iteration(@builtin(global_invocation_id) id: vec3<u32>) {
+    sweep(id.xy, 1u);
+}
+
+fn sweep(cell: vec2<u32>, color: u32) {
+    let i = cell.x;
+    let j = cell.y;
+    if (i >= params.nx || j >= params.ny) {
         return;
     }
-    
     let idx = get_index(i, j);
+    if (i == 0u || i == params.nx - 1u || j == 0u || j == params.ny - 1u ||
+        (i + j) % 2u != color) {
+        phi_out[idx] = phi_in[idx];
+        return;
+    }
     let idx_left = get_index(i - 1u, j);
     let idx_right = get_index(i + 1u, j);
     let idx_bottom = get_index(i, j - 1u);
