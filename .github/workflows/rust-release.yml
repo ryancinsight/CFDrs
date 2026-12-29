@@ -41,7 +41,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.event.release.tag_name, 'crate-')
-    uses: ryancinsight/atlas/.github/workflows/semver-gate.yml@50802ef4c975bdb1e668b94a700d8310f0348e9c
+    uses: ryancinsight/atlas/.github/workflows/semver-gate.yml@e8830407d7086bcb142a0cfa309041555a1faced
     with:
       release-gate: true
       package: >-
@@ -72,7 +72,7 @@ jobs:
   publish-pending:
     name: Publish pending crate versions
     if: github.event_name == 'push' || github.event_name == 'schedule'
-    uses: ryancinsight/atlas/.github/workflows/crates-publish-pending.yml@50802ef4c975bdb1e668b94a700d8310f0348e9c
+    uses: ryancinsight/atlas/.github/workflows/crates-publish-pending.yml@e8830407d7086bcb142a0cfa309041555a1faced
     permissions:
       contents: write # creates the release tags
       id-token: write # OIDC trusted publishing; no stored registry token.
