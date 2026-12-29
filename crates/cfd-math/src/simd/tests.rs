@@ -192,20 +192,26 @@ fn test_convolution() {
 // chunk boundaries, and large arrays — so masked-tail handling is exercised
 // on every path regardless of the host's widest architecture.
 
-/// Deterministic LCG producing values in [-1, 1).
-struct Lcg(u64);
+/// Deterministic PRNG backed by `tyche_core::Counter<UserDomain<0>, SplitMix64>` producing values in `[-1, 1)`.
+struct Lcg {
+    seed: tyche_core::Seed,
+    index: u64,
+}
 
 impl Lcg {
     fn new(seed: u64) -> Self {
-        Self(seed)
+        Self {
+            seed: tyche_core::Seed::new(seed),
+            index: 0,
+        }
     }
 
     fn next_f64(&mut self) -> f64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        let v = ((self.0 >> 40) as f64) / ((1u64 << 24) as f64);
+        let word = tyche_core::Counter::<tyche_core::UserDomain<0>, tyche_core::SplitMix64>::word(
+            self.seed, self.index, 0,
+        );
+        self.index = self.index.wrapping_add(1);
+        let v = ((word >> 11) as f64) / ((1u64 << 53) as f64);
         2.0 * v - 1.0
     }
 
