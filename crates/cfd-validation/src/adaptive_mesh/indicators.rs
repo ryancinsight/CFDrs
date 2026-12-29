@@ -33,7 +33,12 @@ impl AdaptiveMeshRefinement {
         }
     }
 
-    /// Edge detection using Sobel operator
+    /// Sobel magnitude in solution units per grid sample.
+    ///
+    /// AMR requests one cell at a time. Keep this local until Theia can
+    /// evaluate a borrowed scalar stencil without converting the field to
+    /// a camera image. The factor 1/8 gives unit response to a unit ramp.
+    /// Cells without a complete neighborhood request no edge refinement.
     fn compute_edge_detection_indicator(solution: &DMatrix<f64>, i: usize, j: usize) -> f64 {
         let (nx, ny) = solution.shape();
 
@@ -420,5 +425,26 @@ impl AdaptiveMeshRefinement {
 
         // Thermal boundary layer detection
         grad_t * (1.0 + heat_source / temp_gradient_threshold)
+    }
+}
+
+#[cfg(test)]
+mod sobel_tests {
+    use super::{AdaptiveMeshRefinement, DMatrix};
+
+    #[test]
+    fn affine_field_has_normalized_gradient_and_zero_border() {
+        let field = DMatrix::from_fn(5, 7, |i, j| 3.0 * i as f64 - 4.0 * j as f64);
+        for i in 0..5 {
+            for j in 0..7 {
+                let expected = if i == 0 || i == 4 || j == 0 || j == 6 {
+                    0.0
+                } else {
+                    5.0
+                };
+                let actual = AdaptiveMeshRefinement::compute_edge_detection_indicator(&field, i, j);
+                assert!((actual - expected).abs() <= f64::EPSILON);
+            }
+        }
     }
 }
