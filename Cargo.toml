@@ -78,9 +78,9 @@ criterion = "0.5"
 cfd-core = { version = "0.5.0", path = "crates/cfd-core", default-features = false }
 cfd-math = { version = "0.5.0", path = "crates/cfd-math" }
 cfd-io = { version = "0.5.0", path = "crates/cfd-io" }
-gaia-cartesian = "0.7.0"
+gaia-cartesian = "0.7.1"
 # The mesh and solver providers share Leto arrays and Aequitas quantities.
-cfd-mesh = { version = "0.16.1", package = "gaia-mesh" }
+cfd-mesh = { version = "0.17.0", package = "gaia-mesh" }
 apollo-fft = { version = "0.35.0" }
 apollo-nufft = { version = "0.16.0" }
 leto = { version = "0.58.0", default-features = false, features = ["std"] }
@@ -93,7 +93,7 @@ consus-hdf5 = { version = "0.5.0" }
 consus-io = { version = "0.5.0" }
 # ritk: RITK imaging toolkit; owns the VTK data model and I/O. Consumed by
 # cfd-io behind the `vtk` feature for VTK creation.
-ritk-vtk = { version = "0.8.0" }
+ritk-vtk = { version = "0.9.0" }
 # hermes: SIMD abstraction workspace. Provides generic runtime-dispatched
 # SIMD operations (dot, elementwise, reductions) over f32/f64/i32.
 hermes-simd = { version = "0.13.0" }
