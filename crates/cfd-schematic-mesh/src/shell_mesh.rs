@@ -157,11 +157,11 @@ impl ShellMeshPipeline {
             use cfd_mesh::infrastructure::storage::vertex_pool::VertexPool;
 
             let profile = ChannelProfile::Circular {
-                radius: dia / 2.0,
+                radius: Length::from_unit::<Millimeter>(dia / 2.0),
                 segments: 32,
             };
-            let start_ext = cfd_mesh::domain::core::scalar::Point3r::from(p1_extended);
-            let end_ext = cfd_mesh::domain::core::scalar::Point3r::from(p2_extended);
+            let start_ext = cfd_mesh::domain::core::scalar::Point3r::from_coords(p1_extended);
+            let end_ext = cfd_mesh::domain::core::scalar::Point3r::from_coords(p2_extended);
             let path = ChannelPath::straight(start_ext, end_ext)
                 .expect("invariant: straight channel path is valid");
             let mut pool = VertexPool::default_millifluidic();
@@ -227,9 +227,14 @@ impl ShellMeshPipeline {
         bounds: &[f64; 6],
         fill: &cfd_schematics::geometry::types::TpmsFillSpec,
     ) -> MeshResult<IndexedMesh> {
+        let [x0, y0, z0, x1, y1, z1] = bounds.map(Length::from_unit::<Millimeter>);
+        let volume = cfd_mesh::domain::geometry::tpms::TpmsBounds {
+            min: [x0, y0, z0],
+            max: [x1, y1, z1],
+        };
         if let Some(ref grad) = fill.gradient {
             // Graded TPMS evaluation
-            let grad_clone = grad.clone();
+
             let x0 = bounds[0];
             let y0 = bounds[1];
             let x1 = bounds[3];
@@ -237,22 +242,26 @@ impl ShellMeshPipeline {
             let w = x1 - x0;
             let h = y1 - y0;
 
-            let period_fn = move |px: f64, py: f64, _pz: f64| {
+            let period_fn = move |[x, y, _]: [Length<f64>; 3]| {
+                let px = x.in_unit::<Millimeter>();
+                let py = y.in_unit::<Millimeter>();
                 // Map world coordinate (px, py) to normalised fractional (x_frac, y_frac)
                 let x_frac = ((px - x0) / w).clamp(0.0, 1.0);
                 let y_frac = ((py - y0) / h).clamp(0.0, 1.0);
-                grad_clone.period_at_mm(x_frac, y_frac)
+                Ok(Length::from_unit::<Millimeter>(
+                    grad.period_at_mm(x_frac, y_frac),
+                ))
             };
 
             let mesh =
-                build_tpms_box_graded(surface, *bounds, fill.resolution, fill.iso_value, period_fn)
+                build_tpms_box_graded(surface, volume, fill.resolution, fill.iso_value, period_fn)
                     .map_err(|e| MeshError::Other(format!("TPMS grading error: {e:?}")))?;
             Ok(mesh)
         } else {
             // Uniform TPMS
             let params = TpmsBoxParams {
-                bounds: *bounds,
-                period: fill.period_mm(),
+                bounds: volume,
+                period: Length::from_unit::<Millimeter>(fill.period_mm()),
                 resolution: fill.resolution,
                 iso_value: fill.iso_value,
             };

@@ -29,7 +29,12 @@ pub(crate) fn prepare_cell_shear_geometry(
     let local_verts: Vec<Vector3<f64>> = idxs
         .iter()
         .map(|&idx| {
-            vector3_from_indexed(&mesh.vertices.get(VertexId::from_usize(idx)).position.coords)
+            vector3_from_indexed(
+                mesh.vertices
+                    .get(VertexId::from_usize(idx))
+                    .position
+                    .coords(),
+            )
         })
         .collect();
 
@@ -178,7 +183,10 @@ where
             let mut local_verts = Vec::with_capacity(idxs.len());
             for &idx in &idxs {
                 local_verts.push(vector3_from_indexed(
-                    &mesh.vertices.get(VertexId::from_usize(idx)).position.coords,
+                    mesh.vertices
+                        .get(VertexId::from_usize(idx))
+                        .position
+                        .coords(),
                 ));
             }
 
@@ -282,11 +290,11 @@ where
                 if face.vertices.len() >= 3 {
                     face_count += 1;
                     let v0 =
-                        vector3_from_indexed(&mesh.vertices.get(face.vertices[0]).position.coords);
+                        vector3_from_indexed(mesh.vertices.get(face.vertices[0]).position.coords());
                     let v1 =
-                        vector3_from_indexed(&mesh.vertices.get(face.vertices[1]).position.coords);
+                        vector3_from_indexed(mesh.vertices.get(face.vertices[1]).position.coords());
                     let v2 =
-                        vector3_from_indexed(&mesh.vertices.get(face.vertices[2]).position.coords);
+                        vector3_from_indexed(mesh.vertices.get(face.vertices[2]).position.coords());
 
                     let n_vec = (v1 - v0).cross(v2 - v0);
                     let area = n_vec.norm() * 0.5_f64;
@@ -353,9 +361,9 @@ where
                 continue;
             }
 
-            let v0 = vector3_from_indexed(&mesh.vertices.get(face.vertices[0]).position.coords);
-            let v1 = vector3_from_indexed(&mesh.vertices.get(face.vertices[1]).position.coords);
-            let v2 = vector3_from_indexed(&mesh.vertices.get(face.vertices[2]).position.coords);
+            let v0 = vector3_from_indexed(mesh.vertices.get(face.vertices[0]).position.coords());
+            let v1 = vector3_from_indexed(mesh.vertices.get(face.vertices[1]).position.coords());
+            let v2 = vector3_from_indexed(mesh.vertices.get(face.vertices[2]).position.coords());
 
             let n_vec = (v1 - v0).cross(v2 - v0);
             let area = n_vec.norm() * 0.5_f64;

@@ -18,7 +18,7 @@ use cfd_mesh::application::channel::sweep::SweepMesher;
 use cfd_mesh::application::csg::boolean::{self, BooleanOp};
 use cfd_mesh::domain::core::error::{MeshError, MeshResult};
 use cfd_mesh::domain::core::index::RegionId;
-use cfd_mesh::domain::core::scalar::{Point3r, Real};
+use cfd_mesh::domain::core::scalar::Point3r;
 use cfd_mesh::domain::mesh::IndexedMesh;
 use cfd_mesh::infrastructure::storage::vertex_pool::VertexPool;
 
@@ -468,8 +468,8 @@ fn synthesize_layout(
     class: &TopologyClass,
     topo: &NetworkTopology<'_>,
     bp: &NetworkBlueprint,
-    y_center: Real,
-    z_mid: Real,
+    y_center: f64,
+    z_mid: f64,
     config: &PipelineConfig,
 ) -> MeshResult<Vec<SegmentLayout>> {
     match class {
@@ -487,7 +487,7 @@ fn synthesize_layout(
                     message: "expected linear path but traversal failed".to_string(),
                 })?;
             let chip_w = SbsWellPlate96::WIDTH.in_unit::<Millimeter>();
-            let total_len_mm: Real = channels
+            let total_len_mm: f64 = channels
                 .iter()
                 .map(|ch| ch.length_m.into_base() * 1000.0)
                 .sum();
@@ -498,7 +498,7 @@ fn synthesize_layout(
             };
 
             let mut layout = Vec::with_capacity(channels.len());
-            let mut x: Real = 0.0;
+            let mut x: f64 = 0.0;
             let n = channels.len();
             for (i, ch) in channels.iter().enumerate() {
                 let seg_len = ch.length_m.into_base() * 1000.0 * scale;
@@ -557,12 +557,12 @@ fn synthesize_layout(
             }
 
             // Row i sits at y = y_center + (i − (n−1)/2) × row_pitch (centred on chip).
-            let y_base = y_center - (n as Real - 1.0) / 2.0 * row_pitch;
+            let y_base = y_center - (n as f64 - 1.0) / 2.0 * row_pitch;
 
             // n rows + (n−1) turns = 2n − 1 segments.
             let mut layout: Vec<SegmentLayout> = Vec::with_capacity(2 * n);
             for (i, channel) in channels.iter().enumerate() {
-                let y_row = y_base + i as Real * row_pitch;
+                let y_row = y_base + i as f64 * row_pitch;
                 // Even rows run +X, odd rows run −X.
                 let x0 = if i == 0 {
                     0.0 // single inlet port
@@ -593,7 +593,7 @@ fn synthesize_layout(
                 ));
                 // Vertical turn connecting this row to the next at an inset x.
                 if i + 1 < n {
-                    let y_next = y_base + (i + 1) as Real * row_pitch;
+                    let y_next = y_base + (i + 1) as f64 * row_pitch;
                     layout.push(synthetic_segment(
                         Point3r::new(x1, y_row, z_mid),
                         Point3r::new(x1, y_next, z_mid),
@@ -626,8 +626,8 @@ fn synthesize_layout(
 fn synthesize_parallel_array_layout(
     bp: &NetworkBlueprint,
     n_channels: usize,
-    y_center: Real,
-    z_mid: Real,
+    y_center: f64,
+    z_mid: f64,
     config: &PipelineConfig,
 ) -> MeshResult<Vec<SegmentLayout>> {
     let chip_w = SbsWellPlate96::WIDTH.in_unit::<Millimeter>();
@@ -649,15 +649,15 @@ fn synthesize_parallel_array_layout(
     let row_pitch = if n_channels <= 1 {
         unclamped_pitch
     } else {
-        unclamped_pitch.min(available_span / (n_channels as Real - 1.0))
+        unclamped_pitch.min(available_span / (n_channels as f64 - 1.0))
     };
 
     // Y positions: centred on y_center.
-    let y_base = y_center - (n_channels as Real - 1.0) / 2.0 * row_pitch;
+    let y_base = y_center - (n_channels as f64 - 1.0) / 2.0 * row_pitch;
 
     let mut layout = Vec::with_capacity(n_channels);
     for (i, channel) in bp.channels.iter().take(n_channels).enumerate() {
-        let y_row = y_base + i as Real * row_pitch;
+        let y_row = y_base + i as f64 * row_pitch;
         layout.push(channel_segment(
             Point3r::new(0.0, y_row, z_mid),
             Point3r::new(chip_w, y_row, z_mid),
@@ -679,7 +679,7 @@ fn blueprint_has_routed_layout(bp: &NetworkBlueprint) -> bool {
 
 fn synthesize_geometry_authored_routed_layout(
     bp: &NetworkBlueprint,
-    z_mid: Real,
+    z_mid: f64,
 ) -> MeshResult<Vec<SegmentLayout>> {
     let node_positions: HashMap<&str, (f64, f64)> = bp
         .nodes
@@ -790,8 +790,8 @@ fn synthesize_geometry_authored_routed_layout(
 /// iterative relaxation which was O(V · E) worst-case.
 fn synthesize_complex_layout(
     bp: &NetworkBlueprint,
-    y_center: Real,
-    z_mid: Real,
+    y_center: f64,
+    z_mid: f64,
     config: &PipelineConfig,
 ) -> MeshResult<Vec<SegmentLayout>> {
     let chip_w = SbsWellPlate96::WIDTH.in_unit::<Millimeter>();
@@ -902,17 +902,17 @@ fn synthesize_complex_layout(
     // Assign 2D positions:
     // - X: depth / max_depth × chip_w
     // - Y: evenly spaced in [min_y, max_y], centred on y_center
-    let mut positions: HashMap<&str, (Real, Real)> = HashMap::with_capacity(n_nodes);
+    let mut positions: HashMap<&str, (f64, f64)> = HashMap::with_capacity(n_nodes);
     for (&d, group) in &depth_groups {
-        let x = (d as Real / max_depth as Real) * chip_w;
+        let x = (d as f64 / max_depth as f64) * chip_w;
         let n = group.len();
         if n == 1 {
             positions.insert(group[0], (x, y_center));
         } else {
             let available = max_y - min_y;
-            let pitch = available / (n as Real - 1.0).max(1.0);
+            let pitch = available / (n as f64 - 1.0).max(1.0);
             for (i, &node_id) in group.iter().enumerate() {
-                let y = min_y + i as Real * pitch;
+                let y = min_y + i as f64 * pitch;
                 positions.insert(node_id, (x, y));
             }
         }
@@ -984,17 +984,17 @@ fn build_segment_mesh_with_policy(
     let radius_mm = cross_section_radius_mm(&seg.cross_section);
     let overlap_fraction = config.csg_overlap_fraction.into_base();
     let overlap = (len * overlap_fraction).min(radius_mm * 0.5);
-    let start_ext = Point3r::from(seg.start.coords - unit * overlap);
-    let end_ext = Point3r::from(seg.end.coords + unit * overlap);
+    let start_ext = seg.start - unit * overlap;
+    let end_ext = seg.end + unit * overlap;
 
     let profile = match seg.cross_section {
         CrossSectionSpec::Circular { diameter_m } => ChannelProfile::Circular {
-            radius: diameter_m.into_base() / 2.0 * 1000.0,
+            radius: Length::from_base(diameter_m.into_base() / 2.0),
             segments: config.circular_segments,
         },
         CrossSectionSpec::Rectangular { width_m, height_m } => ChannelProfile::Rectangular {
-            width: width_m.into_base() * 1000.0,
-            height: height_m.into_base() * 1000.0,
+            width: width_m,
+            height: height_m,
         },
     };
 
@@ -1075,12 +1075,12 @@ fn build_polyline_mesh_with_policy(
 
     let profile = match layout[0].cross_section {
         CrossSectionSpec::Circular { diameter_m } => ChannelProfile::Circular {
-            radius: diameter_m.into_base() / 2.0 * 1000.0,
+            radius: Length::from_base(diameter_m.into_base() / 2.0),
             segments: config.circular_segments,
         },
         CrossSectionSpec::Rectangular { width_m, height_m } => ChannelProfile::Rectangular {
-            width: width_m.into_base() * 1000.0,
-            height: height_m.into_base() * 1000.0,
+            width: width_m,
+            height: height_m,
         },
     };
 
@@ -1482,8 +1482,8 @@ fn label_boundaries(
     mesh: &mut IndexedMesh,
     class: &TopologyClass,
     layout: &[SegmentLayout],
-    z_mid: Real,
-    y_center: Real,
+    z_mid: f64,
+    y_center: f64,
 ) {
     if layout.is_empty() {
         return;
@@ -1574,7 +1574,7 @@ fn label_boundaries(
     }
 }
 
-fn cross_section_radius_mm(cs: &CrossSectionSpec) -> Real {
+fn cross_section_radius_mm(cs: &CrossSectionSpec) -> f64 {
     match cs {
         CrossSectionSpec::Circular { diameter_m } => diameter_m.into_base() / 2.0 * 1000.0,
         CrossSectionSpec::Rectangular { width_m, height_m } => {
@@ -1590,7 +1590,7 @@ fn cross_section_radius_mm(cs: &CrossSectionSpec) -> Real {
 ///
 /// Used for clearance calculations (e.g. row pitch and arm offsets) where a
 /// single linear measure of the tube size is needed.
-fn cross_section_diameter_mm(cs: &CrossSectionSpec) -> Real {
+fn cross_section_diameter_mm(cs: &CrossSectionSpec) -> f64 {
     match cs {
         CrossSectionSpec::Circular { diameter_m } => diameter_m.into_base() * 1000.0,
         CrossSectionSpec::Rectangular { width_m, height_m } => {

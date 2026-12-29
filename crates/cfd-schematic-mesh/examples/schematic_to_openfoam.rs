@@ -54,7 +54,7 @@ use cfd_mesh::application::channel::substrate::SubstrateBuilder;
 use cfd_mesh::application::channel::sweep::SweepMesher;
 use cfd_mesh::application::csg::boolean::{BooleanOp, csg_boolean, csg_boolean_nary};
 use cfd_mesh::domain::core::index::RegionId;
-use cfd_mesh::domain::core::scalar::{Point3r, Real};
+use cfd_mesh::domain::core::scalar::Point3r;
 use cfd_mesh::domain::mesh::IndexedMesh;
 use cfd_mesh::domain::topology::halfedge::PatchType;
 use cfd_mesh::infrastructure::io::openfoam::write_openfoam_polymesh;
@@ -280,7 +280,7 @@ fn mesh_output_from_blueprint(
 ) -> Result<PipelineOutput, Box<dyn std::error::Error>> {
     let schematic3d = scheme_io::from_blueprint(
         system,
-        config.chip_height.in_unit::<Millimeter>() as Real,
+        config.chip_height.in_unit::<Millimeter>(),
         config.circular_segments,
     )?;
 
@@ -439,7 +439,7 @@ fn sweep_channel(
     mesher: &SweepMesher,
     profile: &cfd_mesh::application::channel::profile::ChannelProfile,
     path: &ChannelPath,
-    scales: Option<&[Real]>,
+    scales: Option<&[f64]>,
 ) -> IndexedMesh {
     let mut mesh = IndexedMesh::new();
     let faces = if let Some(scales) = scales {
@@ -455,16 +455,20 @@ fn sweep_channel(
     mesh
 }
 
-fn profile_radius_mm(profile: &cfd_mesh::application::channel::profile::ChannelProfile) -> Real {
+fn profile_radius_mm(profile: &cfd_mesh::application::channel::profile::ChannelProfile) -> f64 {
     use cfd_mesh::application::channel::profile::ChannelProfile;
     match profile {
-        ChannelProfile::Circular { radius, .. } => *radius,
-        ChannelProfile::Rectangular { width, height } => 0.5 * width.min(*height),
-        ChannelProfile::RoundedRectangular { width, height, .. } => 0.5 * width.min(*height),
+        ChannelProfile::Circular { radius, .. } => radius.in_unit::<Millimeter>(),
+        ChannelProfile::Rectangular { width, height } => {
+            0.5 * width.min(*height).in_unit::<Millimeter>()
+        }
+        ChannelProfile::RoundedRectangular { width, height, .. } => {
+            0.5 * width.min(*height).in_unit::<Millimeter>()
+        }
     }
 }
 
-fn extend_path_ends(path: &ChannelPath, extension_mm: Real) -> ChannelPath {
+fn extend_path_ends(path: &ChannelPath, extension_mm: f64) -> ChannelPath {
     let pts = path.points();
     if pts.len() < 2 || extension_mm <= 0.0 {
         return path.clone();
@@ -493,13 +497,17 @@ fn circularized_profile(
             segments,
         },
         ChannelProfile::Rectangular { width, height } => {
-            let d_h = if *width > 0.0 && *height > 0.0 {
-                2.0 * *width * *height / (*width + *height)
+            let (width, height) = (
+                width.in_unit::<Millimeter>(),
+                height.in_unit::<Millimeter>(),
+            );
+            let d_h = if width > 0.0 && height > 0.0 {
+                2.0 * width * height / (width + height)
             } else {
-                width.min(*height).max(0.0)
+                width.min(height).max(0.0)
             };
             ChannelProfile::Circular {
-                radius: 0.5 * d_h,
+                radius: Length::from_unit::<Millimeter>(0.5 * d_h),
                 segments,
             }
         }
@@ -509,14 +517,19 @@ fn circularized_profile(
             corner_radius,
             ..
         } => {
-            let area = (*width * *height - (4.0 - PI) * *corner_radius * *corner_radius).max(0.0);
+            let (width, height, corner_radius) = (
+                width.in_unit::<Millimeter>(),
+                height.in_unit::<Millimeter>(),
+                corner_radius.in_unit::<Millimeter>(),
+            );
+            let area = (width * height - (4.0 - PI) * corner_radius * corner_radius).max(0.0);
             let d_eq = if area > 0.0 {
                 2.0 * (area / PI).sqrt()
             } else {
-                width.min(*height).max(0.0)
+                width.min(height).max(0.0)
             };
             ChannelProfile::Circular {
-                radius: 0.5 * d_eq,
+                radius: Length::from_unit::<Millimeter>(0.5 * d_eq),
                 segments,
             }
         }

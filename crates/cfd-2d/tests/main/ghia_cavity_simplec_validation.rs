@@ -819,7 +819,7 @@ fn test_amg_parameter_sensitivity() -> cfd_core::error::Result<()> {
     ];
 
     for (name, strategy) in configs {
-        let config = AMGConfig {
+        let config = AMGConfig::<f64> {
             coarsening_strategy: strategy,
             ..AMGConfig::default()
         };
@@ -831,7 +831,8 @@ fn test_amg_parameter_sensitivity() -> cfd_core::error::Result<()> {
             "Min coarse size must be positive"
         );
         assert!(
-            config.strength_threshold > 0.0 && config.strength_threshold < 1.0,
+            config.strength_threshold.into_base() > 0.0
+                && config.strength_threshold.into_base() < 1.0,
             "Strength threshold must be in (0,1)"
         );
 
@@ -846,7 +847,7 @@ fn test_amg_parameter_sensitivity() -> cfd_core::error::Result<()> {
     ];
 
     for (name, cycle_type) in cycle_types {
-        let config = AMGConfig {
+        let config = AMGConfig::<f64> {
             cycle_type,
             ..AMGConfig::default()
         };
@@ -868,7 +869,7 @@ fn test_amg_parameter_sensitivity() -> cfd_core::error::Result<()> {
     ];
 
     for (name, smoother_type) in smoother_types {
-        let config = AMGConfig {
+        let config = AMGConfig::<f64> {
             smoother_type,
             ..AMGConfig::default()
         };

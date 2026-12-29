@@ -89,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 3. Inspect Profiles and Mesh
     println!("3. Inspecting Profiles and Meshing...");
 
+    use aequitas::systems::si::units::Millimeter;
     // Prepare Mesher
     use cfd_mesh::application::channel::sweep::SweepMesher;
     use cfd_mesh::domain::core::index::RegionId;
@@ -104,11 +105,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ChannelProfile::Rectangular { width, height } => {
                 println!(
                     "      Profile: Rectangular ({:.3} x {:.3} mm)",
-                    width, height
+                    width.in_unit::<Millimeter>(),
+                    height.in_unit::<Millimeter>()
                 );
             }
             ChannelProfile::Circular { radius, .. } => {
-                println!("      Profile: Circular (r = {:.3} mm)", radius);
+                println!(
+                    "      Profile: Circular (r = {:.3} mm)",
+                    radius.in_unit::<Millimeter>()
+                );
             }
             _ => println!("      Profile: Other"),
         }

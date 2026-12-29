@@ -1,8 +1,9 @@
 //! NUFFT-backed coupling helpers for immersed-boundary marker and probe transfer.
 
 use crate::atlas_array::{fft_3d_array, ifft_3d_array, map, nufft_type1_3d, nufft_type2_3d, value};
+use aequitas::systems::si::quantities::Length;
 use apollo_fft::Complex64;
-use apollo_nufft::UniformGrid3D;
+use apollo_nufft::{AxisSpacing, GridShape, UniformGrid3D};
 use cfd_core::{
     error::{Error, Result},
     physics::fluid_dynamics::VelocityField,
@@ -49,8 +50,19 @@ impl NufftMarkerCoupler3D {
             ));
         }
 
-        let grid = UniformGrid3D::new(nx, ny, nz, lx / nx as f64, ly / ny as f64, lz / nz as f64)
-            .map_err(|error| Error::InvalidConfiguration(error.to_string()))?;
+        let grid = UniformGrid3D::new(
+            GridShape {
+                x: nx,
+                y: ny,
+                z: nz,
+            },
+            AxisSpacing {
+                x: Length::from_base(lx / nx as f64),
+                y: Length::from_base(ly / ny as f64),
+                z: Length::from_base(lz / nz as f64),
+            },
+        )
+        .map_err(|error| Error::InvalidConfiguration(error.to_string()))?;
         Ok(Self::new(grid))
     }
 
@@ -146,9 +158,9 @@ impl NufftMarkerCoupler3D {
     }
 
     fn validate_scalar_field(&self, field: &Array3<f64>) -> Result<()> {
-        if field.shape() != [self.grid.nx, self.grid.ny, self.grid.nz] {
+        if field.shape() != [self.grid.nx(), self.grid.ny(), self.grid.nz()] {
             return Err(Error::DimensionMismatch {
-                expected: self.grid.nx * self.grid.ny * self.grid.nz,
+                expected: self.grid.nx() * self.grid.ny() * self.grid.nz(),
                 actual: field.size(),
             });
         }
@@ -156,8 +168,8 @@ impl NufftMarkerCoupler3D {
     }
 
     fn validate_velocity_field(&self, field: &VelocityField<f64>) -> Result<()> {
-        let expected = self.grid.nx * self.grid.ny * self.grid.nz;
-        if field.dimensions != (self.grid.nx, self.grid.ny, self.grid.nz) {
+        let expected = self.grid.nx() * self.grid.ny() * self.grid.nz();
+        if field.dimensions != (self.grid.nx(), self.grid.ny(), self.grid.nz()) {
             return Err(Error::DimensionMismatch {
                 expected,
                 actual: field.components.len(),
@@ -184,9 +196,9 @@ impl NufftMarkerCoupler3D {
         }
 
         Ok(Array3::from_shape_fn(
-            [self.grid.nx, self.grid.ny, self.grid.nz],
+            [self.grid.nx(), self.grid.ny(), self.grid.nz()],
             |[i, j, k]| {
-                let index = k * self.grid.nx * self.grid.ny + j * self.grid.nx + i;
+                let index = k * self.grid.nx() * self.grid.ny() + j * self.grid.nx() + i;
                 field.components[index][component]
             },
         ))
@@ -198,11 +210,11 @@ impl NufftMarkerCoupler3D {
         y: Array3<f64>,
         z: Array3<f64>,
     ) -> VelocityField<f64> {
-        let mut components = Vec::with_capacity(self.grid.nx * self.grid.ny * self.grid.nz);
+        let mut components = Vec::with_capacity(self.grid.nx() * self.grid.ny() * self.grid.nz());
 
-        for k in 0..self.grid.nz {
-            for j in 0..self.grid.ny {
-                for i in 0..self.grid.nx {
+        for k in 0..self.grid.nz() {
+            for j in 0..self.grid.ny() {
+                for i in 0..self.grid.nx() {
                     let index = [i, j, k];
                     components.push(leto::geometry::Vector3::new(
                         value(&x, index),
@@ -215,12 +227,12 @@ impl NufftMarkerCoupler3D {
 
         VelocityField {
             components,
-            dimensions: (self.grid.nx, self.grid.ny, self.grid.nz),
+            dimensions: (self.grid.nx(), self.grid.ny(), self.grid.nz()),
         }
     }
 
     fn positions_to_tuples(&self, positions: &[Vector3<f64>]) -> Vec<(f64, f64, f64)> {
-        let (lx, ly, lz) = self.grid.lengths();
+        let [lx, ly, lz] = self.grid.lengths().map(|length| *length.as_base());
         positions
             .iter()
             .map(|position| {
@@ -243,7 +255,7 @@ impl NufftMarkerCoupler3D {
     }
 
     fn normalize_spectrum(&self, spectrum: &Array3<Complex64>) -> Array3<Complex64> {
-        let scale = (self.grid.nx * self.grid.ny * self.grid.nz) as f64;
+        let scale = (self.grid.nx() * self.grid.ny() * self.grid.nz()) as f64;
         map(spectrum, |value| value / scale)
     }
 }
@@ -253,15 +265,15 @@ mod tests {
     use super::*;
 
     fn build_field(grid: UniformGrid3D) -> VelocityField<f64> {
-        let (lx, ly, lz) = grid.lengths();
-        let mut components = Vec::with_capacity(grid.nx * grid.ny * grid.nz);
+        let [lx, ly, lz] = grid.lengths().map(|length| *length.as_base());
+        let mut components = Vec::with_capacity(grid.nx() * grid.ny() * grid.nz());
 
-        for k in 0..grid.nz {
-            let z = k as f64 * grid.dz;
-            for j in 0..grid.ny {
-                let y = j as f64 * grid.dy;
-                for i in 0..grid.nx {
-                    let x = i as f64 * grid.dx;
+        for k in 0..grid.nz() {
+            let z = k as f64 * *grid.spacing().z.as_base();
+            for j in 0..grid.ny() {
+                let y = j as f64 * *grid.spacing().y.as_base();
+                for i in 0..grid.nx() {
+                    let x = i as f64 * *grid.spacing().x.as_base();
                     let u = 1.0 + 0.25 * (2.0 * std::f64::consts::PI * x / lx).cos();
                     let v = -0.5 * (2.0 * std::f64::consts::PI * y / ly).sin();
                     let w = 0.125 * (2.0 * std::f64::consts::PI * z / lz).cos();
@@ -272,13 +284,15 @@ mod tests {
 
         VelocityField {
             components,
-            dimensions: (grid.nx, grid.ny, grid.nz),
+            dimensions: (grid.nx(), grid.ny(), grid.nz()),
         }
     }
 
     #[test]
     fn samples_irregular_probe_locations() {
-        let grid = UniformGrid3D::new(8, 8, 8, 0.25, 0.25, 0.25).expect("expected value");
+        let grid = NufftMarkerCoupler3D::from_dimensions((8, 8, 8), (2., 2., 2.))
+            .expect("valid grid")
+            .grid();
         let coupler = NufftMarkerCoupler3D::new(grid);
         let field = build_field(grid);
         let probes = vec![
@@ -305,7 +319,9 @@ mod tests {
 
     #[test]
     fn spreads_marker_forces_to_grid() {
-        let grid = UniformGrid3D::new(6, 6, 6, 0.2, 0.2, 0.2).expect("expected value");
+        let grid = NufftMarkerCoupler3D::from_dimensions((6, 6, 6), (1.2, 1.2, 1.2))
+            .expect("valid grid")
+            .grid();
         let coupler = NufftMarkerCoupler3D::new(grid);
         let mut marker = LagrangianPoint::new(Vector3::new(0.37, 0.41, 0.43), 1.0);
         marker.force = Vector3::new(1.0, -0.5, 0.25);

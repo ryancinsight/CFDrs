@@ -327,7 +327,8 @@ fn homogeneous_shear_does_not_depend_on_the_density() {
                spacing: f64,
                nu: f64,
                density: f64| {
-        let nu = DynamicViscosity::from_base(nu * density) / MassDensity::from_base(density);
+        let nu = DynamicViscosity::from_base(nu * density)
+            .kinematic_viscosity(MassDensity::from_base(density));
         // The centre is at rest, which keeps the step within the stability limit.
         let middle = (n / 2) as f64;
         let velocity = sample(n, n, |_, j| {

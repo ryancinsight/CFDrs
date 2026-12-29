@@ -101,15 +101,24 @@ fn set_face_matrix_row<T: CfdScalar + Copy>(
     matrix: &mut CsrMatrix<T>,
     row_idx: usize,
     row: &FacePressureRow<T>,
-) -> cfd_core::error::Result<()> {
+) -> cfd_core::error::Result<bool> {
     let start = matrix.row_ptr()[row_idx];
     let end = matrix.row_ptr()[row_idx + 1];
-    matrix.values_mut()[start..end].fill(scalar::zero());
+    // A fixed mask and anchor give exactly one diagonal plus these neighbors.
+    // Check every slot as we update it, avoiding a full copy of the CSR values.
+    if end - start != 1 + row.neighbors.iter().flatten().count() {
+        return Err(cfd_core::error::Error::InvalidConfiguration(
+            "cached face-pressure row changed width".to_string(),
+        ));
+    }
+    let mut changed = false;
 
     let mut set_value = |column: usize, value: T| -> bool {
         for position in start..end {
             if matrix.col_indices()[position] == column {
-                matrix.values_mut()[position] = value;
+                let slot = &mut matrix.values_mut()[position];
+                changed |= *slot != value;
+                *slot = value;
                 return true;
             }
         }
@@ -128,7 +137,7 @@ fn set_face_matrix_row<T: CfdScalar + Copy>(
             ));
         }
     }
-    Ok(())
+    Ok(changed)
 }
 
 impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
@@ -247,7 +256,8 @@ impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
                     .face_matrix_dirichlet
                     .as_ref()
                     .is_some_and(|cached| *cached == dirichlet);
-                let matrix = if mask_matches && boundary_matches {
+                let mut coefficients_changed = false;
+                let matrix = if cache.face_stencil && mask_matches && boundary_matches {
                     let matrix = cache.laplacian.as_mut().ok_or_else(|| {
                         cfd_core::error::Error::InvalidConfiguration(
                             "face-pressure matrix metadata has no cached matrix".to_string(),
@@ -275,7 +285,15 @@ impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
                                 dirichlet,
                                 reference_idx,
                             );
-                            set_face_matrix_row(matrix, row_idx, &row)?;
+                            match set_face_matrix_row(matrix, row_idx, &row) {
+                                Ok(changed) => coefficients_changed |= changed,
+                                Err(error) => {
+                                    // The partial update must never be reused by either stencil.
+                                    cache.amg_preconditioner = None;
+                                    cache.face_matrix_dirichlet = None;
+                                    return Err(error);
+                                }
+                            }
                         }
                     }
                     matrix
@@ -318,7 +336,12 @@ impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
                         }
                     }
                     let matrix = builder.build_reuse()?;
-                    cache.face_matrix_mask = Some(fields.mask.as_slice().to_vec());
+                    // Rebuilt sparsity invalidates a hierarchy even if its values match.
+                    cache.amg_preconditioner = None;
+                    cache.face_stencil = true;
+                    let cached_mask = cache.face_matrix_mask.get_or_insert_with(Vec::new);
+                    cached_mask.clear();
+                    cached_mask.extend_from_slice(fields.mask.as_slice());
                     cache.face_matrix_dirichlet = Some(dirichlet);
                     cache.laplacian.insert(matrix)
                 };
@@ -330,8 +353,9 @@ impl<T: CfdScalar + Copy + Debug + FloatElement> PressureCorrectionSolver<T> {
                 };
                 p_correction_vec.fill(scalar::zero::<T>());
                 self.dispatch_solve(
+                    &mut cache.krylov,
                     &mut cache.amg_preconditioner,
-                    &mut cache.amg_matrix_values,
+                    coefficients_changed,
                     matrix,
                     rhs,
                     p_correction_vec,
@@ -496,6 +520,55 @@ mod tests {
                 let value = p_corr[(i, j)];
                 assert!(value.is_finite(), "pressure correction must be finite");
                 assert!(value.abs() < 1e-10, "expected zero correction, got {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn changing_face_coefficients_and_stencils_matches_fresh_solve() {
+        let grid = StructuredGrid2D::new(8, 7, 0.0, 1.0, 0.0, 2.0).expect("grid");
+        let make = || {
+            PressureCorrectionSolver::new(
+                grid.clone(),
+                PressureLinearSolver::GMRES { restart_dim: 10 },
+            )
+            .expect("solver")
+        };
+        let solver = make();
+        let fields: SimulationFields<f64> = SimulationFields::new(8, 7);
+        let walls = ["west", "east", "north", "south"]
+            .map(|s| (s.to_owned(), BoundaryCondition::wall_no_slip()))
+            .into_iter()
+            .collect();
+        let mut u = Array2D::new(7, 7, 0.0);
+        u[(3, 2)] = 0.75;
+        let v = Array2D::new(8, 6, 0.0);
+        let dy = Array2D::new(8, 6, 1.0);
+        for scale in [1.0, 1.0, 1.25, 0.5, 1.0] {
+            let dx = Array2D::new(7, 7, scale);
+            let solve = |s: &PressureCorrectionSolver<f64>| {
+                let mut out = Array2D::new(8, 7, 0.0);
+                s.solve_pressure_correction_from_faces(
+                    &u, &v, &dx, &dy, 1.0, &fields, &walls, false, &mut out,
+                )
+                .expect("face solve");
+                out
+            };
+            let actual = solve(&solver);
+            let expected = solve(&make());
+            let mut peak = 0.0_f64;
+            for i in 1..7 {
+                for j in 1..6 {
+                    peak = peak.max(expected[(i, j)].abs());
+                    assert!((actual[(i, j)] - expected[(i, j)]).abs() < 1e-7);
+                }
+            }
+            assert!(peak > 1e-6);
+            if scale == 0.5 {
+                let mut out = Array2D::new(8, 7, 0.0);
+                solver
+                    .solve_pressure_correction(&fields, 1.0, 1.0, Some(&walls), false, &mut out)
+                    .expect("cell solve");
             }
         }
     }

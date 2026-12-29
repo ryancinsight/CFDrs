@@ -91,7 +91,7 @@ fn energy_norm(a: &CsrMatrix<f64>, v: &Array1<f64>) -> f64 {
     dot.max(0.0).sqrt()
 }
 
-fn amg_for(a: &CsrMatrix<f64>, config: AMGConfig) -> AlgebraicMultigrid<f64> {
+fn amg_for(a: &CsrMatrix<f64>, config: AMGConfig<f64>) -> AlgebraicMultigrid<f64> {
     AlgebraicMultigrid::new(a, config).expect("AMG setup on SPD Poisson operator")
 }
 

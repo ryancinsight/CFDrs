@@ -12,6 +12,9 @@
 //! wrap a caller-owned CSR matrix in Athena's operator seam, and the
 //! CFD-domain interpretation of a solve outcome.
 
+mod cache;
+pub use cache::SolverCache;
+
 use athena_core::{
     BiCgStab, BiCgStabWorkspace, Cg, CgWorkspace, ConvergencePolicy, Identity, LinearOperator,
     Preconditioner, SolveError, SolveReport, Termination,
@@ -40,8 +43,8 @@ where
     T: RealField + Copy,
 {
     ConvergencePolicy::new(
-        config.tolerance,
-        config.relative_tolerance,
+        athena_core::AbsoluteTolerance::from_residual_units(config.tolerance),
+        athena_core::RelativeTolerance::from_ratio(config.relative_tolerance),
         config.max_iterations,
     )
     .map_err(|reason| {
@@ -73,7 +76,12 @@ where
     P: Preconditioner<LetoBackend<T>>,
 {
     let dimension = matrix.shape().0;
-    let mut workspace = KrylovWorkspace::new(restart, dimension).map_err(SolveError::Backend)?;
+    let mut workspace = if preconditioner.is_identity() {
+        KrylovWorkspace::new_unpreconditioned(restart, dimension)
+    } else {
+        KrylovWorkspace::new(restart, dimension)
+    }
+    .map_err(SolveError::Backend)?;
     gmres_preconditioned_with_workspace(
         matrix,
         right_hand_side,
@@ -181,20 +189,7 @@ pub fn bicgstab<T>(
 where
     T: RealScalar + RealField + FloatElement,
 {
-    let backend = LetoBackend::<T>::default();
-    let operator = BorrowedCsrOperator::new(matrix).map_err(SolveError::Backend)?;
-    let policy = convergence_policy(config)?;
-    let mut workspace = BiCgStabWorkspace::new(&backend, LinearOperator::dimension(&operator))
-        .map_err(SolveError::Backend)?;
-    BiCgStab::<LetoBackend<T>>::solve_into(
-        &backend,
-        &operator,
-        &Identity,
-        right_hand_side,
-        solution,
-        &mut workspace,
-        policy,
-    )
+    bicgstab_preconditioned(matrix, right_hand_side, &Identity, solution, config)
 }
 
 /// Solve `A·x = b` with preconditioned conjugate gradients.

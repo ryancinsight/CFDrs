@@ -16,7 +16,9 @@ use crate::scalar::from_usize;
 use aequitas::systems::si::quantities::{Area, Length};
 use cfd_core::error::{Error, Result};
 use eunomia::FloatElement;
-use gaia_cartesian::{adjacent, uniform_interval_spacing, uniform_position};
+use gaia_cartesian::{
+    AxisSpacing, WorldPosition, adjacent, uniform_interval_spacing, uniform_position,
+};
 use leto::geometry::Vector2;
 use std::collections::HashMap;
 
@@ -164,10 +166,11 @@ impl<T> StructuredGrid2D<T> {
         }
         let offset = if face { T::ZERO } else { T::from_f64(0.5) };
         *uniform_position(
-            Length::from_base(lower),
+            WorldPosition::from_base(lower),
+            AxisSpacing::from_base(spacing),
             from_usize::<T>(index) + offset,
-            Length::from_base(spacing),
         )
+        .length()
         .as_base()
     }
 
@@ -270,10 +273,11 @@ impl<T> StructuredGrid2D<T> {
                 }
             }
             uniform_position(
-                Length::from_base(lower),
+                WorldPosition::from_base(lower),
+                AxisSpacing::from_base(spacing),
                 from_usize::<T>(index) + offset,
-                Length::from_base(spacing),
             )
+            .length()
         };
         Ok([
             coordinate(i, self.nx, self.bounds.0, self.bounds.1, self.dx),

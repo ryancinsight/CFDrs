@@ -76,9 +76,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check the Harmonia registry cohort
-        uses: ryancinsight/harmonia/.github/actions/check-registry-cohort@909a6593cb40ecbf1757d3f3f62059f4fa897dec
-
       - name: Install the pinned Rust toolchain
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
@@ -87,10 +84,11 @@ jobs:
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
-      - name: Normalize materialized dependency lock
-        # The Atlas checkout action replaces git providers with path sources.
-        # Regenerate the ephemeral lock before every later --locked gate.
-        run: cargo metadata --format-version 1 --all-features > /dev/null
+      - name: Verify the committed dependency graph
+        run: cargo metadata --locked --format-version 1 --all-features > /dev/null
+
+      - name: Check numerical provider identities
+        run: python3 scripts/check_provider_graph.py
 
       # Root cause (was ATLAS-CFDRS-TEST-PROFILE-CACHE-MISS, gap_audit.md):
       # this job and check-figures shared one key ("cfdrs"). check-figures
@@ -128,6 +126,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check the Harmonia registry cohort
+        uses: ryancinsight/harmonia/.github/actions/check-registry-cohort@909a6593cb40ecbf1757d3f3f62059f4fa897dec
+
       - name: sccache stats
         if: always()
         run: sccache --show-stats
@@ -141,7 +142,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
-      fail-fast: true
+      # Keep GPU and numerical evidence when a different shard fails.
+      fail-fast: false
       matrix:
         shard: [1, 2, 3]
     env:
@@ -160,8 +162,8 @@ jobs:
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
-      - name: Normalize materialized dependency lock
-        run: cargo metadata --format-version 1 --all-features > /dev/null
+      - name: Verify the committed dependency graph
+        run: cargo metadata --locked --format-version 1 --all-features > /dev/null
 
       - name: Install nextest
         uses: taiki-e/install-action@f47c9687269207d6b374de4134cb8b1fa5b49649
@@ -181,6 +183,15 @@ jobs:
         # supplies the workspace-crate artifacts so no serial archive
         # compile is needed ahead of the split (see the job-group comment).
         run: cargo nextest run --workspace --no-fail-fast --locked --partition count:${{ matrix.shard }}/3
+
+      - name: Measure CPU allocations and require software Vulkan parity
+        if: ${{ matrix.shard == 1 }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y mesa-vulkan-drivers
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp*json' -print -quit)"
+          test -f "$VK_DRIVER_FILES"
+          cargo test --locked -p cfd-core -p cfd-math --test provider_gpu --test provider_868 -- --include-ignored --nocapture --test-threads=1
 
       - name: Doctests (shard 1 only)
         if: ${{ matrix.shard == 1 }}
@@ -232,8 +243,8 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
-      - name: Normalize materialized dependency lock
-        run: cargo metadata --format-version 1 --all-features > /dev/null
+      - name: Verify the committed dependency graph
+        run: cargo metadata --locked --format-version 1 --all-features > /dev/null
 
       # Own key, separate from rust-workspace's "cfdrs-gate": this job only
       # builds xtask + its own dependency subset (`cargo run -p xtask`), a

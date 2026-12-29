@@ -58,7 +58,7 @@ fn poisson_matrix(n: usize) -> CsrMatrix<f64> {
     CsrMatrix::from_parts(values, col_indices, row_offsets, size, size).expect("expected value")
 }
 
-fn config_for(smoother: SmootherType) -> AMGConfig {
+fn config_for(smoother: SmootherType) -> AMGConfig<f64> {
     AMGConfig {
         smoother_type: smoother,
         ..AMGConfig::default()

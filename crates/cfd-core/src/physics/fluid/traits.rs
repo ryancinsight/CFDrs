@@ -32,7 +32,7 @@ impl<T: RealField + NumericElement + Copy> FluidState<T> {
     /// Calculate kinematic viscosity [m²/s]
     #[inline]
     pub fn kinematic_viscosity(&self) -> KinematicViscosity<T> {
-        self.dynamic_viscosity / self.density
+        self.dynamic_viscosity.kinematic_viscosity(self.density)
     }
 
     /// Calculate Prandtl number
@@ -155,7 +155,7 @@ pub trait ConstantFluid<T: RealField + Copy>: Fluid<T> {
 
     /// Get constant kinematic viscosity
     fn kinematic_viscosity(&self) -> KinematicViscosity<T> {
-        self.dynamic_viscosity() / self.density()
+        self.dynamic_viscosity().kinematic_viscosity(self.density())
     }
 }
 

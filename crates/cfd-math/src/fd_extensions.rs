@@ -13,6 +13,7 @@
 //! (re-exported from `cfd_math::fd`); this module only provides the
 //! CFD-layer convenience and vector-field helpers.
 
+use aequitas::systems::si::quantities::Length;
 use cfd_core::error::{Error, Result};
 use eunomia::{FloatElement, NumericElement, RealField};
 use leto::Array1;
@@ -27,7 +28,7 @@ pub fn differentiate_1d<T: RealField + FloatElement + Copy>(
     values: &[T],
     spacing: T,
 ) -> Result<Array1<T>> {
-    FiniteDifference::central(spacing)
+    FiniteDifference::central(Length::from_base(spacing))
         .first_derivative(values)
         .map_err(Error::from)
 }
@@ -140,7 +141,7 @@ pub fn first_derivative_simd(
     let inv_spacing = 1.0f32 / spacing;
 
     if scheme != FiniteDifferenceScheme::Central {
-        let fd = FiniteDifference::new(scheme, spacing);
+        let fd = FiniteDifference::new(scheme, Length::from_base(spacing));
         return fd
             .first_derivative(values)
             .map_err(Error::from)
@@ -182,7 +183,7 @@ impl<T: RealField + FloatElement + Copy> Gradient<T> {
     /// # Errors
     /// Returns an error if differentiation fails or field has insufficient points
     pub fn gradient_1d(&self, field: &[T]) -> Result<Vec<T>> {
-        let fd = FiniteDifference::central(self.dx);
+        let fd = FiniteDifference::central(Length::from_base(self.dx));
         let grad = fd.first_derivative(field).map_err(Error::from)?;
         // Copy the Leto result into the historical Vec return surface.
         Ok(grad.iter().copied().collect())

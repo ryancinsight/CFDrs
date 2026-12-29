@@ -30,6 +30,16 @@
 
 ### Breaking
 
+- [minor] 0.5.0 uses Eunomia 0.14, Aequitas 0.14, Leto 0.58 and
+  leto-ops 0.63 across CPU and GPU solvers. Rebuild callers passing arrays,
+  quantities, CSR matrices and device buffers. Hephaestus Core 0.53 and
+  WGPU 0.51 share these types. Athena Leto 0.10, Harmonia 0.4 and
+  Apollo FFT 0.35 use the same numerical providers.
+- Red-black Poisson now updates one color per dispatch. Results from the
+  previous two full-grid updates per sweep will change. Jacobi is unchanged.
+- Pressure correction reuses caller-owned Krylov storage and invalidates
+  multigrid state on changes to the pressure stencil or sparsity pattern.
+
 - [minor] Simulation time **points** are `horae::time::Instant` (package
   `horae-time` 0.4.0, library `horae`). Durations that may be zero stay
   aequitas `Time`. Strictly positive steps are `horae::time::StepSize`.

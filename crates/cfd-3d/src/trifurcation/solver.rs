@@ -217,8 +217,8 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Trifur
         let radial_tol = target_h;
 
         let radial_distance = |point: leto::Point3<f64>, axis: leto::Vector3<f64>| {
-            let axial = point.coords.dot(axis);
-            (point.coords - axis * axial).norm()
+            let axial = point.coords().dot(axis);
+            (*point.coords() - axis * axial).norm()
         };
         let face_axis_alignment =
             |face: &cfd_mesh::infrastructure::storage::face_store::FaceData,
@@ -227,9 +227,12 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Trifur
                 if face.vertices.len() < 3 {
                     return 0.0_f64;
                 }
-                let v0 = vector3_from_indexed(&mesh.vertices.get(face.vertices[0]).position.coords);
-                let v1 = vector3_from_indexed(&mesh.vertices.get(face.vertices[1]).position.coords);
-                let v2 = vector3_from_indexed(&mesh.vertices.get(face.vertices[2]).position.coords);
+                let v0 =
+                    vector3_from_indexed(mesh.vertices.get(face.vertices[0]).position.coords());
+                let v1 =
+                    vector3_from_indexed(mesh.vertices.get(face.vertices[1]).position.coords());
+                let v2 =
+                    vector3_from_indexed(mesh.vertices.get(face.vertices[2]).position.coords());
                 let n_vec = (v1 - v0).cross(v2 - v0);
                 let norm = n_vec.norm();
                 if norm <= 1e-12_f64 {
@@ -249,25 +252,25 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Trifur
                 let mut z_sum = leto::Vector3::zeros();
                 let mut count = 0.0;
                 for &v_idx in &face.vertices {
-                    z_sum += vector3_from_indexed(&mesh.vertices.get(v_idx).position.coords);
+                    z_sum += vector3_from_indexed(mesh.vertices.get(v_idx).position.coords());
                     count += 1.0;
                     local_face_sets.boundary_vertices.insert(v_idx.as_usize());
                 }
-                let centroid = leto::Point3::from(z_sum / count);
+                let centroid = leto::Point3::from_coords(z_sum / count);
 
                 if radial_distance(centroid, inlet_axis) <= geom_f64.d_parent / 2.0 + radial_tol
                     && face_axis_alignment(face, inlet_axis) >= min_alignment
                 {
                     local_inlet_projection_max =
-                        local_inlet_projection_max.max(centroid.coords.dot(inlet_axis));
+                        local_inlet_projection_max.max(centroid.coords().dot(inlet_axis));
                 }
                 for i in 0..3 {
                     if radial_distance(centroid, outlet_axes[i])
                         <= geom_f64.d_daughters[i] / 2.0 + radial_tol
                         && face_axis_alignment(face, outlet_axes[i]) >= min_alignment
                     {
-                        local_outlet_projection_max[i] =
-                            local_outlet_projection_max[i].max(centroid.coords.dot(outlet_axes[i]));
+                        local_outlet_projection_max[i] = local_outlet_projection_max[i]
+                            .max(centroid.coords().dot(outlet_axes[i]));
                     }
                 }
                 local_boundary_face_centroids.push((f_id, centroid));
@@ -276,7 +279,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Trifur
             for (f_id, centroid) in local_boundary_face_centroids {
                 let face = mesh.faces.get(f_id);
 
-                let inlet_projection = centroid.coords.dot(inlet_axis);
+                let inlet_projection = centroid.coords().dot(inlet_axis);
                 let inlet_radial = radial_distance(centroid, inlet_axis);
                 if inlet_projection >= local_inlet_projection_max - axial_tol
                     && inlet_radial <= geom_f64.d_parent / 2.0 + radial_tol
@@ -295,7 +298,7 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Trifur
                 let mut is_outlet = false;
                 for i in 0..3 {
                     let outlet_axis = outlet_axes[i];
-                    let outlet_projection = centroid.coords.dot(outlet_axis);
+                    let outlet_projection = centroid.coords().dot(outlet_axis);
                     let outlet_radial = radial_distance(centroid, outlet_axis);
                     if outlet_projection >= local_outlet_projection_max[i] - axial_tol
                         && outlet_radial <= geom_f64.d_daughters[i] / 2.0 + radial_tol
@@ -712,7 +715,10 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Trifur
                     .iter()
                     .map(|&idx| {
                         vector3_from_indexed(
-                            &mesh.vertices.get(VertexId::from_usize(idx)).position.coords,
+                            mesh.vertices
+                                .get(VertexId::from_usize(idx))
+                                .position
+                                .coords(),
                         )
                     })
                     .collect();
