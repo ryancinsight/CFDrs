@@ -22,7 +22,7 @@ use cfd_3d::fem::{FemConfig, FemSolver, StokesFlowProblem};
 use cfd_core::physics::boundary::BoundaryCondition;
 use cfd_core::physics::fluid::ConstantPropertyFluid;
 use cfd_mesh::application::delaunay::dim3::SdfMesher;
-use cfd_mesh::application::delaunay::dim3::sdf::{FiniteCylinderSdf, Sdf3D};
+use cfd_mesh::application::delaunay::dim3::sdf::FiniteCylinderSdf;
 use leto::Point3;
 use leto::geometry::Vector3 as LetoVector3;
 use std::collections::HashMap;
@@ -49,8 +49,9 @@ fn test_3d_poiseuille_stokes_flow() {
 
     // Coarse mesh for integration test speed to prevent BCC-lattice exact Delaunay combinatorial explosion
     let target_h = 0.25_f64;
-    let mut mesher = SdfMesher::<f64>::new(target_h);
-    mesher.snap_iterations = 0;
+    // Gaia relaxes the boundary after tetrahedralization. Without the
+    // projected seed points this coarse lattice loses both end caps.
+    let mesher = SdfMesher::<f64>::new(target_h);
 
     let mesh = mesher.build_volume(&sdf);
     let n_corner = mesh.vertex_count();
@@ -69,18 +70,10 @@ fn test_3d_poiseuille_stokes_flow() {
         }
     }
 
-    let mut min_boundary_proj = f64::INFINITY;
-    let mut max_boundary_proj = f64::NEG_INFINITY;
-    for &i in &boundary_nodes {
-        let vertex = mesh
-            .vertices
-            .get(cfd_mesh::domain::core::index::VertexId::from_usize(i));
-        let p = *vertex.position.coords();
-        let x_proj = (p - *p_inlet.coords()).dot(axis_dir);
-        min_boundary_proj = min_boundary_proj.min(x_proj);
-        max_boundary_proj = max_boundary_proj.max(x_proj);
-    }
-    let axial_tol = 0.6 * target_h;
+    // Use the physical cap planes, never extrema of a possibly collapsed
+    // hull. Match the SDF projection tolerance in physical length units.
+    let axial_tol = 1e-6 * target_h;
+    let mut peak_inlet_speed = 0.0_f64;
 
     for &i in &boundary_nodes {
         let vertex = mesh
@@ -93,16 +86,13 @@ fn test_3d_poiseuille_stokes_flow() {
         let radial_vec = dp - axis_dir * x_proj;
         let r_sq = radial_vec.norm_squared();
 
-        // With snap_iterations=10, boundary is exactly at SDF=0
-        let dist = sdf.eval(&vertex.position);
-        let _on_boundary = dist.abs() < 1e-4;
-
-        if x_proj <= min_boundary_proj + axial_tol {
+        if x_proj.abs() <= axial_tol {
             // Inlet: exact parabolic profile
             let mut u_mag = u_max * (1.0 - r_sq / (radius * radius));
             if u_mag < 0.0 {
                 u_mag = 0.0;
             } // Clamp machine epsilon outside radius
+            peak_inlet_speed = peak_inlet_speed.max(u_mag);
             inlet_nodes.insert(i);
             let velocity = axis_dir * u_mag;
             boundary_conditions.insert(
@@ -111,15 +101,12 @@ fn test_3d_poiseuille_stokes_flow() {
                     velocity: LetoVector3::new(velocity.x, velocity.y, velocity.z),
                 },
             );
-        } else if x_proj >= max_boundary_proj - axial_tol {
+        } else if (length - x_proj).abs() <= axial_tol {
             // Outlet: 0 Pressure
             outlet_nodes.insert(i);
             boundary_conditions.insert(i, BoundaryCondition::PressureOutlet { pressure: 0.0 });
         } else {
-            // Wall nodes are only an approximation of the true cylinder surface when the
-            // tetrahedral boundary is unsnapped. Prescribing the analytical profile there
-            // creates artificial slip because those vertices generally lie inside the pipe.
-            // Use the physical no-slip condition instead.
+            // Apply no slip to the cylindrical wall.
             boundary_conditions.insert(
                 i,
                 BoundaryCondition::Dirichlet {
@@ -129,6 +116,9 @@ fn test_3d_poiseuille_stokes_flow() {
             );
         }
     }
+
+    assert!(peak_inlet_speed > 0.0, "missing flowing inlet cap");
+    assert!(!outlet_nodes.is_empty(), "missing pressure outlet cap");
 
     // 3. Fluid Properties
     let fluid = ConstantPropertyFluid::new(

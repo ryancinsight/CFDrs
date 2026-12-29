@@ -90,9 +90,6 @@ jobs:
       - name: Check numerical provider identities
         run: python3 scripts/check_provider_graph.py
 
-      - name: Check the Harmonia registry cohort
-        uses: ryancinsight/harmonia/.github/actions/check-registry-cohort@909a6593cb40ecbf1757d3f3f62059f4fa897dec
-
       # Root cause (was ATLAS-CFDRS-TEST-PROFILE-CACHE-MISS, gap_audit.md):
       # this job and check-figures shared one key ("cfdrs"). check-figures
       # finishes ~14min earlier (its `cargo run -p xtask` only builds xtask +
@@ -129,6 +126,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check the Harmonia registry cohort
+        uses: ryancinsight/harmonia/.github/actions/check-registry-cohort@909a6593cb40ecbf1757d3f3f62059f4fa897dec
+
       - name: sccache stats
         if: always()
         run: sccache --show-stats
@@ -142,7 +142,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
-      fail-fast: true
+      # Keep GPU and numerical evidence when a different shard fails.
+      fail-fast: false
       matrix:
         shard: [1, 2, 3]
     env:
