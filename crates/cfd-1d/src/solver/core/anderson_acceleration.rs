@@ -74,7 +74,7 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
                 Self::compute_residual_norm(matrix, &accelerated, &workspace.rhs, n);
             if <T as NumericElement>::is_finite(accelerated_residual)
                 && accelerated_step_norm <= picard_step_norm
-                && accelerated_residual <= picard_residual.max_scalar(T::default_epsilon())
+                && accelerated_residual <= picard_residual.max_scalar(T::EPSILON)
             {
                 return accelerated;
             }

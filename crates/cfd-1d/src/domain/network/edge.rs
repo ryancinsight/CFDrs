@@ -42,8 +42,8 @@ impl<T: CfdScalar + Copy> From<&ChannelSpec> for Edge<T> {
                     quad_coeff = <T as FloatElement>::from_f64(loss.into_base());
                 }
                 // Ensure non-zero to pass builder validation if nothing else set
-                if <T as NumericElement>::abs(resistance) < T::default_epsilon()
-                    && <T as NumericElement>::abs(quad_coeff) < T::default_epsilon()
+                if <T as NumericElement>::abs(resistance) < T::EPSILON
+                    && <T as NumericElement>::abs(quad_coeff) < T::EPSILON
                 {
                     resistance = <T as FloatElement>::from_f64(1e-6);
                 }

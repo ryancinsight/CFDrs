@@ -352,7 +352,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
             self.pressures[i] = Pressure::from_base(solution[i]);
         }
 
-        let epsilon = T::default_epsilon();
+        let epsilon = T::EPSILON;
         let n_edges = self.graph.edge_count();
         self.flow_rates
             .resize(n_edges, VolumetricFlowRate::from_base(T::ZERO));
@@ -480,7 +480,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
     }
 
     fn resistance_update_context(&self) -> Result<ResistanceUpdateContext<T>> {
-        let epsilon = T::default_epsilon();
+        let epsilon = T::EPSILON;
         let t_std = <T as FloatElement>::from_f64(
             cfd_core::physics::constants::physics::thermo::T_STANDARD,
         );
@@ -762,7 +762,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
     ) -> T {
         self.node_edge_fluxes_into(node_idx, true, inflows);
         let total_in = inflows.iter().fold(T::ZERO, |acc, (_, q)| acc + *q);
-        if total_in > T::default_epsilon() {
+        if total_in > T::EPSILON {
             return inflows.iter().fold(T::ZERO, |acc, (edge_idx, q)| {
                 acc + *q * self.edge_hematocrit(*edge_idx, default_hematocrit)
             }) / total_in;
@@ -770,7 +770,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
 
         self.node_edge_fluxes_into(node_idx, false, outflows);
         let total_out = outflows.iter().fold(T::ZERO, |acc, (_, q)| acc + *q);
-        if total_out > T::default_epsilon() {
+        if total_out > T::EPSILON {
             let seeded =
                 outflows
                     .iter()
@@ -784,7 +784,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
                             .unwrap_or_else(|| self.edge_hematocrit(*edge_idx, default_hematocrit));
                         (acc_h + *q * seeded_h, acc_q + *q)
                     });
-            if seeded.1 > T::default_epsilon() {
+            if seeded.1 > T::EPSILON {
                 return seeded.0 / seeded.1;
             }
         }
@@ -908,7 +908,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
     where
         T: NumericElement,
     {
-        let eps = T::default_epsilon();
+        let eps = T::EPSILON;
         for edge_ref in self.graph.edge_references() {
             let idx = edge_ref.id();
             let w = edge_ref.weight();
@@ -957,7 +957,7 @@ impl<T: CfdScalar + Copy, F: FluidTrait<T>> Network<T, F> {
             // ΔP ≈ (R + k|Q_k|)·Q.
             // Thus, effective resistance R_eff = R + k|Q_k|.
             let r_eff = edge_data.resistance.into_base() + edge_data.quad_coeff.into_base() * q;
-            let eps = T::default_epsilon();
+            let eps = T::EPSILON;
             // Conductance is 1/R_eff. We enforce R_eff > ε to avoid division by zero.
             // If R_eff is effectively zero or invalid, we return zero conductance (infinite resistance).
             let conductance = if r_eff > eps && r_eff.is_finite() {

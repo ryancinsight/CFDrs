@@ -26,7 +26,6 @@ thiserror.workspace = true
 tracing.workspace = true
 tyche-core.workspace = true
 serde = { workspace = true, features = ["derive"] }
-bytemuck.workspace = true
 futures = { version = "0.3", optional = true }
 rand.workspace = true
 athena-core.workspace = true

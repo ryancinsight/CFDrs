@@ -65,7 +65,7 @@ impl<T: CfdScalar + Copy + FloatElement> MUSCLScheme<T> {
         let delta_i = phi_i - phi_im1;
         let delta_ip1 = phi_ip1 - phi_i;
 
-        let epsilon = T::default_epsilon();
+        let epsilon = T::EPSILON;
 
         let r = if <T as NumericElement>::abs(delta_i) > epsilon {
             delta_ip1 / delta_i
@@ -113,7 +113,7 @@ impl<T: CfdScalar + Copy + FloatElement> MUSCLScheme<T> {
                 / <T as FloatElement>::from_f64(6.0);
 
             let muscl2 = self.reconstruct_left_muscl2(phi_im1, phi_i, phi_ip1);
-            let r = if <T as NumericElement>::abs(slope1) > T::default_epsilon() {
+            let r = if <T as NumericElement>::abs(slope1) > T::EPSILON {
                 slope2 / slope1
             } else {
                 zero()
@@ -148,7 +148,7 @@ impl<T: CfdScalar + Copy + FloatElement> MUSCLScheme<T> {
                 / <T as FloatElement>::from_f64(6.0);
 
             let muscl2 = self.reconstruct_right_muscl2(phi_im1, phi_i, phi_ip1);
-            let r = if <T as NumericElement>::abs(slope1) > T::default_epsilon() {
+            let r = if <T as NumericElement>::abs(slope1) > T::EPSILON {
                 slope2 / slope1
             } else {
                 zero()

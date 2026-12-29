@@ -146,7 +146,7 @@ where
 
                     // Blend QUICK with MUSCL2 based on limiter
                     let muscl2 = phi_i + slope1 / (T::ONE + T::ONE);
-                    let r = if <T as NumericElement>::abs(slope1) > T::default_epsilon() {
+                    let r = if <T as NumericElement>::abs(slope1) > T::EPSILON {
                         slope2 / slope1
                     } else {
                         T::ZERO
@@ -181,7 +181,7 @@ where
 
                     // Blend with MUSCL2
                     let muscl2 = phi_i - slope1 / (T::ONE + T::ONE);
-                    let r = if <T as NumericElement>::abs(slope1) > T::default_epsilon() {
+                    let r = if <T as NumericElement>::abs(slope1) > T::EPSILON {
                         slope2 / slope1
                     } else {
                         T::ZERO

@@ -261,7 +261,7 @@ impl<T: CfdScalar> ResistanceModel<T> for SerpentineModel<T> {
         let reynolds = density * velocity_magnitude * dh / viscosity;
 
         // Ensure positive Reynolds for calculations
-        let re_safe = if reynolds > T::default_epsilon() {
+        let re_safe = if reynolds > T::EPSILON {
             reynolds
         } else {
             <T as FloatElement>::from_f64(0.01) // Small but nonzero

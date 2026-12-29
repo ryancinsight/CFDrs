@@ -104,7 +104,7 @@ impl<T: CfdScalar + Copy> NetworkBuilder<T> {
             ));
         }
 
-        let eps = T::default_epsilon();
+        let eps = T::EPSILON;
         for edge_ref in self.graph.edge_references() {
             let idx = edge_ref.id();
             let w = edge_ref.weight();

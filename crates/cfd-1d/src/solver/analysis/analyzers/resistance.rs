@@ -201,7 +201,7 @@ impl<T: CfdScalar + Copy> CriticalEdgePaths<T> {
             Some(best) => {
                 let diff = <T as NumericElement>::abs(resistance_sum - best);
                 let scale = <T as NumericElement>::abs(best) + T::ONE;
-                if diff <= T::default_epsilon() * scale {
+                if diff <= T::EPSILON * scale {
                     false
                 } else {
                     return;

@@ -96,7 +96,7 @@ impl<T: CfdScalar> SerpentineModel<T> {
             .into_base();
 
         let reynolds = density * velocity_magnitude * dh / viscosity;
-        let re_safe = if reynolds > T::default_epsilon() {
+        let re_safe = if reynolds > T::EPSILON {
             reynolds
         } else {
             <T as FloatElement>::from_f64(0.01)
