@@ -61,16 +61,18 @@ impl<U: Fn(usize, usize) -> f64, V: Fn(usize, usize) -> f64> FaceVelocity<f64> f
     }
 }
 
-/// Deterministic values in `[0, 1)`.
+/// Deterministic values in `[0, 1)` backed by `tyche_core::Counter<UserDomain<2>, SplitMix64>`.
 struct Noise(u64);
 
 impl Noise {
     fn next(&mut self) -> f64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 11) as f64 / (1_u64 << 53) as f64
+        let word = tyche_core::Counter::<tyche_core::UserDomain<2>, tyche_core::SplitMix64>::word(
+            tyche_core::Seed::new(0x5CA1_A701),
+            self.0,
+            0,
+        );
+        self.0 = self.0.wrapping_add(1);
+        (word >> 11) as f64 / (1_u64 << 53) as f64
     }
 }
 

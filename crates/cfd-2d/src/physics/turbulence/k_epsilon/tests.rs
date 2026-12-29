@@ -512,14 +512,18 @@ fn test_production_dissipation_bounds() {
 /// Test k-ε model stability in extreme conditions
 #[test]
 fn test_stochastic_robustness_extreme_conditions() {
-    use rand::prelude::*;
-
-    let mut rng = rand::thread_rng();
+    let seed = tyche_core::Seed::new(0x4B45_5053_0001);
+    let draw_unit = |idx: u64| -> f64 {
+        let word = tyche_core::Counter::<tyche_core::UserDomain<3>, tyche_core::SplitMix64>::word(
+            seed, idx, 0,
+        );
+        (word >> 11) as f64 / (1_u64 << 53) as f64
+    };
     let model = KEpsilonModel::<f64>::new(10, 10);
 
-    for _ in 0..100 {
-        let k_val = rng.gen_range(1e-6..1e3);
-        let eps_val = rng.gen_range(1e-6..1e3);
+    for step in 0..100_u64 {
+        let k_val = 1e-6 + draw_unit(step * 3) * (1e3 - 1e-6);
+        let eps_val = 1e-6 + draw_unit(step * 3 + 1) * (1e3 - 1e-6);
 
         let nu_t = model
             .turbulent_viscosity(k_val, eps_val, viscosity(1e-5))
@@ -530,7 +534,7 @@ fn test_stochastic_robustness_extreme_conditions() {
         );
         assert!(nu_t >= 0.0, "Negative viscosity: {nu_t}");
 
-        let strain_rate_magnitude = rng.gen_range(1e-3..1e3);
+        let strain_rate_magnitude = 1e-3 + draw_unit(step * 3 + 2) * (1e3 - 1e-3);
         let grad = [[0.0, strain_rate_magnitude], [0.0, 0.0]];
 
         let production = model.production_term(&grad, viscosity(1e-3), k_val, 0.0, viscosity(1e-5));

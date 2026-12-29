@@ -715,16 +715,19 @@ mod tests {
     // bounded by two ulp (reciprocal rounding + product rounding vs one
     // direct division).
 
-    /// Deterministic LCG in [-1, 1).
+    /// Deterministic PRNG backed by `tyche_core::Counter<UserDomain<1>, SplitMix64>` in `[-1, 1)`.
     struct Lcg(u64);
 
     impl Lcg {
         fn next_f32(&mut self) -> f32 {
-            self.0 = self
-                .0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let v = ((self.0 >> 40) as f32) / ((1u64 << 24) as f32);
+            let word =
+                tyche_core::Counter::<tyche_core::UserDomain<1>, tyche_core::SplitMix64>::word(
+                    tyche_core::Seed::new(0xC0F0_51CD),
+                    self.0,
+                    0,
+                );
+            self.0 = self.0.wrapping_add(1);
+            let v = ((word >> 40) as f32) / ((1u64 << 24) as f32);
             2.0 * v - 1.0
         }
     }

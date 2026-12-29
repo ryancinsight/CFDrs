@@ -49,7 +49,7 @@ iris.workspace = true
 serde_json.workspace = true
 proptest.workspace = true
 criterion.workspace = true
-rand.workspace = true
+tyche-core.workspace = true
 
 [[bench]]
 name = "solver_benchmarks"
