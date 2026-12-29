@@ -3,7 +3,6 @@
 use crate::compute::gpu::GpuContext;
 use crate::compute::gpu::kernels::{dispatch_grid_3d, validate_field_len, validate_finite_field};
 use crate::error::{Error, Result};
-use bytemuck::{Pod, Zeroable};
 use hephaestus_wgpu::{
     ComputeDevice, MultiStorageKernel, WgslMultiStorageKernel, WgslStorageBinding,
     WgslStorageBindingLayout,
@@ -14,7 +13,7 @@ const WORKGROUP: [usize; 3] = [8, 8, 1];
 const EXPLICIT_STABILITY_LIMIT: f32 = 0.5;
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+#[derive(Debug, Clone, Copy)]
 struct DiffusionParams {
     dimensions: [u32; 4],
     inverse_spacing_squared_step: [f32; 4],

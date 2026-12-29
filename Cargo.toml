@@ -17,7 +17,7 @@ exclude = []
 resolver = "3"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 authors = ["Ryan Clanton <ryan@clanton.dev>"]
 license = "MIT OR Apache-2.0"
@@ -49,7 +49,7 @@ aequitas = { version = "0.5.0", default-features = false, features = ["std"] }
 proteus = { package = "proteus-mat", version = "0.3.0" }
 hyperion = { package = "hyperion-transport", version = "0.3.0", default-features = false, features = ["std"] }
 tyche-core = "0.6.0"
-eunomia = { version = "0.12.2", default-features = false, features = ["std", "derive"] }
+eunomia = { version = "0.12.4", default-features = false, features = ["std", "derive"] }
 iris = { package = "iris-viz", version = "0.1.4" }
 bytemuck = "1.14"
 

@@ -430,7 +430,7 @@ impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
                 }
                 let flow_change = <T as NumericElement>::sqrt(flow_diff_sq);
                 let flow_norm = <T as NumericElement>::sqrt(flow_norm_sq);
-                let relative_flow_change = if flow_norm > T::default_epsilon() {
+                let relative_flow_change = if flow_norm > T::EPSILON {
                     flow_change / flow_norm
                 } else {
                     flow_change

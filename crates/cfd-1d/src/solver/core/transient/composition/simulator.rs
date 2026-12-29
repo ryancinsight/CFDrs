@@ -2737,7 +2737,7 @@ impl TransientCompositionSimulator {
             for incident in incident_edges {
                 let q = *flow_rates.get(&incident.edge_index).unwrap_or(&T::ZERO);
                 let q_abs = <T as NumericElement>::abs(q);
-                if q_abs <= T::default_epsilon() {
+                if q_abs <= T::EPSILON {
                     continue;
                 }
 
@@ -2912,7 +2912,7 @@ impl TransientCompositionSimulator {
                     let q = *flow_rates.get(&incident.edge_index).unwrap_or(&T::ZERO);
                     let q_abs = <T as NumericElement>::abs(q);
 
-                    if q_abs <= T::default_epsilon() {
+                    if q_abs <= T::EPSILON {
                         continue;
                     }
 
@@ -3003,7 +3003,7 @@ impl TransientCompositionSimulator {
                     let q = *flow_rates.get(&incident.edge_index).unwrap_or(&T::ZERO);
                     let q_abs = <T as NumericElement>::abs(q);
 
-                    if q_abs <= T::default_epsilon() {
+                    if q_abs <= T::EPSILON {
                         continue;
                     }
 
@@ -3167,7 +3167,7 @@ impl TransientCompositionSimulator {
                     let q = *flow_rates.get(&incident.edge_index).unwrap_or(&T::ZERO);
                     let q_abs = <T as NumericElement>::abs(q);
 
-                    if q_abs <= T::default_epsilon() {
+                    if q_abs <= T::EPSILON {
                         continue;
                     }
 

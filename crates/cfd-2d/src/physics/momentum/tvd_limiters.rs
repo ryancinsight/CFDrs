@@ -99,7 +99,7 @@ pub trait TvdLimiter<T: CfdScalar + Copy> {
 
         // Handle zero or near-zero denominator (uniform region)
         if <T as NumericElement>::abs(denominator)
-            < T::default_epsilon() * <T as FloatElement>::from_f64(10.0)
+            < T::EPSILON * <T as FloatElement>::from_f64(10.0)
         {
             return phi_c;
         }

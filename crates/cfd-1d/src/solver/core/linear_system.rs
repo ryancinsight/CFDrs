@@ -163,7 +163,7 @@ impl<T: CfdScalar> LinearSystemSolver<T> {
             for value in row.values() {
                 row_max = row_max.max_scalar(<T as NumericElement>::abs(*value));
             }
-            if row_max > T::default_epsilon() && <T as NumericElement>::is_finite(row_max) {
+            if row_max > T::EPSILON && <T as NumericElement>::is_finite(row_max) {
                 scaling[row_idx] = <T as NumericElement>::ONE / row_max;
             }
         }
@@ -194,7 +194,7 @@ impl<T: CfdScalar> LinearSystemSolver<T> {
             return false;
         }
         let rhs_norm = Self::compute_equilibrated_rhs_norm(a, b);
-        if rhs_norm > T::default_epsilon() {
+        if rhs_norm > T::EPSILON {
             residual / rhs_norm <= self.tolerance
         } else {
             residual <= self.tolerance
@@ -211,12 +211,11 @@ impl<T: CfdScalar> LinearSystemSolver<T> {
                 ax_i += *value * x[*col_idx];
                 row_max = row_max.max_scalar(<T as NumericElement>::abs(*value));
             }
-            let scale =
-                if row_max > T::default_epsilon() && <T as NumericElement>::is_finite(row_max) {
-                    <T as NumericElement>::ONE / row_max
-                } else {
-                    <T as NumericElement>::ONE
-                };
+            let scale = if row_max > T::EPSILON && <T as NumericElement>::is_finite(row_max) {
+                <T as NumericElement>::ONE / row_max
+            } else {
+                <T as NumericElement>::ONE
+            };
             let residual = (ax_i - b[row_idx]) * scale;
             norm += residual * residual;
         }
@@ -231,12 +230,11 @@ impl<T: CfdScalar> LinearSystemSolver<T> {
             for value in row.values() {
                 row_max = row_max.max_scalar(<T as NumericElement>::abs(*value));
             }
-            let scale =
-                if row_max > T::default_epsilon() && <T as NumericElement>::is_finite(row_max) {
-                    <T as NumericElement>::ONE / row_max
-                } else {
-                    <T as NumericElement>::ONE
-                };
+            let scale = if row_max > T::EPSILON && <T as NumericElement>::is_finite(row_max) {
+                <T as NumericElement>::ONE / row_max
+            } else {
+                <T as NumericElement>::ONE
+            };
             let rhs = b[row_idx] * scale;
             norm += rhs * rhs;
         }
@@ -274,7 +272,7 @@ impl<T: CfdScalar + Copy + NumericElement + LetoScalar> DiagJacobi<T> {
         let n = a.nrows();
         let diag = a.diagonal();
         let mut inv = Array1::from_elem([n], T::ZERO);
-        let eps = T::default_epsilon();
+        let eps = T::EPSILON;
         for (i, val) in diag.iter().enumerate() {
             if !<T as NumericElement>::is_finite(*val) {
                 return Err(cfd_core::error::Error::Numerical(

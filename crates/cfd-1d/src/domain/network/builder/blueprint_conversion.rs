@@ -389,7 +389,7 @@ where
                                 conds.pressure.into_base(),
                             )
                             .map_or(default_plasma_viscosity, |value| value.into_base());
-                        if local_mu > T::default_epsilon() {
+                        if local_mu > T::EPSILON {
                             resistance_scale *= target_mu / local_mu;
                         }
                     }
@@ -404,7 +404,7 @@ where
     }
 
     let _junction_stats = apply_blueprint_junction_losses(&mut network, blueprint);
-    let eps = T::default_epsilon();
+    let eps = T::EPSILON;
     for (edge_idx, ch_spec) in &edge_specs {
         let has_venturi = ch_spec.venturi_geometry.is_some()
             || ch_spec

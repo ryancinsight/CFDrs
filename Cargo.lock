@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-1d"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-2d"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -528,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-3d"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-io"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "bincode",
@@ -612,12 +612,11 @@ dependencies = [
 
 [[package]]
 name = "cfd-math"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "athena-core",
  "athena-leto",
- "bytemuck",
  "cfd-core",
  "criterion",
  "eunomia",
@@ -637,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-optim"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -667,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-python"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "cfd-1d",
@@ -687,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematic-mesh"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "cfd-io",
@@ -701,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "cfd-core",
@@ -716,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-validation"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -1218,14 +1217,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "eunomia"
-version = "0.12.3"
+version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f3caf82202f23aa95c3d38970d1629ddec1048965da9507a946427893c62d4a"
+checksum = "790d7aad928502e89bfdf21ad74f79e88eb74abc0d06594b0f2171b0e4692a3b"
 dependencies = [
  "bytemuck",
  "eunomia-derive",
@@ -1739,7 +1738,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2830,7 +2829,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3151,7 +3150,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3417,10 +3416,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3988,7 +3987,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

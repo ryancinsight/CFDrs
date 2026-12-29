@@ -224,7 +224,7 @@ where
     F: FluidTrait<T> + Clone,
 {
     network.validate_coefficients()?;
-    let epsilon = T::default_epsilon();
+    let epsilon = T::EPSILON;
     network
         .graph
         .edge_weights()

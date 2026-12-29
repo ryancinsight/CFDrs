@@ -430,7 +430,7 @@ impl<T: CfdScalar> DarcyWeisbachModel<T> {
         // Aitken Δ² acceleration: x₀ = A − (B−A)² / (C − 2B + A)
         let denom = c - two * b + a;
         let ba = b - a;
-        let mut x = if (denom) > <T as NumericElement>::abs(T::default_epsilon()) {
+        let mut x = if (denom) > <T as NumericElement>::abs(T::EPSILON) {
             a - (ba * ba) / denom
         } else {
             a // degenerate case: use A directly

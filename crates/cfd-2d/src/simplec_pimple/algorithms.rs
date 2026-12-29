@@ -116,7 +116,7 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
                 max_speed = max_speed.max_scalar(NumericElement::abs(*new));
             }
         }
-        if max_speed <= T::default_epsilon() || dt <= scalar::zero::<T>() {
+        if max_speed <= T::EPSILON || dt <= scalar::zero::<T>() {
             return <T as FloatElement>::from_f64(1e10);
         }
         let (x_min, x_max, y_min, y_max) = self.grid.bounds;
@@ -188,7 +188,7 @@ impl<T: CfdScalar + Copy + std::fmt::LowerExp + FloatElement> SimplecPimpleSolve
                 let r2 = self.residual_history[n - 1];
 
                 let denominator = r2 - r1 * <T as FloatElement>::from_f64(2.0) + r0;
-                if NumericElement::abs(denominator) > T::default_epsilon() {
+                if NumericElement::abs(denominator) > T::EPSILON {
                     let numerator = (r1 - r0) * (r1 - r0);
                     let r_accelerated = r0 - numerator / denominator;
 

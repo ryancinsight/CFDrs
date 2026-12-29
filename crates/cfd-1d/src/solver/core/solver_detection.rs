@@ -16,7 +16,7 @@ use cfd_core::physics::fluid::FluidTrait;
 impl<T: CfdScalar, F: FluidTrait<T> + Clone> NetworkSolver<T, F> {
     /// Detect whether the network has only linear (flow-independent) resistances.
     pub(super) fn is_linear_static_network(network: &Network<T, F>) -> bool {
-        let eps = T::default_epsilon();
+        let eps = T::EPSILON;
         let all_edges_linear = network
             .graph
             .edge_weights()

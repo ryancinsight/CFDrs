@@ -184,23 +184,23 @@ impl<T: CfdScalar + Copy + FloatElement> ConvergenceChecker<T> {
         // 1. Solution change convergence
         let change = l2_delta_norm(current, previous);
         let solution_norm = l2_norm(current);
-        let relative_change = if solution_norm > T::default_epsilon() {
+        let relative_change = if solution_norm > T::EPSILON {
             change / solution_norm
         } else {
             change
         };
 
         // 2. Residual convergence
-        let relative_residual = if rhs_norm > T::default_epsilon() {
+        let relative_residual = if rhs_norm > T::EPSILON {
             residual_norm / rhs_norm
         } else {
             residual_norm
         };
         let stagnation_floor = self.tolerance * <T as FloatElement>::from_f64(100.0);
-        let rhs_effectively_zero = rhs_norm <= self.tolerance.max(T::default_epsilon());
+        let rhs_effectively_zero = rhs_norm <= self.tolerance.max(T::EPSILON);
         let residual_converged = relative_residual < self.tolerance
             || (rhs_effectively_zero && residual_norm < self.tolerance)
-            || (relative_change <= T::default_epsilon() && relative_residual < stagnation_floor);
+            || (relative_change <= T::EPSILON && relative_residual < stagnation_floor);
 
         // Converged if the fixed-point iterate is stable and the linear residual
         // is small in either relative or absolute terms.

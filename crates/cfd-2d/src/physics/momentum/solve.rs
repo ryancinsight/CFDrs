@@ -64,7 +64,7 @@ impl<T: CfdScalar + Copy + FloatElement> MomentumSolver<T> {
             let mut nonzero_count = 0;
             for j in 0..self.grid.ny {
                 for i in 0..self.grid.nx {
-                    if NumericElement::abs(coeffs.ap.at(i, j)) > T::default_epsilon() {
+                    if NumericElement::abs(coeffs.ap.at(i, j)) > T::EPSILON {
                         nonzero_count += 1;
                     }
                 }

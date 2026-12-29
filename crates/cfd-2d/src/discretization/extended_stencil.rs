@@ -82,10 +82,10 @@ impl<T: CfdScalar + Copy + FloatElement> ExtendedStencilScheme<T> for MusclSchem
         };
 
         if velocity > scalar::zero() {
-            let r = grad_left / (grad_right + T::default_epsilon());
+            let r = grad_left / (grad_right + T::EPSILON);
             values[2] + half * limiter(r) * grad_right
         } else {
-            let r = grad_right / (grad_left + T::default_epsilon());
+            let r = grad_right / (grad_left + T::EPSILON);
             values[2] - half * limiter(r) * grad_left
         }
     }

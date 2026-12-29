@@ -109,7 +109,7 @@ where
                 get_dirichlet_value(b2, component),
             ) {
                 let diff = scalar::abs(v1 - v2);
-                let epsilon = T::default_epsilon() * <T as FloatElement>::from_f64(100.0);
+                let epsilon = T::EPSILON * <T as FloatElement>::from_f64(100.0);
                 if diff > epsilon {
                     tracing::debug!(
                         corner = %format!("{b1_name}-{b2_name}"),
