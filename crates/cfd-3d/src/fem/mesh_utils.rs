@@ -234,14 +234,14 @@ pub fn extract_vertex_indices_cached<
             }
 
             // Fallback: geometric search among mid_edges
-            let p_i = mesh
+            let p_i = *mesh
                 .vertices
                 .position(cfd_mesh::domain::core::index::VertexId::from_usize(v_i))
-                .coords;
-            let p_j = mesh
+                .coords();
+            let p_j = *mesh
                 .vertices
                 .position(cfd_mesh::domain::core::index::VertexId::from_usize(v_j))
-                .coords;
+                .coords();
             let target = (p_i + p_j) * <T as FloatElement>::from_f64(0.5);
 
             let mut best_node = None;
@@ -250,10 +250,10 @@ pub fn extract_vertex_indices_cached<
                 if used_mid_edges.contains(&m_idx) {
                     continue;
                 }
-                let dist = (mesh
+                let dist = (*mesh
                     .vertices
                     .position(cfd_mesh::domain::core::index::VertexId::from_usize(m_idx))
-                    .coords
+                    .coords()
                     - target)
                     .norm();
                 if dist < min_dist {
@@ -329,22 +329,22 @@ fn order_tet_corners<T: cfd_mesh::domain::core::Scalar + RealField + Copy + Floa
         let v2 = corners[perm[2]];
         let v3 = corners[perm[3]];
 
-        let p0 = mesh
+        let p0 = *mesh
             .vertices
             .position(cfd_mesh::domain::core::index::VertexId::from_usize(v0))
-            .coords;
-        let p1 = mesh
+            .coords();
+        let p1 = *mesh
             .vertices
             .position(cfd_mesh::domain::core::index::VertexId::from_usize(v1))
-            .coords;
-        let p2 = mesh
+            .coords();
+        let p2 = *mesh
             .vertices
             .position(cfd_mesh::domain::core::index::VertexId::from_usize(v2))
-            .coords;
-        let p3 = mesh
+            .coords();
+        let p3 = *mesh
             .vertices
             .position(cfd_mesh::domain::core::index::VertexId::from_usize(v3))
-            .coords;
+            .coords();
 
         let det = (p1 - p0).cross(p2 - p0).dot(p3 - p0);
         if det > scalar::zero::<T>() {
@@ -386,7 +386,7 @@ pub(crate) fn compute_mesh_scale<
         <T as NumericElement>::MIN_VALUE,
     );
     for v in mesh.vertices.iter() {
-        let p = v.1.position.coords;
+        let p = *v.1.position.coords();
         min.x = <T as NumericElement>::min_scalar(min.x, p.x);
         min.y = <T as NumericElement>::min_scalar(min.y, p.y);
         min.z = <T as NumericElement>::min_scalar(min.z, p.z);
@@ -411,8 +411,8 @@ where
 {
     use cfd_mesh::domain::core::index::VertexId;
 
-    let p_i = mesh.vertices.position(VertexId::from_usize(v_i)).coords;
-    let p_j = mesh.vertices.position(VertexId::from_usize(v_j)).coords;
+    let p_i = *mesh.vertices.position(VertexId::from_usize(v_i)).coords();
+    let p_j = *mesh.vertices.position(VertexId::from_usize(v_j)).coords();
     let target = (p_i + p_j) * <T as FloatElement>::from_f64(0.5);
 
     let search = |skip_used: bool| -> Option<usize> {
@@ -424,7 +424,7 @@ where
                 continue;
             }
 
-            let pm = mesh.vertices.position(VertexId::from_usize(m_idx)).coords;
+            let pm = *mesh.vertices.position(VertexId::from_usize(m_idx)).coords();
             let dist_sq = (pm - target).norm_squared();
             if dist_sq < min_dist_sq {
                 min_dist_sq = dist_sq;

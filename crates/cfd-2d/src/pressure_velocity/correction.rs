@@ -43,8 +43,9 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
     /// Dispatch a linear solve to the configured solver backend
     pub(super) fn dispatch_solve(
         &self,
+        scratch: &mut krylov::SolverCache<T>,
         amg_cache: &mut Option<AlgebraicMultigrid<T>>,
-        amg_matrix_values: &mut Option<Vec<T>>,
+        coefficients_changed: bool,
         matrix: &leto_ops::CsrMatrix<T>,
         rhs: &Array1<T>,
         solution: &mut Array1<T>,
@@ -55,10 +56,6 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
         // Re-computing algebraic multigrid transfer operators (R, P) takes O(N) but with a large constant.
         // For pressure Poisson equations on fixed grid topologies, the non-zero pattern remains invariant
         // while coefficients change slowly. We exactly recompute A_c = R A_f P without graph re-coarsening.
-        let matrix_values_unchanged = amg_cache.is_some()
-            && amg_matrix_values
-                .as_deref()
-                .is_some_and(|cached| cached == matrix.values());
         let amg_setup_allowed = matrix.nrows() < AMG_SETUP_MATRIX_SIZE_LIMIT;
         if !amg_setup_allowed {
             tracing::debug!(
@@ -67,26 +64,18 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
                 "Using the configured iterative solver without AMG because setup exceeds the runtime budget"
             );
         }
-        if amg_setup_allowed && !matrix_values_unchanged {
-            if amg_cache.is_none() {
-                let config = athena_leto::AMGConfig::default();
-                // Initialize the AMG preconditioner and cache it.
-                if let Ok(amg) = AlgebraicMultigrid::new(matrix, config) {
-                    *amg_cache = Some(amg);
+        if amg_setup_allowed {
+            if let Some(amg) = amg_cache {
+                // Never retain a partly updated hierarchy after a failed refresh.
+                if coefficients_changed && let Err(error) = amg.recompute(matrix) {
+                    *amg_cache = None;
+                    return Err(cfd_core::error::Error::Solver(format!(
+                        "AMG recompute failed: {error}"
+                    )));
                 }
             } else {
-                // Hot-path optimization: A_c = R A_f P. Recalculate coarse
-                // matrices only when the fine-grid coefficients changed.
-                amg_cache
-                    .as_mut()
-                    .expect("invariant: non-empty AMG cache checked above")
-                    .recompute(matrix)
-                    .map_err(|error| {
-                        cfd_core::error::Error::Solver(format!("AMG recompute failed: {error}"))
-                    })?;
-            }
-            if amg_cache.is_some() {
-                *amg_matrix_values = Some(matrix.values().to_vec());
+                *amg_cache =
+                    AlgebraicMultigrid::new(matrix, athena_leto::AMGConfig::default()).ok();
             }
         }
 
@@ -97,47 +86,26 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
         // solve-then-retry logic verbatim; the retry exists because an AMG
         // hierarchy built for a stale stencil can break the recurrence down,
         // and the unpreconditioned operator is still solvable.
-        let solve_with = |preconditioner: Option<&AlgebraicMultigrid<T>>,
-                          solution: &mut Array1<T>|
+        let method = match self.solver_type {
+            PressureLinearSolver::ConjugateGradient => krylov::SolverKind::ConjugateGradient,
+            PressureLinearSolver::BiCGSTAB => krylov::SolverKind::BiCgStab,
+            PressureLinearSolver::GMRES { restart_dim } => krylov::SolverKind::Gmres {
+                restart: restart_dim,
+            },
+        };
+        let mut solve_with = |preconditioner: Option<&AlgebraicMultigrid<T>>,
+                              solution: &mut Array1<T>|
          -> KrylovResult<T> {
-            match (self.solver_type, preconditioner) {
-                (PressureLinearSolver::ConjugateGradient, Some(amg)) => krylov::cg_preconditioned(
+            match preconditioner {
+                Some(amg) => scratch.solve_preconditioned(
+                    method,
                     matrix,
                     rhs,
                     amg,
                     solution,
                     &self.linear_solver_config,
                 ),
-                (PressureLinearSolver::ConjugateGradient, None) => {
-                    krylov::cg(matrix, rhs, solution, &self.linear_solver_config)
-                }
-                (PressureLinearSolver::BiCGSTAB, Some(amg)) => krylov::bicgstab_preconditioned(
-                    matrix,
-                    rhs,
-                    amg,
-                    solution,
-                    &self.linear_solver_config,
-                ),
-                (PressureLinearSolver::BiCGSTAB, None) => {
-                    krylov::bicgstab(matrix, rhs, solution, &self.linear_solver_config)
-                }
-                (PressureLinearSolver::GMRES { restart_dim }, Some(amg)) => {
-                    krylov::gmres_preconditioned(
-                        matrix,
-                        rhs,
-                        amg,
-                        solution,
-                        &self.linear_solver_config,
-                        restart_dim,
-                    )
-                }
-                (PressureLinearSolver::GMRES { restart_dim }, None) => krylov::gmres(
-                    matrix,
-                    rhs,
-                    solution,
-                    &self.linear_solver_config,
-                    restart_dim,
-                ),
+                None => scratch.solve(method, matrix, rhs, solution, &self.linear_solver_config),
             }
         };
 
@@ -213,16 +181,13 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
             false
         };
 
-        let has_dirichlet = is_dirichlet("west")
-            || is_dirichlet("east")
-            || is_dirichlet("south")
-            || is_dirichlet("north");
         let dirichlet_sides = [
             is_dirichlet("west"),
             is_dirichlet("east"),
             is_dirichlet("south"),
             is_dirichlet("north"),
         ];
+        let has_dirichlet = dirichlet_sides.contains(&true);
 
         let (system_size, reference_idx) = if has_dirichlet {
             (n, None)
@@ -262,7 +227,8 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
                 );
 
                 let mask = fields.mask.as_slice();
-                let matrix_cache_valid = cache.laplacian.is_some()
+                let matrix_cache_valid = !cache.face_stencil
+                    && cache.laplacian.is_some()
                     && cache
                         .face_matrix_mask
                         .as_deref()
@@ -342,7 +308,12 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
 
                     let matrix = builder.build_reuse()?;
                     cache.laplacian = Some(matrix);
-                    cache.face_matrix_mask = Some(mask.to_vec());
+                    // Rebuilt sparsity invalidates a hierarchy even if its values match.
+                    cache.amg_preconditioner = None;
+                    cache.face_stencil = false;
+                    let cached_mask = cache.face_matrix_mask.get_or_insert_with(Vec::new);
+                    cached_mask.clear();
+                    cached_mask.extend_from_slice(mask);
                     cache.face_matrix_dirichlet = Some(dirichlet_sides);
                 }
 
@@ -377,8 +348,9 @@ impl<T: CfdScalar + Copy + Debug + FloatElement + LetoScalar> PressureCorrection
                     .as_ref()
                     .expect("invariant: pressure matrix is cached after assembly");
                 self.dispatch_solve(
+                    &mut cache.krylov,
                     &mut cache.amg_preconditioner,
-                    &mut cache.amg_matrix_values,
+                    !matrix_cache_valid,
                     matrix,
                     rhs,
                     p_correction_vec,

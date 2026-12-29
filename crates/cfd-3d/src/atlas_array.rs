@@ -65,7 +65,11 @@ pub(crate) fn nufft_type1_3d(
             actual: values.len(),
         });
     }
-    Ok(apollo_nufft_type1_3d(positions, values, grid))
+    Ok(apollo_nufft_type1_3d(
+        apollo_nufft::position3_from_metres(positions),
+        values,
+        grid,
+    ))
 }
 
 pub(crate) fn nufft_type2_3d(
@@ -73,11 +77,15 @@ pub(crate) fn nufft_type2_3d(
     modes: &Array3<Complex64>,
     grid: UniformGrid3D,
 ) -> Result<Vec<Complex64>> {
-    if modes.shape() != [grid.nx, grid.ny, grid.nz] {
+    if modes.shape() != [grid.nx(), grid.ny(), grid.nz()] {
         return Err(Error::DimensionMismatch {
-            expected: grid.nx * grid.ny * grid.nz,
+            expected: grid.nx() * grid.ny() * grid.nz(),
             actual: modes.size(),
         });
     }
-    Ok(apollo_nufft_type2_3d(positions, modes, grid))
+    Ok(apollo_nufft_type2_3d(
+        apollo_nufft::position3_from_metres(positions),
+        modes,
+        grid,
+    ))
 }

@@ -31,8 +31,9 @@ use std::fmt::Debug;
 /// [`PressureCorrectionSolver`], gated by a single panic-safe
 /// [`melinoe::GuardedCell`].
 pub(super) struct PressureSolverCache<T: CfdScalar + Copy> {
+    pub(super) krylov: cfd_math::linear_solver::krylov::SolverCache<T>,
+    pub(super) face_stencil: bool,
     pub(super) amg_preconditioner: Option<AlgebraicMultigrid<T>>,
-    pub(super) amg_matrix_values: Option<Vec<T>>,
     pub(super) laplacian: Option<leto_ops::CsrMatrix<T>>,
     pub(super) rhs: Option<Array1<T>>,
     pub(super) solution: Option<Array1<T>>,
@@ -50,8 +51,9 @@ impl<T: CfdScalar + Copy> Default for PressureSolverCache<T> {
 impl<T: CfdScalar + Copy> PressureSolverCache<T> {
     pub(super) const fn new() -> Self {
         Self {
+            krylov: cfd_math::linear_solver::krylov::SolverCache::new(),
+            face_stencil: false,
             amg_preconditioner: None,
-            amg_matrix_values: None,
             laplacian: None,
             rhs: None,
             solution: None,

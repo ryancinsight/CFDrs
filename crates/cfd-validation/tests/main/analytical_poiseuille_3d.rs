@@ -75,8 +75,8 @@ fn test_3d_poiseuille_stokes_flow() {
         let vertex = mesh
             .vertices
             .get(cfd_mesh::domain::core::index::VertexId::from_usize(i));
-        let p = vertex.position.coords;
-        let x_proj = (p - p_inlet.coords).dot(axis_dir);
+        let p = *vertex.position.coords();
+        let x_proj = (p - *p_inlet.coords()).dot(axis_dir);
         min_boundary_proj = min_boundary_proj.min(x_proj);
         max_boundary_proj = max_boundary_proj.max(x_proj);
     }
@@ -86,9 +86,9 @@ fn test_3d_poiseuille_stokes_flow() {
         let vertex = mesh
             .vertices
             .get(cfd_mesh::domain::core::index::VertexId::from_usize(i));
-        let p = vertex.position.coords;
+        let p = *vertex.position.coords();
         // Vector from inlet to point
-        let dp = p - p_inlet.coords;
+        let dp = p - *p_inlet.coords();
         let x_proj = dp.dot(axis_dir);
         let radial_vec = dp - axis_dir * x_proj;
         let r_sq = radial_vec.norm_squared();
@@ -168,8 +168,8 @@ fn test_3d_poiseuille_stokes_flow() {
     let mut outlet_pressure_count = 0usize;
 
     for (i, (_, vertex)) in mesh.vertices.iter().enumerate() {
-        let p = vertex.position.coords;
-        let dp = p - p_inlet.coords;
+        let p = *vertex.position.coords();
+        let dp = p - *p_inlet.coords();
         let x_proj = dp.dot(axis_dir);
         let radial_vec = dp - axis_dir * x_proj;
         let r_sq = radial_vec.norm_squared();

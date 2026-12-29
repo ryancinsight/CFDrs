@@ -17,7 +17,7 @@ exclude = []
 resolver = "3"
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 authors = ["Ryan Clanton <ryan@clanton.dev>"]
 license = "MIT OR Apache-2.0"
@@ -33,10 +33,8 @@ categories = ["science", "simulation"]
 
 [workspace.dependencies]
 horae-civil-time = { version = "0.1.0", features = ["serde"] }
-# horae-time 0.4.0 is the published Instant/StepSize that links aequitas 0.5,
-# the single aequitas revision this workspace can resolve (harmonia-coupling
-# 0.1.5). The library name is `horae`.
-horae-time = { version = "0.4.0", default-features = false, features = ["std"] }
+# Shared with Harmonia. The library name is horae.
+horae-time = { version = "0.10.2", default-features = false, features = ["std"] }
 # Core dependencies
 thiserror = "1.0"
 hashbrown = "0.15"
@@ -45,12 +43,12 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 
 # Math and numerical
-aequitas = { version = "0.5.0", default-features = false, features = ["std"] }
-proteus = { package = "proteus-mat", version = "0.3.0" }
-hyperion = { package = "hyperion-transport", version = "0.3.0", default-features = false, features = ["std"] }
-tyche-core = "0.6.0"
-eunomia = { version = "0.12.4", default-features = false, features = ["std", "derive"] }
-iris = { package = "iris-viz", version = "0.1.4" }
+aequitas = { version = "0.14.4", default-features = false, features = ["std"] }
+proteus = { package = "proteus-mat", version = "0.8.3" }
+hyperion = { package = "hyperion-transport", version = "0.8.0", default-features = false, features = ["std"] }
+tyche-core = "0.8.1"
+eunomia = { version = "0.14.1", default-features = false, features = ["std", "derive"] }
+iris = { package = "iris-viz", version = "0.4.2" }
 bytemuck = "1.14"
 
 # Data structures
@@ -77,16 +75,17 @@ proptest = "1.4"
 criterion = "0.5"
 
 # Internal crates
-cfd-core = { version = "0.4.0", path = "crates/cfd-core", default-features = false }
-cfd-math = { version = "0.4.0", path = "crates/cfd-math" }
-cfd-io = { version = "0.4.0", path = "crates/cfd-io" }
-gaia-cartesian = "0.1.6"
-# Use the published sources shared by the RITK and Athena adapters.
-cfd-mesh = { version = "0.8.2", package = "gaia-mesh" }
-apollo-fft = { version = "0.31.0" }
-apollo-nufft = { version = "0.12.0" }
-leto = { version = "0.52.0", default-features = false, features = ["std"] }
-leto-ops = { version = "0.52.0", default-features = false, features = ["std"] }
+cfd-core = { version = "0.5.0", path = "crates/cfd-core", default-features = false }
+cfd-math = { version = "0.5.0", path = "crates/cfd-math" }
+cfd-io = { version = "0.5.0", path = "crates/cfd-io" }
+gaia-cartesian = "0.7.0"
+# The mesh and solver providers share Leto arrays and Aequitas quantities.
+cfd-mesh = { version = "0.16.1", package = "gaia-mesh" }
+apollo-fft = { version = "0.35.0" }
+apollo-nufft = { version = "0.16.0" }
+leto = { version = "0.58.0", default-features = false, features = ["std"] }
+# Athena Leto 0.10 borrows this exact CSR type across the solver boundary.
+leto-ops = { version = "0.63.0", default-features = false, features = ["std"] }
 # consus: pure-Rust scientific storage formats (HDF5 etc.). Consumed by cfd-io
 # behind the `hdf5` feature for real HDF5 output.
 consus-core = { version = "0.5.0", default-features = false }
@@ -94,38 +93,38 @@ consus-hdf5 = { version = "0.5.0" }
 consus-io = { version = "0.5.0" }
 # ritk: RITK imaging toolkit; owns the VTK data model and I/O. Consumed by
 # cfd-io behind the `vtk` feature for VTK creation.
-ritk-vtk = { version = "0.5.0" }
+ritk-vtk = { version = "0.8.0" }
 # hermes: SIMD abstraction workspace. Provides generic runtime-dispatched
 # SIMD operations (dot, elementwise, reductions) over f32/f64/i32.
-hermes-simd = { version = "0.10.0" }
+hermes-simd = { version = "0.13.0" }
 # moirai: unified concurrency runtime replacing tokio + rayon. Moirai's parallel,
 # Mnemosyne, and Melinoe surfaces are enabled for the CFDrs workspace.
-moirai = { version = "0.12.0", package = "moirai-runtime", default-features = false, features = ["parallel", "mnemosyne-memory", "melinoe"] }
+moirai = { version = "0.12.1", package = "moirai-runtime", default-features = false, features = ["parallel", "mnemosyne-memory", "melinoe"] }
 # themis: typed NUMA/topology placement law (consumed by the compute layer for
 # first-touch buffer locality; the melinoe feature enables branded placement).
-themis = { version = "0.11.5", package = "themis-topology" }
+themis = { version = "0.11.6", package = "themis-topology" }
 # melinoe: branded capability evidence (ZST tokens/permits) for compute seams.
 melinoe = { version = "0.10.0", default-features = false }
 # hephaestus-wgpu: Atlas GPU provider used for device acquisition and the
 # ongoing replacement of CFDrs-owned raw WGPU kernels.
-hephaestus-wgpu = { version = "0.32.0" }
+hephaestus-wgpu = { version = "0.51.0" }
 # athena: backend-neutral Krylov solver suite (athena-core = contracts,
 # athena-leto = Leto CPU backend). Used by cfd-math/linear_solver/krylov.rs.
-athena-core = { version = "0.4.0" }
-athena-leto = { version = "0.5.0" }
+athena-core = { version = "0.9.0" }
+athena-leto = { version = "0.10.2" }
 # harmonia: provider-owned transactional relaxation policies used by the
 # coupled resistance iteration in cfd-2d.
-harmonia = { package = "harmonia-coupling", version = "0.1.5", default-features = false, features = ["std"] }
+harmonia = { package = "harmonia-coupling", version = "0.4.0", default-features = false, features = ["std"] }
 # coeus: Atlas tensor/autodiff/NN/optimizer stack. coeus-optim's least-squares
 # (Levenberg-Marquardt) solver calibrates turbulence model constants against
 # DNS reference profiles in cfd-2d/physics/turbulence/constants_validation.
-coeus-optim = { version = "0.14.0" }
-cfd-schematics = { version = "0.4.0", path = "crates/cfd-schematics" }
-cfd-schematic-mesh = { version = "0.4.0", path = "crates/cfd-schematic-mesh" }
-cfd-1d = { version = "0.4.0", path = "crates/cfd-1d" }
-cfd-2d = { version = "0.4.0", path = "crates/cfd-2d" }
-cfd-3d = { version = "0.4.0", path = "crates/cfd-3d" }
-cfd-validation = { version = "0.4.0", path = "crates/cfd-validation" }
+coeus-optim = { version = "0.43.0" }
+cfd-schematics = { version = "0.5.0", path = "crates/cfd-schematics" }
+cfd-schematic-mesh = { version = "0.5.0", path = "crates/cfd-schematic-mesh" }
+cfd-1d = { version = "0.5.0", path = "crates/cfd-1d" }
+cfd-2d = { version = "0.5.0", path = "crates/cfd-2d" }
+cfd-3d = { version = "0.5.0", path = "crates/cfd-3d" }
+cfd-validation = { version = "0.5.0", path = "crates/cfd-validation" }
 
 [workspace.lints.rust]
 # Floor: warn. Per-crate `#![deny(missing_docs)]` is the strict escalation
