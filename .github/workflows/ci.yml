@@ -184,6 +184,10 @@ jobs:
         # compile is needed ahead of the split (see the job-group comment).
         run: cargo nextest run --workspace --no-fail-fast --locked --partition count:${{ matrix.shard }}/3
 
+      - name: Round-trip Gaia coordinates and connectivity through the optional VTK API
+        if: ${{ matrix.shard == 2 }}
+        run: cargo test --locked -p cfd-io --features vtk --lib
+
       - name: Measure CPU allocations and require software Vulkan parity
         if: ${{ matrix.shard == 1 }}
         run: |

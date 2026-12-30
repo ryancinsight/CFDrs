@@ -12,7 +12,7 @@ SHARED = {
     "aequitas": "0.14", "athena-core": "0.9", "athena-leto": "0.10",
     "hephaestus-core": "0.53", "hephaestus-wgpu": "0.51",
     "harmonia-coupling": "0.4", "horae-time": "0.10",
-    "gaia-mesh": "0.16", "gaia-cartesian": "0.7",
+    "gaia-mesh": "0.17", "gaia-cartesian": "0.7",
     "apollo-fft": "0.35", "apollo-leto-interop": "0.25",
     "apollo-nufft": "0.16", "hermes-simd": "0.13",
 }
@@ -65,8 +65,11 @@ def check(packages, numerical):
             if key not in numerical and key not in vtk:
                 raise ValueError(f"unexpected provider outside VTK: {key}")
 
-    for name in ("athena-core", "athena-leto", "harmonia-coupling", "horae-time",
-                 "hephaestus-core", "hephaestus-wgpu"):
+    # The optional VTK re-export shares the solver mesh and its Cartesian frame.
+    for name in (
+        "gaia-mesh", "gaia-cartesian", "athena-core", "athena-leto",
+        "harmonia-coupling", "horae-time", "hephaestus-core", "hephaestus-wgpu",
+    ):
         resolve(name)
     for parent, required in {
         "harmonia-coupling": {"athena-core", "eunomia", "horae-time", "aequitas"},
@@ -75,6 +78,8 @@ def check(packages, numerical):
         "apollo-nufft": {"apollo-fft", "leto", "aequitas"},
         "cfd-math": {"athena-leto", "leto", "leto-ops", "aequitas"},
         "cfd-core": {"hephaestus-wgpu", "gaia-mesh", "eunomia"},
+        "cfd-schematics": {"gaia-mesh", "aequitas"},
+        "ritk-vtk": {"gaia-mesh"},
         "cfd-3d": {"apollo-fft", "apollo-nufft"},
     }.items():
         refs = resolve(parent)["dependencies"]

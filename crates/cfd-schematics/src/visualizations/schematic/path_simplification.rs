@@ -22,78 +22,15 @@ pub(super) fn render_path_for_display(
 }
 
 fn simplify_polyline(path: &[Point2D], tolerance_mm: f64) -> Vec<Point2D> {
-    if path.len() <= 2 {
-        return path.to_vec();
-    }
-
-    let mut keep = vec![false; path.len()];
-    keep[0] = true;
-    keep[path.len() - 1] = true;
-    simplify_polyline_range(path, 0, path.len() - 1, tolerance_mm, &mut keep);
-
-    let simplified: Vec<Point2D> = path
-        .iter()
-        .zip(keep)
-        .filter_map(|(point, keep_point)| keep_point.then_some(*point))
-        .collect();
-
-    if simplified.len() < 2 {
-        vec![path[0], *path.last().expect("path has at least one point")]
-    } else {
-        simplified
-    }
-}
-
-fn simplify_polyline_range(
-    path: &[Point2D],
-    start_idx: usize,
-    end_idx: usize,
-    tolerance_mm: f64,
-    keep: &mut [bool],
-) {
-    if end_idx <= start_idx + 1 {
-        return;
-    }
-
-    let start = path[start_idx];
-    let end = path[end_idx];
-    let mut max_distance = 0.0;
-    let mut max_idx = None;
-
-    for (offset, point) in path[start_idx + 1..end_idx].iter().enumerate() {
-        let idx = start_idx + 1 + offset;
-        let distance = perpendicular_distance_to_segment(*point, start, end);
-        if distance > max_distance {
-            max_distance = distance;
-            max_idx = Some(idx);
-        }
-    }
-
-    if max_distance > tolerance_mm
-        && let Some(idx) = max_idx
-    {
-        keep[idx] = true;
-        simplify_polyline_range(path, start_idx, idx, tolerance_mm, keep);
-        simplify_polyline_range(path, idx, end_idx, tolerance_mm, keep);
-    }
-}
-
-fn perpendicular_distance_to_segment(point: Point2D, seg_start: Point2D, seg_end: Point2D) -> f64 {
-    let (x0, y0) = point;
-    let (x1, y1) = seg_start;
-    let (x2, y2) = seg_end;
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-
-    if dx.abs() < f64::EPSILON && dy.abs() < f64::EPSILON {
-        return ((x0 - x1).powi(2) + (y0 - y1).powi(2)).sqrt();
-    }
-
-    let t = (((x0 - x1) * dx) + ((y0 - y1) * dy)) / (dx * dx + dy * dy);
-    let t = t.clamp(0.0, 1.0);
-    let proj_x = x1 + t * dx;
-    let proj_y = y1 + t * dy;
-    ((x0 - proj_x).powi(2) + (y0 - proj_y).powi(2)).sqrt()
+    use cfd_mesh::domain::geometry::{
+        contour::{Length, Millimeter, Position},
+        polyline::simplify_polyline_by,
+    };
+    simplify_polyline_by(
+        path,
+        Length::from_unit::<Millimeter>(tolerance_mm),
+        |(x, y)| [x, y].map(Position::from_unit::<Millimeter>),
+    )
 }
 
 fn catmull_rom_resample(path: &[Point2D], samples_per_segment: usize) -> Vec<Point2D> {
@@ -137,4 +74,18 @@ fn catmull_rom_point(p0: Point2D, p1: Point2D, p2: Point2D, p3: Point2D, t: f64)
             + (2.0 * p0.1 - 5.0 * p1.1 + 4.0 * p2.1 - p3.1) * t2
             + (-p0.1 + 3.0 * p1.1 - 3.0 * p2.1 + p3.1) * t3);
     (x, y)
+}
+
+#[cfg(test)]
+mod contour_units {
+    use super::simplify_polyline;
+
+    #[test]
+    fn schematic_tolerance_is_in_mm_and_retains_exact_records() {
+        let p = [(0.1, 0.0), (1.0, 0.25), (2.3, 0.0)];
+        assert_eq!(simplify_polyline(&p, 0.2), p);
+        assert_eq!(simplify_polyline(&p, 0.3), [p[0], p[2]]);
+        let turn = [(0.0, 0.0), (3.0, 0.0), (2.0, 0.0)];
+        assert_eq!(simplify_polyline(&turn, 0.1), turn);
+    }
 }

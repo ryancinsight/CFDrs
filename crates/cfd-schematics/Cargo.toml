@@ -17,6 +17,7 @@ exclude = ["output/**"]
 default = []
 
 [dependencies]
+cfd-mesh.workspace = true
 aequitas = { workspace = true, features = ["serde"] }
 cfd-core.workspace = true
 iris.workspace = true
