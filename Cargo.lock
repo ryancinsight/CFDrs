@@ -254,7 +254,7 @@ dependencies = [
  "apollo-fft 0.35.0",
  "apollo-leto-interop 0.25.0",
  "eunomia 0.14.1",
- "gaia-cartesian 0.7.1",
+ "gaia-cartesian",
  "hermes-simd 0.13.0",
  "leto 0.58.0",
  "mnemosyne-memory 0.16.0",
@@ -300,7 +300,7 @@ dependencies = [
  "leto 0.58.0",
  "leto-ops 0.63.0",
  "tracing",
- "tyche-core 0.8.1",
+ "tyche-core",
 ]
 
 [[package]]
@@ -560,8 +560,8 @@ dependencies = [
  "coeus-optim 0.43.0",
  "criterion",
  "eunomia 0.14.1",
- "gaia-cartesian 0.7.1",
- "gaia-mesh 0.17.0",
+ "gaia-cartesian",
+ "gaia-mesh",
  "harmonia-coupling",
  "iris-viz 0.4.2",
  "leto 0.58.0",
@@ -574,7 +574,7 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tracing",
- "tyche-core 0.8.1",
+ "tyche-core",
 ]
 
 [[package]]
@@ -596,7 +596,7 @@ dependencies = [
  "cfd-validation",
  "criterion",
  "eunomia 0.14.1",
- "gaia-mesh 0.17.0",
+ "gaia-mesh",
  "leto 0.58.0",
  "leto-ops 0.63.0",
  "moirai-runtime",
@@ -616,8 +616,8 @@ dependencies = [
  "criterion",
  "eunomia 0.14.1",
  "futures",
- "gaia-cartesian 0.7.1",
- "gaia-mesh 0.17.0",
+ "gaia-cartesian",
+ "gaia-mesh",
  "hephaestus-wgpu",
  "horae-civil-time",
  "horae-time",
@@ -649,6 +649,7 @@ dependencies = [
  "consus-io",
  "csv",
  "eunomia 0.14.1",
+ "gaia-mesh",
  "horae-civil-time",
  "horae-time",
  "leto 0.58.0",
@@ -682,7 +683,7 @@ dependencies = [
  "serde",
  "thiserror 1.0.69",
  "tracing",
- "tyche-core 0.8.1",
+ "tyche-core",
 ]
 
 [[package]]
@@ -700,7 +701,7 @@ dependencies = [
  "cfd-schematics",
  "cfd-validation",
  "eunomia 0.14.1",
- "gaia-mesh 0.17.0",
+ "gaia-mesh",
  "horae-civil-time",
  "hyperion-transport",
  "moirai-runtime",
@@ -712,7 +713,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tracing",
  "tracing-subscriber",
- "tyche-core 0.8.1",
+ "tyche-core",
 ]
 
 [[package]]
@@ -726,7 +727,7 @@ dependencies = [
  "cfd-core",
  "cfd-validation",
  "eunomia 0.14.1",
- "gaia-mesh 0.17.0",
+ "gaia-mesh",
  "leto 0.58.0",
  "numpy",
  "pyo3",
@@ -742,7 +743,7 @@ dependencies = [
  "aequitas 0.14.4",
  "cfd-io",
  "cfd-schematics",
- "gaia-mesh 0.17.0",
+ "gaia-mesh",
  "hashbrown 0.15.5",
  "serde",
  "serde_json",
@@ -755,7 +756,7 @@ version = "0.5.0"
 dependencies = [
  "aequitas 0.14.4",
  "cfd-core",
- "gaia-mesh 0.17.0",
+ "gaia-mesh",
  "iris-viz 0.4.2",
  "petgraph",
  "plotters",
@@ -782,7 +783,7 @@ dependencies = [
  "cfd-schematics",
  "criterion",
  "eunomia 0.14.1",
- "gaia-mesh 0.17.0",
+ "gaia-mesh",
  "horae-civil-time",
  "horae-time",
  "leto 0.58.0",
@@ -929,7 +930,7 @@ dependencies = [
  "leto-ops 0.63.0",
  "smallvec",
  "thiserror 2.0.21",
- "tyche-core 0.8.1",
+ "tyche-core",
 ]
 
 [[package]]
@@ -1098,7 +1099,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da1610e0b68b71fff6f29d04477ef29faeea14ef0c79e97dfd3d9651948a93ab"
 dependencies = [
  "aequitas 0.14.4",
- "gaia-cartesian 0.7.1",
+ "gaia-cartesian",
  "moirai-runtime",
  "thiserror 2.0.21",
 ]
@@ -1153,7 +1154,6 @@ checksum = "456f9fa3aa759881ca9fa96f6baf4d48b92a11e496e9f949618577e31ecd4139"
 dependencies = [
  "byteorder",
  "consus-core",
- "flate2",
 ]
 
 [[package]]
@@ -1197,17 +1197,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e83f82aea3f097338f91e3b456af091b18c8be635866ca12e5de9a43be3458c"
 dependencies = [
  "consus-core",
-]
-
-[[package]]
-name = "consus-zip"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7ade12110ae8f9960b04fe9c9ab3c4b16773e5434f39cf4dace88d7c3aaac07"
-dependencies = [
- "consus-compression 0.5.0",
- "consus-core",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1593,16 +1582,6 @@ dependencies = [
 
 [[package]]
 name = "gaia-cartesian"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45fbfcf01645d7c96c168598607bab250b85d8b57708d868287957ddff263bb4"
-dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.13.18",
-]
-
-[[package]]
-name = "gaia-cartesian"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "481a5a65ccc447bff52aa8d1b6f10932fba7c756fb1b2c70df1b3602353aa630"
@@ -1613,40 +1592,14 @@ dependencies = [
 
 [[package]]
 name = "gaia-mesh"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f719321d64ecc50f6b789480f190174f61babb1dc6fff85536c4a649af77067"
-dependencies = [
- "aequitas 0.14.4",
- "consus-zip 0.5.0",
- "eunomia 0.13.18",
- "gaia-cartesian 0.6.3",
- "geometry-predicates",
- "hashbrown 0.17.2",
- "iris-viz 0.4.2",
- "leto 0.56.2",
- "melinoe",
- "mnemosyne-memory 0.11.0",
- "moirai-runtime",
- "num-bigint",
- "rand 0.10.5",
- "serde",
- "serde_json",
- "slotmap",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "gaia-mesh"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "21ca9b6379666707291add3155d97a2e4df388a31ddc1a55a2bbf60619e3acef"
 dependencies = [
  "aequitas 0.14.4",
- "consus-zip 0.6.0",
+ "consus-zip",
  "eunomia 0.14.1",
- "gaia-cartesian 0.7.1",
+ "gaia-cartesian",
  "geometry-predicates",
  "hashbrown 0.17.2",
  "iris-viz 0.4.2",
@@ -1660,7 +1613,7 @@ dependencies = [
  "slotmap",
  "thiserror 2.0.21",
  "tracing",
- "tyche-core 0.8.1",
+ "tyche-core",
 ]
 
 [[package]]
@@ -1773,7 +1726,7 @@ dependencies = [
  "aequitas 0.14.4",
  "athena-core",
  "eunomia 0.14.1",
- "gaia-cartesian 0.7.1",
+ "gaia-cartesian",
  "horae-time",
 ]
 
@@ -2115,31 +2068,6 @@ dependencies = [
 
 [[package]]
 name = "leto"
-version = "0.56.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca1da55da8d95be0a94e4b2a504a76127dc9722f5e2d792eaa4440b3118dd984"
-dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.13.18",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "leto"
-version = "0.57.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d448daa1be2e2617dbe07b84f9e163d187bc4b8bb65c38d6f17c601c10322276"
-dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.13.18",
- "mnemosyne-memory 0.11.0",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "leto"
 version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b181fd01433c33cf01676654d2a3a36bac70f4527ceba1f1ca76004a4e694e2"
@@ -2164,20 +2092,6 @@ dependencies = [
  "moirai-runtime",
  "serde",
  "themis-topology",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "leto-ops"
-version = "0.62.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6293362fc7da39f3e4c556a4e0416999a209245460127c8ac7dcad17a3c96e06"
-dependencies = [
- "aequitas 0.14.4",
- "eunomia 0.13.18",
- "hermes-simd 0.12.0",
- "leto 0.57.2",
- "serde",
  "thiserror 2.0.21",
 ]
 
@@ -3724,9 +3638,9 @@ dependencies = [
 
 [[package]]
 name = "ritk-image"
-version = "0.10.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d86091e9a5a863de8d8888a40027034ed791e32fecc19da490b6eb9acffec3f"
+checksum = "db7c015f082fc23240e222f26517f6f197c213cd577aef0f25702019c63564ad"
 dependencies = [
  "anyhow",
  "coeus-autograd 0.17.0",
@@ -3735,8 +3649,8 @@ dependencies = [
  "coeus-ops 0.17.0",
  "coeus-optim 0.17.0",
  "coeus-tensor 0.16.1",
- "eunomia 0.13.18",
- "gaia-cartesian 0.6.3",
+ "eunomia 0.14.1",
+ "gaia-cartesian",
  "rand 0.9.5",
  "ritk-spatial",
  "ritk-wgpu-compat",
@@ -3744,28 +3658,28 @@ dependencies = [
 
 [[package]]
 name = "ritk-spatial"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f16b59156a750caf71f208c0d0522b03ce778dc84a3b51fb93a734e925bf588"
+checksum = "9010191f74d26e96da150d60368ee6301c8eca1ad0853fa41aace598a69ad77d"
 dependencies = [
  "aequitas 0.12.0",
- "eunomia 0.13.18",
- "gaia-cartesian 0.6.3",
+ "eunomia 0.14.1",
+ "gaia-cartesian",
  "leto 0.55.2",
- "leto 0.57.2",
+ "leto 0.58.0",
  "leto-ops 0.56.1",
- "leto-ops 0.62.2",
+ "leto-ops 0.63.0",
  "moirai-parallel 0.14.0",
  "serde",
  "thiserror 2.0.21",
- "tyche-core 0.7.18",
+ "tyche-core",
 ]
 
 [[package]]
 name = "ritk-vtk"
-version = "0.9.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe152a3f9ec86f902c3323328582638972d1f4d722bdf40f000bc0b72643d66d"
+checksum = "730a10c284dd8abaa673a76cef0cd40460f9584ffcbcdd2dc308cb4e2f1e0016"
 dependencies = [
  "anyhow",
  "base64",
@@ -3773,7 +3687,7 @@ dependencies = [
  "consus-core",
  "consus-io",
  "flate2",
- "gaia-mesh 0.14.2",
+ "gaia-mesh",
  "iris-viz 0.3.0",
  "quick-xml",
  "ritk-image",
@@ -4340,15 +4254,6 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
-name = "tyche-core"
-version = "0.7.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30e9bfce28038d941192cc847c240fa6aa13f95b6e4834d0ab4ed42123819f48"
-dependencies = [
- "eunomia 0.13.18",
-]
 
 [[package]]
 name = "tyche-core"

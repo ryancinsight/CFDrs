@@ -93,7 +93,7 @@ consus-hdf5 = { version = "0.5.0" }
 consus-io = { version = "0.5.0" }
 # ritk: RITK imaging toolkit; owns the VTK data model and I/O. Consumed by
 # cfd-io behind the `vtk` feature for VTK creation.
-ritk-vtk = { version = "0.9.0" }
+ritk-vtk = { version = "0.11.0" }
 # hermes: SIMD abstraction workspace. Provides generic runtime-dispatched
 # SIMD operations (dot, elementwise, reductions) over f32/f64/i32.
 hermes-simd = { version = "0.13.0" }

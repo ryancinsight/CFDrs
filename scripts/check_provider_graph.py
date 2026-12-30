@@ -65,8 +65,11 @@ def check(packages, numerical):
             if key not in numerical and key not in vtk:
                 raise ValueError(f"unexpected provider outside VTK: {key}")
 
-    for name in ("athena-core", "athena-leto", "harmonia-coupling", "horae-time",
-                 "hephaestus-core", "hephaestus-wgpu"):
+    # The optional VTK re-export shares the solver mesh and its Cartesian frame.
+    for name in (
+        "gaia-mesh", "gaia-cartesian", "athena-core", "athena-leto",
+        "harmonia-coupling", "horae-time", "hephaestus-core", "hephaestus-wgpu",
+    ):
         resolve(name)
     for parent, required in {
         "harmonia-coupling": {"athena-core", "eunomia", "horae-time", "aequitas"},
@@ -76,6 +79,7 @@ def check(packages, numerical):
         "cfd-math": {"athena-leto", "leto", "leto-ops", "aequitas"},
         "cfd-core": {"hephaestus-wgpu", "gaia-mesh", "eunomia"},
         "cfd-schematics": {"gaia-mesh", "aequitas"},
+        "ritk-vtk": {"gaia-mesh"},
         "cfd-3d": {"apollo-fft", "apollo-nufft"},
     }.items():
         refs = resolve(parent)["dependencies"]

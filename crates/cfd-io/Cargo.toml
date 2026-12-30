@@ -40,6 +40,7 @@ hdf5 = ["dep:consus-core", "dep:consus-hdf5"]
 vtk = ["dep:ritk-vtk"]
 
 [dev-dependencies]
+cfd-mesh.workspace = true
 tempfile = "3.8"
 proptest.workspace = true
 # Memory-backed reader used to validate written HDF5 images in round-trip tests.
