@@ -74,14 +74,6 @@ fn assert_residual_below(a: &CsrMatrix<f64>, x: &Array1<f64>, b: &Array1<f64>, t
     );
 }
 
-fn assert_close(actual: f64, expected: f64, threshold: f64) {
-    let error = (actual - expected).abs();
-    assert!(
-        error <= threshold,
-        "expected {expected}, actual {actual}, error {error} exceeded {threshold}"
-    );
-}
-
 fn basic_preconditioner_matrix(matrix: &CsrMatrix<f64>) -> CsrMatrix<f64> {
     matrix.clone()
 }
@@ -198,7 +190,7 @@ fn test_preconditioner_integration() {
         .expect("preconditioner application succeeds");
 
     for idx in 0..z.shape()[0] {
-        assert_close(z[idx], 2.0 / (10.0 + idx as f64), 1e-12);
+        eunomia::assert_close!(z[idx], 2.0 / (10.0 + idx as f64), eunomia::Tol::abs(1e-12));
     }
 
     // Test BiCGSTAB with Jacobi in system

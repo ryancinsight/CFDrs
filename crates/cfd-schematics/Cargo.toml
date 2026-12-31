@@ -80,3 +80,4 @@ workspace = true
 
 [dev-dependencies]
 cfd-core = { workspace = true, features = ["test-util"] }
+eunomia.workspace = true
