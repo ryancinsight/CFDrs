@@ -266,14 +266,20 @@ impl NufftCouplingBenchmark3D {
         length_scale: f64,
     ) -> VelocityField<f64> {
         let grid = coupler.grid();
-        let mut components = Vec::with_capacity(grid.nx * grid.ny * grid.nz);
+        let spacing = grid.spacing();
+        let (dx, dy, dz) = (
+            *spacing.x.as_base(),
+            *spacing.y.as_base(),
+            *spacing.z.as_base(),
+        );
+        let mut components = Vec::with_capacity(grid.nx() * grid.ny() * grid.nz());
 
-        for k in 0..grid.nz {
-            let z = k as f64 * grid.dz;
-            for j in 0..grid.ny {
-                let y = j as f64 * grid.dy;
-                for i in 0..grid.nx {
-                    let x = i as f64 * grid.dx;
+        for k in 0..grid.nz() {
+            let z = k as f64 * dz;
+            for j in 0..grid.ny() {
+                let y = j as f64 * dy;
+                for i in 0..grid.nx() {
+                    let x = i as f64 * dx;
                     let velocity = Self::analytic_velocity(&Vector3::new(x, y, z), length_scale);
                     components.push(leto::geometry::Vector3::new(
                         velocity.x, velocity.y, velocity.z,
@@ -284,7 +290,7 @@ impl NufftCouplingBenchmark3D {
 
         VelocityField {
             components,
-            dimensions: (grid.nx, grid.ny, grid.nz),
+            dimensions: (grid.nx(), grid.ny(), grid.nz()),
         }
     }
 

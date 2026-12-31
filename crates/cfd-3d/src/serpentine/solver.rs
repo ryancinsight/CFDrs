@@ -364,7 +364,10 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Serpen
         let mut local_verts = Vec::with_capacity(idxs.len());
         for &idx in &idxs {
             local_verts.push(vector3_from_indexed(
-                &mesh.vertices.get(VertexId::from_usize(idx)).position.coords,
+                mesh.vertices
+                    .get(VertexId::from_usize(idx))
+                    .position
+                    .coords(),
             ));
         }
 
