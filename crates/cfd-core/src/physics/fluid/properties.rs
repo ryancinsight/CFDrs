@@ -49,7 +49,9 @@ impl<T: RealField + NumericElement + Copy> FluidProperties<T> {
         if self.density.into_base() <= <T as NumericElement>::ZERO {
             return Err(Error::InvalidInput("Density must be positive".to_string()));
         }
-        Ok(self.dynamic_viscosity / self.density)
+        Ok(KinematicViscosity::from_base(
+            (self.dynamic_viscosity / self.density).into_base(),
+        ))
     }
 
     /// Calculate Prandtl number from base properties
