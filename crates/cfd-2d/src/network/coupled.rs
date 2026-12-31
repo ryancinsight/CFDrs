@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use aequitas::systems::si::dimensions;
 use aequitas::systems::si::quantities::{
     HydraulicResistance, Pressure, QuadraticHydraulicResistance, VolumetricFlowRate,
 };
@@ -66,7 +67,8 @@ where
     T: CfdScalar + Copy + FloatElement + eunomia::RealField,
 {
     anderson: AndersonAccelerator<T>,
-    relaxation: AitkenRelaxation<T>,
+    relaxation:
+        AitkenRelaxation<T, dimensions::HydraulicResistance, dimensions::HydraulicResistance>,
 }
 
 impl<T> CoupledResistanceMixer<T>
@@ -74,10 +76,14 @@ where
     T: CfdScalar + Copy + FloatElement + eunomia::RealField + std::fmt::Debug,
 {
     fn new(history_depth: usize) -> CfdResult<Self> {
+        let drop_tolerance = HydraulicResistance::from_base(<T as FloatElement>::from_f64(
+            COUPLING_AITKEN_DROP_TOLERANCE,
+        ));
         let relaxation = AitkenRelaxation::new(
             <T as FloatElement>::from_f64(COUPLING_AITKEN_RELAXATION_MIN),
             <T as FloatElement>::from_f64(COUPLING_AITKEN_RELAXATION_MAX),
-            <T as FloatElement>::from_f64(COUPLING_AITKEN_DROP_TOLERANCE),
+            drop_tolerance,
+            drop_tolerance,
         )
         .map_err(|error| {
             Error::InvalidInput(format!(

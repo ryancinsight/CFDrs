@@ -456,11 +456,20 @@ fn sweep_channel(
 }
 
 fn profile_radius_mm(profile: &cfd_mesh::application::channel::profile::ChannelProfile) -> Real {
+    use aequitas::systems::si::units::Millimeter;
     use cfd_mesh::application::channel::profile::ChannelProfile;
     match profile {
-        ChannelProfile::Circular { radius, .. } => *radius,
-        ChannelProfile::Rectangular { width, height } => 0.5 * width.min(*height),
-        ChannelProfile::RoundedRectangular { width, height, .. } => 0.5 * width.min(*height),
+        ChannelProfile::Circular { radius, .. } => radius.in_unit::<Millimeter>(),
+        ChannelProfile::Rectangular { width, height } => {
+            0.5 * width
+                .in_unit::<Millimeter>()
+                .min(height.in_unit::<Millimeter>())
+        }
+        ChannelProfile::RoundedRectangular { width, height, .. } => {
+            0.5 * width
+                .in_unit::<Millimeter>()
+                .min(height.in_unit::<Millimeter>())
+        }
     }
 }
 
@@ -484,6 +493,7 @@ fn circularized_profile(
     profile: &cfd_mesh::application::channel::profile::ChannelProfile,
     segments: usize,
 ) -> cfd_mesh::application::channel::profile::ChannelProfile {
+    use aequitas::systems::si::quantities::Length;
     use cfd_mesh::application::channel::profile::ChannelProfile;
     use std::f64::consts::PI;
 
@@ -493,13 +503,15 @@ fn circularized_profile(
             segments,
         },
         ChannelProfile::Rectangular { width, height } => {
-            let d_h = if *width > 0.0 && *height > 0.0 {
-                2.0 * *width * *height / (*width + *height)
+            let w = width.into_base();
+            let h = height.into_base();
+            let d_h = if w > 0.0 && h > 0.0 {
+                2.0 * w * h / (w + h)
             } else {
-                width.min(*height).max(0.0)
+                w.min(h).max(0.0)
             };
             ChannelProfile::Circular {
-                radius: 0.5 * d_h,
+                radius: Length::from_base(0.5 * d_h),
                 segments,
             }
         }
@@ -509,14 +521,17 @@ fn circularized_profile(
             corner_radius,
             ..
         } => {
-            let area = (*width * *height - (4.0 - PI) * *corner_radius * *corner_radius).max(0.0);
+            let w = width.into_base();
+            let h = height.into_base();
+            let r = corner_radius.into_base();
+            let area = (w * h - (4.0 - PI) * r * r).max(0.0);
             let d_eq = if area > 0.0 {
                 2.0 * (area / PI).sqrt()
             } else {
-                width.min(*height).max(0.0)
+                w.min(h).max(0.0)
             };
             ChannelProfile::Circular {
-                radius: 0.5 * d_eq,
+                radius: Length::from_base(0.5 * d_eq),
                 segments,
             }
         }

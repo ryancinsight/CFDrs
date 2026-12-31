@@ -139,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let count = endpoint_positions
             .iter()
             .flat_map(|(a, b)| [a, b])
-            .filter(|q| (q.coords - pt.coords).norm() < tol)
+            .filter(|q| (*q.coords() - *pt.coords()).norm() < tol)
             .count();
         count > 1
     };

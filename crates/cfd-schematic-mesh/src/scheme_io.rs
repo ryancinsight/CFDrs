@@ -11,6 +11,8 @@
 
 use std::io::Read;
 
+use aequitas::systems::si::quantities::Length;
+use aequitas::systems::si::units::Millimeter;
 use cfd_mesh::application::channel::path::ChannelPath;
 use cfd_mesh::application::channel::profile::ChannelProfile;
 use cfd_mesh::domain::core::error::{MeshError, MeshResult};
@@ -173,7 +175,7 @@ fn parse_channels(value: &serde_json::Value) -> MeshResult<Vec<ChannelDef>> {
                 message: format!("invalid schematic channel path: {error}"),
             })?,
             profile: ChannelProfile::Circular {
-                radius: diameter / 2.0,
+                radius: Length::from_unit::<Millimeter>(diameter / 2.0),
                 segments,
             },
             width_scales: None,
@@ -277,22 +279,23 @@ pub fn from_blueprint(
             }
             width_scales = Some(scales);
 
-            let h = match ch.cross_section {
-                cfd_schematics::domain::model::CrossSectionSpec::Rectangular {
-                    height_m, ..
-                } => (height_m.into_base() * 1000.0) as Real,
-                cfd_schematics::domain::model::CrossSectionSpec::Circular { .. } => inlet_w,
-            };
-
             ChannelProfile::Rectangular {
-                width: inlet_w,
-                height: h,
+                width: vg.inlet_width_m,
+                height: match ch.cross_section {
+                    cfd_schematics::domain::model::CrossSectionSpec::Rectangular {
+                        height_m,
+                        ..
+                    } => height_m,
+                    cfd_schematics::domain::model::CrossSectionSpec::Circular { .. } => {
+                        vg.inlet_width_m
+                    }
+                },
             }
         } else {
             match ch.cross_section {
                 cfd_schematics::domain::model::CrossSectionSpec::Circular { diameter_m } => {
                     ChannelProfile::Circular {
-                        radius: (diameter_m.into_base() as Real * 1000.0) / 2.0,
+                        radius: Length::from_base(diameter_m.into_base() / 2.0),
                         segments: channel_segments,
                     }
                 }
@@ -300,8 +303,8 @@ pub fn from_blueprint(
                     width_m,
                     height_m,
                 } => ChannelProfile::Rectangular {
-                    width: width_m.into_base() as Real * 1000.0,
-                    height: height_m.into_base() as Real * 1000.0,
+                    width: width_m,
+                    height: height_m,
                 },
             }
         };

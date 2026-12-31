@@ -15,8 +15,8 @@ use cfd_mesh::domain::core::scalar::Vector3r;
 use cfd_mesh::domain::geometry::primitives::PrimitiveMesh;
 use cfd_mesh::domain::geometry::primitives::cube::Cube;
 use cfd_mesh::domain::geometry::tpms::{
-    FischerKochCY, Frd, Gyroid, Iwp, Lidinoid, Neovius, SchwarzD, SchwarzP, SplitP, TpmsBoxParams,
-    build_tpms_box, build_tpms_box_graded,
+    FischerKochCY, Frd, Gyroid, Iwp, Lidinoid, Neovius, SchwarzD, SchwarzP, SplitP, TpmsBounds,
+    TpmsBoxParams, build_tpms_box, build_tpms_box_graded,
 };
 use cfd_mesh::domain::mesh::IndexedMesh;
 use hashbrown::HashMap;
@@ -157,11 +157,11 @@ impl ShellMeshPipeline {
             use cfd_mesh::infrastructure::storage::vertex_pool::VertexPool;
 
             let profile = ChannelProfile::Circular {
-                radius: dia / 2.0,
+                radius: Length::from_unit::<Millimeter>(dia / 2.0),
                 segments: 32,
             };
-            let start_ext = cfd_mesh::domain::core::scalar::Point3r::from(p1_extended);
-            let end_ext = cfd_mesh::domain::core::scalar::Point3r::from(p2_extended);
+            let start_ext = cfd_mesh::domain::core::scalar::Point3r::from(p1_extended.into_array());
+            let end_ext = cfd_mesh::domain::core::scalar::Point3r::from(p2_extended.into_array());
             let path = ChannelPath::straight(start_ext, end_ext)
                 .expect("invariant: straight channel path is valid");
             let mut pool = VertexPool::default_millifluidic();
@@ -227,6 +227,18 @@ impl ShellMeshPipeline {
         bounds: &[f64; 6],
         fill: &cfd_schematics::geometry::types::TpmsFillSpec,
     ) -> MeshResult<IndexedMesh> {
+        let tpms_bounds = TpmsBounds {
+            min: [
+                Length::from_unit::<Millimeter>(bounds[0]),
+                Length::from_unit::<Millimeter>(bounds[1]),
+                Length::from_unit::<Millimeter>(bounds[2]),
+            ],
+            max: [
+                Length::from_unit::<Millimeter>(bounds[3]),
+                Length::from_unit::<Millimeter>(bounds[4]),
+                Length::from_unit::<Millimeter>(bounds[5]),
+            ],
+        };
         if let Some(ref grad) = fill.gradient {
             // Graded TPMS evaluation
             let grad_clone = grad.clone();
@@ -237,22 +249,29 @@ impl ShellMeshPipeline {
             let w = x1 - x0;
             let h = y1 - y0;
 
-            let period_fn = move |px: f64, py: f64, _pz: f64| {
+            let period_fn = move |[px, py, _pz]: [Length<f64>; 3]| {
                 // Map world coordinate (px, py) to normalised fractional (x_frac, y_frac)
-                let x_frac = ((px - x0) / w).clamp(0.0, 1.0);
-                let y_frac = ((py - y0) / h).clamp(0.0, 1.0);
-                grad_clone.period_at_mm(x_frac, y_frac)
+                let x_frac = ((px.in_unit::<Millimeter>() - x0) / w).clamp(0.0, 1.0);
+                let y_frac = ((py.in_unit::<Millimeter>() - y0) / h).clamp(0.0, 1.0);
+                Ok(Length::from_unit::<Millimeter>(
+                    grad_clone.period_at_mm(x_frac, y_frac),
+                ))
             };
 
-            let mesh =
-                build_tpms_box_graded(surface, *bounds, fill.resolution, fill.iso_value, period_fn)
-                    .map_err(|e| MeshError::Other(format!("TPMS grading error: {e:?}")))?;
+            let mesh = build_tpms_box_graded(
+                surface,
+                tpms_bounds,
+                fill.resolution,
+                fill.iso_value,
+                period_fn,
+            )
+            .map_err(|e| MeshError::Other(format!("TPMS grading error: {e:?}")))?;
             Ok(mesh)
         } else {
             // Uniform TPMS
             let params = TpmsBoxParams {
-                bounds: *bounds,
-                period: fill.period_mm(),
+                bounds: tpms_bounds,
+                period: Length::from_unit::<Millimeter>(fill.period_mm()),
                 resolution: fill.resolution,
                 iso_value: fill.iso_value,
             };

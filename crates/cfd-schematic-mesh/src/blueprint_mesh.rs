@@ -984,17 +984,17 @@ fn build_segment_mesh_with_policy(
     let radius_mm = cross_section_radius_mm(&seg.cross_section);
     let overlap_fraction = config.csg_overlap_fraction.into_base();
     let overlap = (len * overlap_fraction).min(radius_mm * 0.5);
-    let start_ext = Point3r::from(seg.start.coords - unit * overlap);
-    let end_ext = Point3r::from(seg.end.coords + unit * overlap);
+    let start_ext = Point3r::from((*seg.start.coords() - unit * overlap).into_array());
+    let end_ext = Point3r::from((*seg.end.coords() + unit * overlap).into_array());
 
     let profile = match seg.cross_section {
         CrossSectionSpec::Circular { diameter_m } => ChannelProfile::Circular {
-            radius: diameter_m.into_base() / 2.0 * 1000.0,
+            radius: Length::from_base(diameter_m.into_base() / 2.0),
             segments: config.circular_segments,
         },
         CrossSectionSpec::Rectangular { width_m, height_m } => ChannelProfile::Rectangular {
-            width: width_m.into_base() * 1000.0,
-            height: height_m.into_base() * 1000.0,
+            width: width_m,
+            height: height_m,
         },
     };
 
@@ -1075,12 +1075,12 @@ fn build_polyline_mesh_with_policy(
 
     let profile = match layout[0].cross_section {
         CrossSectionSpec::Circular { diameter_m } => ChannelProfile::Circular {
-            radius: diameter_m.into_base() / 2.0 * 1000.0,
+            radius: Length::from_base(diameter_m.into_base() / 2.0),
             segments: config.circular_segments,
         },
         CrossSectionSpec::Rectangular { width_m, height_m } => ChannelProfile::Rectangular {
-            width: width_m.into_base() * 1000.0,
-            height: height_m.into_base() * 1000.0,
+            width: width_m,
+            height: height_m,
         },
     };
 
