@@ -3,8 +3,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
-mod fixture;
 mod legacy;
 use legacy::{
     has_any_manifest_dep, legacy_source_reference_count, ATLAS_MANIFEST_DEPS, LEGACY_MANIFEST_DEPS,
@@ -271,8 +269,8 @@ fn normalized(path: &Path) -> String {
     reason = "test fixtures panic on setup/teardown failure"
 )]
 mod tests {
-    use super::fixture::temp_root;
     use super::*;
+    use crate::fixture::temp_root;
 
     #[test]
     fn audit_flags_approx_num_traits_rustfft_manifest_surface() {

@@ -81,17 +81,14 @@ links to runnable examples that exercise the described functionality.
 
 ## Figures
 
-The figures linked from the chapter tables of contents are
-deterministically generated SVG assets committed with the chapter
-text.  Each entry names the example that the figure mirrors;
-reproducibility is enforced by the `xtask prebook` manifest at
-`figures/MANIFEST.json`.
+The manifest at `figures/MANIFEST.json` records the byte count and full
+SHA-256 digest of each top-level figure. The book check verifies these
+files and their index links. It does not regenerate plots from examples.
 
-Run commands below mirror the `**Crate**:` / `**Run**:` headers on
-the linked example `.md` page.  All entries point to either
-`cfd-suite` (workspace root, run via `cargo run --example ...`) or
-`cfd-validation` (member crate, run via `cargo run -p cfd-validation
---example ...`).
+The historical `cfd-suite` references below identify source files in
+`examples/`. They are not runnable Cargo targets in the current virtual
+workspace. [Issue 884](https://github.com/ryancinsight/CFDrs/issues/884)
+tracks restoring those producers.
 
 - [Plane Poiseuille parabolic profile (1-D analytical)](figures/poiseuille_parabolic_profile.svg)
   -- mirrors `cfd-suite` example `pipe_flow_validation` (the

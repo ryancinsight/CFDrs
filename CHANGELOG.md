@@ -26,6 +26,10 @@
 # Changelog
 
 
+## Book tooling
+
+- [patch] Verify top-level SVG files and full manifest digests in the book CI command ([#883](https://github.com/ryancinsight/CFDrs/issues/883)). The private manifest field `sha256` replaces `sha256_16`. Run `cargo xtask prebook` to regenerate.
+
 ## Developer tooling
 
 - [patch] Adopt the shared Atlas migration matcher in the unpublished xtask.
