@@ -1,5 +1,7 @@
 ## Migration rules
 
+Use exclusive test directories to avoid the [parallel fixture race](https://github.com/ryancinsight/kwavers/issues/2362).
+
 [Atlas #953](https://github.com/ryancinsight/atlas/issues/953) supplies the xtask policy snapshot. Preserve the direct count of NumPy re-exports. Existing clean audit output remains byte-identical.
 
 ## [patch] SI value validation (#875)
