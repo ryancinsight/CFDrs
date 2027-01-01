@@ -48,9 +48,9 @@ where
         if face.vertices.len() < 3 {
             continue;
         }
-        let v0 = vector3_from_indexed(&mesh.vertices.position(face.vertices[0]).coords);
-        let v1 = vector3_from_indexed(&mesh.vertices.position(face.vertices[1]).coords);
-        let v2 = vector3_from_indexed(&mesh.vertices.position(face.vertices[2]).coords);
+        let v0 = vector3_from_indexed(mesh.vertices.position(face.vertices[0]).coords());
+        let v1 = vector3_from_indexed(mesh.vertices.position(face.vertices[1]).coords());
+        let v2 = vector3_from_indexed(mesh.vertices.position(face.vertices[2]).coords());
 
         let n_vec = (v1 - v0).cross(v2 - v0);
         let area = n_vec.norm() * half;
@@ -105,7 +105,7 @@ where
     let n_pressure_nodes = solution.n_corner_nodes.min(mesh.vertex_count());
 
     for i in 0..n_pressure_nodes {
-        let pos = vector3_from_indexed(&mesh.vertices.position(VertexId::from_usize(i)).coords);
+        let pos = vector3_from_indexed(mesh.vertices.position(VertexId::from_usize(i)).coords());
         let dist = (pos - point).norm();
         if best.is_none_or(|(min_dist, _)| dist < min_dist) {
             best = Some((dist, i));
@@ -210,7 +210,7 @@ where
     let mut local_verts = Vec::with_capacity(idxs.len());
     for &idx in &idxs {
         local_verts.push(vector3_from_indexed(
-            &mesh.vertices.position(VertexId::from_usize(idx)).coords,
+            mesh.vertices.position(VertexId::from_usize(idx)).coords(),
         ));
     }
 

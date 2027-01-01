@@ -104,11 +104,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ChannelProfile::Rectangular { width, height } => {
                 println!(
                     "      Profile: Rectangular ({:.3} x {:.3} mm)",
-                    width, height
+                    width.in_unit::<aequitas::systems::si::units::Millimeter>(),
+                    height.in_unit::<aequitas::systems::si::units::Millimeter>()
                 );
             }
             ChannelProfile::Circular { radius, .. } => {
-                println!("      Profile: Circular (r = {:.3} mm)", radius);
+                println!(
+                    "      Profile: Circular (r = {:.3} mm)",
+                    radius.in_unit::<aequitas::systems::si::units::Millimeter>()
+                );
             }
             _ => println!("      Profile: Other"),
         }

@@ -7,8 +7,10 @@ use apollo_fft::{
     Complex64, fft_1d_array as apollo_fft_1d_array, fft_3d_array as apollo_fft_3d_array,
     ifft_3d_array as apollo_ifft_3d_array,
 };
-use apollo_nufft::nufft_type2_3d as apollo_nufft_type2_3d;
-use apollo_nufft::{UniformGrid3D, nufft_type1_3d as apollo_nufft_type1_3d};
+use apollo_nufft::{
+    UniformGrid3D, nufft_type1_3d as apollo_nufft_type1_3d,
+    nufft_type2_3d as apollo_nufft_type2_3d, position3_from_metres,
+};
 use cfd_core::error::{Error, Result};
 use leto::{Array, Array1, Array3, VecStorage};
 
@@ -65,7 +67,11 @@ pub(crate) fn nufft_type1_3d(
             actual: values.len(),
         });
     }
-    Ok(apollo_nufft_type1_3d(positions, values, grid))
+    Ok(apollo_nufft_type1_3d(
+        position3_from_metres(positions),
+        values,
+        grid,
+    ))
 }
 
 pub(crate) fn nufft_type2_3d(
@@ -73,11 +79,15 @@ pub(crate) fn nufft_type2_3d(
     modes: &Array3<Complex64>,
     grid: UniformGrid3D,
 ) -> Result<Vec<Complex64>> {
-    if modes.shape() != [grid.nx, grid.ny, grid.nz] {
+    if modes.shape() != [grid.nx(), grid.ny(), grid.nz()] {
         return Err(Error::DimensionMismatch {
-            expected: grid.nx * grid.ny * grid.nz,
+            expected: grid.nx() * grid.ny() * grid.nz(),
             actual: modes.size(),
         });
     }
-    Ok(apollo_nufft_type2_3d(positions, modes, grid))
+    Ok(apollo_nufft_type2_3d(
+        position3_from_metres(positions),
+        modes,
+        grid,
+    ))
 }

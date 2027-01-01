@@ -295,7 +295,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> ProjectionSol
             .mesh
             .vertices
             .iter()
-            .map(|v| vector3_from_indexed(&v.1.position.coords))
+            .map(|v| vector3_from_indexed(v.1.position.coords()))
             .collect();
 
         tracing::debug!(
@@ -378,7 +378,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> ProjectionSol
             .mesh
             .vertices
             .iter()
-            .map(|v| vector3_from_indexed(&v.1.position.coords))
+            .map(|v| vector3_from_indexed(v.1.position.coords()))
             .collect();
 
         tracing::debug!("Assembling pressure Poisson matrix");
@@ -420,7 +420,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> ProjectionSol
             .mesh
             .vertices
             .iter()
-            .map(|v| vector3_from_indexed(&v.1.position.coords))
+            .map(|v| vector3_from_indexed(v.1.position.coords()))
             .collect();
 
         let mut velocity = u_star.clone();
@@ -836,7 +836,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> ProjectionSol
             .mesh
             .vertices
             .iter()
-            .map(|v| vector3_from_indexed(&v.1.position.coords))
+            .map(|v| vector3_from_indexed(v.1.position.coords()))
             .collect();
 
         let mut max_div = scalar::zero::<T>();

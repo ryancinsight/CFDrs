@@ -94,10 +94,15 @@ fn assert_close(model: PressureStrainModel, result: [f64; 5], expected: [f64; 5]
     let scale = expected[0].max(expected[2]).max(expected[3]);
     for (component, (value, expected)) in result.into_iter().zip(expected).enumerate() {
         let scale = if component == 4 { expected } else { scale };
-        assert!(
-            (value - expected).abs() < tolerance * scale,
-            "{model:?}, component {component}: {value}, reference {expected}"
-        );
+        let tol = eunomia::Tol::abs(tolerance * scale);
+        if eunomia::CloseComparable::check_close(value, expected, tol.into()).is_err() {
+            eunomia::assert_close!(
+                &format!("{model:?}, component {component}"),
+                value,
+                expected,
+                tol
+            );
+        }
     }
 }
 

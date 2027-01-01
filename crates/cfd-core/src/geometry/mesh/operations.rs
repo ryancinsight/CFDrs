@@ -40,8 +40,9 @@ impl<T: RealField + Copy + FloatElement> MeshOperations<T> for Mesh<T> {
         let centroid = self.centroid();
         for node in &mut self.nodes {
             let relative = *node - centroid;
-            let rotated =
-                Vector3::from_array((rotation * FixedVector::new(relative.data)).into_array());
+            let rotated = Vector3::from_array(
+                (rotation * FixedVector::new(relative.into_array())).into_array(),
+            );
             *node = centroid + rotated;
         }
     }
@@ -59,8 +60,8 @@ impl<T: RealField + Copy + FloatElement> MeshOperations<T> for Mesh<T> {
             return (Point3::origin(), Point3::origin());
         }
 
-        let mut min = self.nodes[0].coords.data;
-        let mut max = self.nodes[0].coords.data;
+        let mut min = self.nodes[0].coords().into_array();
+        let mut max = self.nodes[0].coords().into_array();
 
         for node in &self.nodes[1..] {
             for i in 0..3 {
@@ -84,8 +85,8 @@ impl<T: RealField + Copy + FloatElement> MeshOperations<T> for Mesh<T> {
         let sum = self
             .nodes
             .iter()
-            .fold(Vector3::zeros(), |acc, p| acc + p.coords);
+            .fold(Vector3::zeros(), |acc, p| acc + *p.coords());
         let count = <T as FloatElement>::from_f64(self.nodes.len() as f64);
-        Point3::from(sum / count)
+        Point3::from_array((sum / count).into_array())
     }
 }

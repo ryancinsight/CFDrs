@@ -49,7 +49,7 @@ impl<T: RealField> ElasticSolid<T> {
             elastic,
             thermal_conductivity: *thermophysical.thermal_conductivity().quantity(),
             specific_heat: *thermophysical.specific_heat_capacity().quantity(),
-            thermal_expansion: entry.thermal_expansion::<T>(),
+            thermal_expansion: *entry.thermal_expansion::<T>().quantity(),
         })
     }
 
@@ -82,15 +82,21 @@ impl<T: RealField> SolidProperties<T> for ElasticSolid<T> {
     }
 
     fn youngs_modulus(&self) -> Pressure<T> {
-        self.elastic.moduli().youngs_modulus()
+        Pressure::from_base(
+            self.elastic
+                .moduli()
+                .youngs_modulus()
+                .quantity()
+                .into_base(),
+        )
     }
 
     fn poissons_ratio(&self) -> Dimensionless<T> {
-        self.elastic.moduli().poissons_ratio()
+        *self.elastic.moduli().poissons_ratio().quantity()
     }
 
     fn shear_modulus(&self) -> Pressure<T> {
-        *self.elastic.moduli().shear_modulus()
+        Pressure::from_base(self.elastic.moduli().shear_modulus().quantity().into_base())
     }
 
     fn thermal_conductivity(&self) -> ThermalConductivity<T> {

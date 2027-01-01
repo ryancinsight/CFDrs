@@ -13,8 +13,8 @@
 //! CFD-domain interpretation of a solve outcome.
 
 use athena_core::{
-    BiCgStab, BiCgStabWorkspace, Cg, CgWorkspace, ConvergencePolicy, Identity, LinearOperator,
-    Preconditioner, SolveError, SolveReport, Termination,
+    AbsoluteTolerance, BiCgStab, BiCgStabWorkspace, Cg, CgWorkspace, ConvergencePolicy, Identity,
+    LinearOperator, Preconditioner, RelativeTolerance, SolveError, SolveReport, Termination,
 };
 use athena_leto::{BorrowedCsrOperator, KrylovWorkspace, LetoBackend, LetoBackendError};
 use eunomia::{FloatElement, RealField};
@@ -40,8 +40,8 @@ where
     T: RealField + Copy,
 {
     ConvergencePolicy::new(
-        config.tolerance,
-        config.relative_tolerance,
+        AbsoluteTolerance::from_residual_units(config.tolerance),
+        RelativeTolerance::from_ratio(config.relative_tolerance),
         config.max_iterations,
     )
     .map_err(|reason| {

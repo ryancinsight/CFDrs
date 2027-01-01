@@ -100,15 +100,7 @@ impl<T: RealField + FloatElement + Copy> RhieChowInterpolation<T> {
 mod tests {
     use super::RhieChowInterpolation;
 
-    fn assert_close(actual: f64, expected: f64) {
-        let scale = actual.abs().max(expected.abs()).max(1.0);
-        // Straight-line interpolation has fewer than eight rounded operations.
-        let tolerance = f64::EPSILON * scale * 8.0;
-        assert!(
-            (actual - expected).abs() <= tolerance,
-            "actual={actual}, expected={expected}, tolerance={tolerance}"
-        );
-    }
+    use eunomia::{Tol, assert_close};
 
     #[test]
     fn u_face_interpolation_applies_pressure_correction() {
@@ -128,7 +120,7 @@ mod tests {
         let d_f = 0.2 * 2.0 / (3.0 + 5.0);
         let dp_dx = (14.0 - 10.0) / 0.5;
         let expected = u_bar - 0.8 * d_f * dp_dx;
-        assert_close(actual, expected);
+        assert_close!(actual, expected, Tol::eps_scaled(8.0));
     }
 
     #[test]
@@ -149,6 +141,6 @@ mod tests {
         let d_f = 0.4 * 2.0 / (2.0 + 6.0);
         let dp_dy = (9.0 - 8.0) / 0.25;
         let expected = v_bar - 0.8 * d_f * dp_dy;
-        assert_close(actual, expected);
+        assert_close!(actual, expected, Tol::eps_scaled(8.0));
     }
 }

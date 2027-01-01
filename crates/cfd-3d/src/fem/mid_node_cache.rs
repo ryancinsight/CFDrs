@@ -58,7 +58,7 @@ impl MidNodeCache {
 
         // Collect corner node positions
         let corner_positions: Vec<leto::Vector3<T>> = (0..n_corner_nodes)
-            .map(|i| vector3_from_indexed(&mesh.vertices.position(VertexId::from_usize(i)).coords))
+            .map(|i| vector3_from_indexed(mesh.vertices.position(VertexId::from_usize(i)).coords()))
             .collect();
 
         // Collect mid-node positions
@@ -67,7 +67,7 @@ impl MidNodeCache {
             .map(|i| {
                 (
                     i,
-                    vector3_from_indexed(&mesh.vertices.position(VertexId::from_usize(i)).coords),
+                    vector3_from_indexed(mesh.vertices.position(VertexId::from_usize(i)).coords()),
                 )
             })
             .collect();

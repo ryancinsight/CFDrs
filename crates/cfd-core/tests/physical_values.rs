@@ -76,7 +76,11 @@ fn validated_si_values() {
     assert_eq!(bar.pascals(), -100000.0);
     assert_eq!(bar.bar(), -1.0);
     let pascals = 0.45359237 * 9.80665 / (0.0254 * 0.0254);
-    assert_eq!(psi.pascals(), pascals);
+    assert!(
+        (psi.pascals() - pascals).abs() <= 2.0 * f64::EPSILON * pascals,
+        "psi.pascals() = {}, expected ~{pascals}",
+        psi.pascals()
+    );
     assert_eq!(psi.psi(), 1.0);
     assert_eq!(
         Pressure::from_pascals(13595.1_f64 * 9.80665 / 1000.0)

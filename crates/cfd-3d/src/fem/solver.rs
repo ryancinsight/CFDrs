@@ -571,11 +571,11 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> FemSolver<T> 
                     .iter()
                     .map(|&idx| {
                         vector3_from_indexed(
-                            &problem
+                            problem
                                 .mesh
                                 .vertices
                                 .position(cfd_mesh::domain::core::index::VertexId::from_usize(idx))
-                                .coords,
+                                .coords(),
                         )
                     })
                     .collect();
@@ -777,7 +777,7 @@ impl<T: CfdScalar + cfd_mesh::domain::core::Scalar + FloatElement> FemSolver<T> 
                     .mesh
                     .vertices
                     .iter()
-                    .map(|v| vector3_from_indexed(&v.1.position.coords))
+                    .map(|v| vector3_from_indexed(v.1.position.coords()))
                     .collect(),
             );
         }
