@@ -1,5 +1,7 @@
 # CFDrs backlog
 
+- [patch] Qualify the [0.4.2 SI value corrections](checklist.md) against the registry cohort before release. Track broader physical type migration separately in #786.
+
 [Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
 
 <a id="cfdrs-stable-qualification"></a>

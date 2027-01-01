@@ -1,0 +1,5 @@
+# 0.4.2
+
+- [x] [patch] Verify the cfd-core public SI value contract with and without default features (#875).
+- [ ] [patch] Confirm CI, release authorization and fresh consumer resolution for the workspace cohort.
+- [x] [patch] Verify strict cfd-core test linting in both feature configurations (#877).
