@@ -19,7 +19,10 @@
 //! contribution can be eliminated by zero-padding to $M \geq 3N/2$ modes
 //! before transforming to physical space.
 
-use apollo_fft::{PlanCacheProvider, PlanScratch, RealFftData, fft_1d_array, ifft_1d_array};
+use apollo_fft::{
+    PlanCacheProvider, PlanScratch, RealFftData, fft_1d_array, ifft_1d_array,
+    ifft_1d_array_into_spectrum_scratch,
+};
 use cfd_core::error::Result;
 use core::ops::Neg;
 use eunomia::{Complex, FloatElement, NumericElement};
@@ -113,16 +116,17 @@ where
         ensure_length(u_hat.size(), self.n, "FourierTransform::inverse")?;
 
         let scale = scalar_from_usize::<T>(self.n);
-        // Preserve Apollo's dense real-split route even for strided input.
-        // Only a noncontiguous logical sequence needs to be gathered.
-        let dense;
-        let spectrum = if u_hat.as_slice().is_some() {
-            u_hat
+        // The real split reads a dense slice without copying. Otherwise the
+        // owned inverse may clone the full allocation behind a logical subrange.
+        // Gather exactly n bins and let Apollo consume them as mutable scratch.
+        let mut spatial = if T::real_split_applies(self.n) && u_hat.as_slice().is_some() {
+            ifft_1d_array::<T>(u_hat)
         } else {
-            dense = u_hat.to_contiguous();
-            &dense
+            let mut spectrum = u_hat.to_contiguous();
+            let mut output = Array1::<T>::zeros([self.n]);
+            ifft_1d_array_into_spectrum_scratch::<T>(&mut spectrum, &mut output);
+            output
         };
-        let mut spatial = ifft_1d_array::<T>(spectrum);
         for sample in spatial.iter_mut() {
             *sample *= scale;
         }

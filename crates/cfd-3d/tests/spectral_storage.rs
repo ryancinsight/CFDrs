@@ -82,6 +82,7 @@ fn normalization_reuses_apollo_outputs() {
     );
 
     drop(_assert);
+    odd_inverse_subrange();
     marker_transfer();
 }
 
@@ -127,4 +128,43 @@ fn marker_transfer() {
     assert_eq!(direct, [expected, expected]);
     assert_eq!(sampled, direct);
     assert_eq!(marker_bytes, direct_bytes);
+}
+
+fn odd_inverse_subrange() {
+    let arrange = info_span!("arrange", operation = "odd_inverse").entered();
+    let fft = FourierTransform::<f64>::new(3).expect("odd plan");
+    // Unit DC under CFD normalization produces exactly one at every sample.
+    let bins = Array1::from(vec![
+        Complex::new(1., 0.),
+        Complex::default(),
+        Complex::default(),
+    ]);
+    let padded = |stride: usize| {
+        let mut data = vec![Complex::new(f64::NAN, f64::NAN); 4096];
+        for (slot, value) in data.iter_mut().skip(1).step_by(stride).zip(bins.iter()) {
+            *slot = *value;
+        }
+        Array1::new(
+            Layout::try_new([3], [isize::try_from(stride).expect("small stride")], 1)
+                .expect("subrange"),
+            VecStorage::new(data),
+        )
+        .expect("padded backing")
+    };
+    let dense = padded(1);
+    let strided = padded(2);
+    for input in [&bins, &dense, &strided] {
+        fft.inverse(input).expect("warm inverse");
+    }
+    drop(arrange);
+    let act = info_span!("act", operation = "odd_inverse").entered();
+    let (expected, base) = measured(|| fft.inverse(&bins).expect("compact"));
+    let (offset, dense_bytes) = measured(|| fft.inverse(&dense).expect("offset"));
+    let (gathered, strided_bytes) = measured(|| fft.inverse(&strided).expect("strided"));
+    drop(act);
+    let _assert = info_span!("assert", operation = "odd_inverse").entered();
+    assert_eq!(expected.as_slice(), Some([1.; 3].as_slice()));
+    assert_eq!(offset.as_slice(), expected.as_slice());
+    assert_eq!(gathered.as_slice(), expected.as_slice());
+    assert_eq!([dense_bytes, strided_bytes], [base, base]);
 }

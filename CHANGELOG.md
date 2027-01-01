@@ -26,12 +26,15 @@
 # Changelog
 
 
-## [0.5.0] - Unreleased
+## [0.5.1] - Unreleased
 
 ### Changed
 
 - [patch] #806 normalize owned Apollo results in place, borrow dense inverse
-  inputs and share the Leto velocity layout between DNS and marker coupling.
+  split inputs and share the Leto velocity layout between DNS and marker coupling.
+  Consume logical-size scratch for odd and strided spectra.
+
+## [0.5.0]
 
 ## Developer tooling
 

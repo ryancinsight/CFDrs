@@ -1,5 +1,11 @@
 ## Spectral storage (#806) [patch]
 
+At a96e783d, inverse transforms of three bins requested 80 bytes for
+compact input, 65,568 for an offset into 4,096 complex values and 128
+for stride two. Apollo #867 tracks the upstream clone. The mutable
+spectrum route uses 80 bytes in each case. Unit DC produces three
+ones independent of padding. The even dense split still borrows input.
+
 On 3b750f51 the four-sample shifted impulse requested 128, 128 and 192 bytes
 for forward, inverse and probe analysis after warm-up. Direct Apollo took
 64 and 32 bytes. Probe analysis needs the forward result plus three real
