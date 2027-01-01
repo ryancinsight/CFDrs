@@ -19,6 +19,7 @@ Checkpoint and binary encoders visit Leto fields in logical row-major
 order, including negative strides and padded rows. The version 1 layout
 keeps shape, sequence length and IEEE bits intact. Each binary stream
 retains a Mnemosyne frame buffer for reuse. The payload limit is 1 GiB.
+Geometric buffer growth can retain capacity beyond that payload limit.
 Run `cargo test -p cfd-validation --test field_storage` to check the
 wire layout and warm allocation counts.
 

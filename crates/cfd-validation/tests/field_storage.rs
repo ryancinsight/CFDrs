@@ -125,6 +125,7 @@ fn logical_fields_stream_without_staging() {
     assert_eq!([checkpoint, line, matrix], [0, 0, 0]);
     drop(_assert);
     chunked_input();
+    failed_frame_is_not_committed();
 }
 
 fn chunked_input() {
@@ -146,4 +147,31 @@ fn chunked_input() {
     let _assert = info_span!("assert", operation = "frame_boundary").entered();
     assert_eq!(decoded, payload);
     assert_eq!(marker, 0x1234_5678);
+}
+
+fn failed_frame_is_not_committed() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let arrange = info_span!("arrange", operation = "serialization_failure").entered();
+    let mut bytes = Vec::new();
+    let mut writer = BinaryWriter::new(&mut bytes);
+    let before_epoch = UNIX_EPOCH
+        .checked_sub(Duration::from_secs(1))
+        .expect("representable instant");
+    drop(arrange);
+    let act = info_span!("act", operation = "serialization_failure").entered();
+    // Serde rejects a pre-epoch SystemTime after encoding the first tuple field.
+    let failure = writer.write(&(u64::MAX, before_epoch));
+    writer.write(&0x1234u16).expect("valid retry");
+    writer.flush().expect("flush retry");
+    drop(writer);
+    drop(act);
+    let _assert = info_span!("assert", operation = "serialization_failure").entered();
+    assert!(matches!(
+        failure,
+        Err(cfd_io::error::Error::Serialization(_))
+    ));
+    assert_eq!(
+        bytes,
+        b"CFDIOBIN\x01\x02\x00\x00\x00\x00\x00\x00\x00\x34\x12"
+    );
 }
