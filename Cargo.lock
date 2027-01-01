@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-1d"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-2d"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -528,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-3d"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-io"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "bincode",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-math"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "athena-core",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-optim"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -658,6 +658,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 1.0.69",
  "tracing",
  "tracing-subscriber",
@@ -666,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-python"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "cfd-1d",
@@ -686,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematic-mesh"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "cfd-io",
@@ -700,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-schematics"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "cfd-core",
@@ -715,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "cfd-validation"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "aequitas",
  "anyhow",

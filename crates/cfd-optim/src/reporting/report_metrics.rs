@@ -1,3 +1,5 @@
+mod hydraulics;
+
 use crate::BLOOD_DENSITY;
 use aequitas::systems::si::quantities::{
     DynamicViscosity, EnergyPerVolume, Length, Power, Pressure, ReciprocalLength, ReciprocalTime,
@@ -172,12 +174,6 @@ fn blue_light_delivery_index(
     Ok(transmission.into_quantity().into_base())
 }
 
-fn mechanical_power(pressure_drop_pa: f64, flow_rate_m3_s: f64) -> Power {
-    let pressure = Pressure::from_base(pressure_drop_pa);
-    let flow_rate = VolumetricFlowRate::from_base(flow_rate_m3_s);
-    pressure * flow_rate
-}
-
 /// Compute the full set of report-grade SDT metrics for a single blueprint candidate.
 ///
 /// # NOW INTEGRATED acoustic / cavitation physics
@@ -236,7 +232,6 @@ pub fn compute_blueprint_report_metrics(
     let max_main_channel_shear_pa = safety.max_main_channel_shear.into_base();
     let max_venturi_shear_pa = safety.max_venturi_shear.into_base();
     let pressure_drop_pa = safety.pressure_drop.into_base();
-    let mean_residence_time_s = residence.treatment_residence_time.into_base();
 
     let mut metrics = SdtMetrics::default();
     let flow_rate_m3_s = candidate
@@ -656,17 +651,13 @@ pub fn compute_blueprint_report_metrics(
     metrics.wall_shear_cv = wall_shear_cv;
     metrics.fda_shear_percentile_compliant =
         wall_shear_p95_pa <= FDA_MAX_WALL_SHEAR_PA && wall_shear_p99_pa <= FDA_TRANSIENT_SHEAR_PA;
-    let hydraulic_power = mechanical_power(pressure_drop_pa, flow_rate_m3_s);
-    let hydraulic_power_w = hydraulic_power.into_base();
     metrics.acoustic_capture_efficiency =
         (cavitation_potential * (max_venturi_shear_pa / P_ATM_PA)).clamp(0.0, 1.0);
-    let specific_cavitation_energy_j_ml = if flow_rate_ml_min > 1.0e-18 {
-        metrics.acoustic_capture_efficiency * hydraulic_power_w * mean_residence_time_s
-            / (flow_rate_ml_min / 60_000.0)
-            * 1.0e3
-    } else {
-        0.0
-    };
+    let (hydraulic_power, specific_cavitation_energy) = hydraulics::hydraulic_metrics(
+        safety.pressure_drop,
+        flow_rate,
+        metrics.acoustic_capture_efficiency,
+    );
     metrics.hemolysis_index_per_pass_cavitation_amplified = corrected_hi;
     metrics.treatment_channel_hi = treatment_hi;
     metrics.bypass_channel_hi_mean = mean(&bypass_hi_values);
@@ -782,9 +773,7 @@ pub fn compute_blueprint_report_metrics(
         diffuser_recovery: Pressure::from_base(diffuser_recovery_pa),
         mechanical_power: hydraulic_power,
         treatment_zone_dwell_time: residence.treatment_residence_time,
-        specific_cavitation_energy: EnergyPerVolume::from_unit::<JoulePerMilliliter>(
-            specific_cavitation_energy_j_ml,
-        ),
+        specific_cavitation_energy,
         acoustic_energy_density: sdt_acoustic.acoustic_energy_density,
         throat_temperature_rise: TemperatureDifference::from_unit::<Kelvin>(
             throat_temperature_rise_k,
@@ -1051,14 +1040,6 @@ mod tests {
     }
 
     #[test]
-    fn mechanical_power_composes_pressure_and_volumetric_flow() {
-        assert_eq!(
-            mechanical_power(12.0, 0.5).into_base().to_bits(),
-            6.0_f64.to_bits()
-        );
-    }
-
-    #[test]
     fn typed_report_physical_metrics_preserve_serialized_units() {
         let mut metrics = SdtMetrics::default();
         TypedReportPhysicalMetrics {
@@ -1178,3 +1159,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cavitation_work;
