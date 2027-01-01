@@ -1,3 +1,14 @@
+## Spectral grid admission (#893, #897) [patch]
+
+At 37890ca9 the marker constructor accepted 2^64 cells on a 64-bit host.
+An external grid with 2^60 cells reported a field mismatch before detecting
+impossible storage. Direct DNS construction accepted a zero physical length.
+The public regression suite now checks layout limits without requesting
+large fields, including the last valid vector count, the adjacent invalid
+count and a one-step viscous denominator boundary. A four-sample transverse
+mode decays by exactly one half. These checks bound representability,
+not available RAM or arbitrary input amplitudes.
+
 ## Field serialization (#894) [patch]
 
 At 0ec4b60c six 2×3 fields copied 288 bytes, a reversed vector copied

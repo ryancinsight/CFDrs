@@ -33,7 +33,7 @@ pub(crate) fn join_components<T: NumericElement>(
     w: &Array3<T>,
 ) -> VelocityField<T> {
     let (nx, ny, nz) = dimensions;
-    let mut components = Vec::with_capacity(nx * ny * nz);
+    let mut components = Vec::with_capacity(u.size());
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {

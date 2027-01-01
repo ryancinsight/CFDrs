@@ -1,5 +1,8 @@
 # CFDrs backlog
 
+- [patch] #893 #897 verify the grid admission suite against the published
+  0.5.1 cohort and repeat after Apollo's shape admission update.
+
 - [patch] #895 verify the packaged spectral probe from cfd-validation.
 - [patch] #894 verify streamed checkpoint fields and binary frame storage
   in the published cfd-validation consumer after release.
