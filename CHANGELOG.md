@@ -26,6 +26,10 @@
 # Changelog
 
 
+## Developer tooling
+
+- [patch] Adopt the shared Atlas migration matcher in the unpublished xtask.
+
 ## [0.4.2] - Unreleased
 
 ### Fixed
