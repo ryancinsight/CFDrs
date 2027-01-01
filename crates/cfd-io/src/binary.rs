@@ -10,9 +10,12 @@
 //! [bincode]: https://docs.rs/bincode
 
 use crate::error::{Error, Result};
-use crate::leto_arrays::row_major_values;
+mod frame;
+pub(crate) mod sequence;
 use eunomia::RealField;
+use frame::Frame;
 use leto::{Array1, Array2};
+use sequence::Values;
 use serde::{Serialize, de::DeserializeOwned};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -45,7 +48,7 @@ fn frame_too_large(len: u64) -> Error {
 pub struct BinaryWriter<W: Write> {
     writer: BufWriter<W>,
     header_written: bool,
-    scratch: Vec<u8>,
+    scratch: Frame<MAX_FRAME_BYTES>,
 }
 
 impl<W: Write> BinaryWriter<W> {
@@ -54,7 +57,7 @@ impl<W: Write> BinaryWriter<W> {
         Self {
             writer: BufWriter::new(writer),
             header_written: false,
-            scratch: Vec::new(),
+            scratch: Frame::new(),
         }
     }
 
@@ -70,45 +73,22 @@ impl<W: Write> BinaryWriter<W> {
     /// Write one serializable value as a single length-delimited frame.
     pub fn write<T: Serialize>(&mut self, data: &T) -> Result<()> {
         self.ensure_header()?;
-        self.scratch.clear();
-        bincode::serde::encode_into_std_write(data, &mut self.scratch, codec())
-            .map_err(|error| Error::Serialization(format!("bincode encode error: {error}")))?;
-        let len = u64::try_from(self.scratch.len())
-            .map_err(|_| Error::InvalidInput("frame length exceeds u64".to_string()))?;
-        if self.scratch.len() > MAX_FRAME_BYTES {
-            return Err(frame_too_large(len));
-        }
+        self.scratch.encode(data)?;
+        let len = self.scratch.bytes().len() as u64;
         self.writer.write_all(&len.to_le_bytes())?;
-        self.writer.write_all(&self.scratch)?;
+        self.writer.write_all(self.scratch.bytes())?;
         Ok(())
     }
 
     /// Write vector data as one frame carrying the shape and the elements.
     pub fn write_vector<T: RealField + Serialize>(&mut self, vector: &Array1<T>) -> Result<()> {
-        let shape = vector.shape();
-        let [len] = shape;
-        if let Some(values) = vector.as_slice() {
-            return self.write(&(shape, values));
-        }
-        let values: Vec<T> = (0..len)
-            .map(|index| {
-                vector
-                    .get([index])
-                    .copied()
-                    .expect("invariant: generated Leto vector index is in bounds")
-            })
-            .collect();
-        self.write(&(shape, values.as_slice()))
+        self.write(&(vector.shape(), Values(vector.view())))
     }
 
     /// Write matrix data in logical row-major order as one frame carrying the
     /// shape and the elements.
     pub fn write_matrix<T: RealField + Serialize>(&mut self, matrix: &Array2<T>) -> Result<()> {
-        let shape = matrix.shape();
-        if let Some(values) = matrix.as_slice() {
-            return self.write(&(shape, values));
-        }
-        self.write(&(shape, row_major_values(matrix).as_slice()))
+        self.write(&(matrix.shape(), Values(matrix.view())))
     }
 
     /// Flush the writer
@@ -129,7 +109,7 @@ impl BinaryWriter<File> {
 pub struct BinaryReader<R: Read> {
     reader: BufReader<R>,
     header_read: bool,
-    scratch: Vec<u8>,
+    scratch: Frame<MAX_FRAME_BYTES>,
 }
 
 impl<R: Read> BinaryReader<R> {
@@ -138,7 +118,7 @@ impl<R: Read> BinaryReader<R> {
         Self {
             reader: BufReader::new(reader),
             header_read: false,
-            scratch: Vec::new(),
+            scratch: Frame::new(),
         }
     }
 
@@ -175,22 +155,13 @@ impl<R: Read> BinaryReader<R> {
         if len > MAX_FRAME_BYTES {
             return Err(frame_too_large(len_u64));
         }
-        self.scratch.clear();
-        let read = (&mut self.reader)
-            .take(len_u64)
-            .read_to_end(&mut self.scratch)?;
-        if read != len {
-            return Err(Error::Io(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                format!("frame declares {len} bytes but the stream ended after {read}"),
-            )));
-        }
-        let (value, consumed) = bincode::serde::decode_from_slice(&self.scratch, codec())
+        self.scratch.receive(&mut self.reader, len)?;
+        let (value, consumed) = bincode::serde::decode_from_slice(self.scratch.bytes(), codec())
             .map_err(|error| Error::Serialization(format!("bincode decode error: {error}")))?;
-        if consumed != self.scratch.len() {
+        if consumed != self.scratch.bytes().len() {
             return Err(Error::InvalidInput(format!(
                 "frame carries {} trailing bytes",
-                self.scratch.len() - consumed
+                self.scratch.bytes().len() - consumed
             )));
         }
         Ok(value)

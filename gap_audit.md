@@ -1,3 +1,14 @@
+## Field serialization (#894) [patch]
+
+At 0ec4b60c six 2×3 fields copied 288 bytes, a reversed vector copied
+24 and a strided matrix copied 48. The warm writer requests zero bytes
+in all three cases on the same probe. The length prefix requires a
+complete payload before commit. A second pass could invoke a stateful
+serializer twice, so encode once into bounded Mnemosyne storage.
+A short stream grows storage only for received bytes. Owned decoded
+fields retain their public Leto storage type. The standard buffered I/O
+adapters and codec-internal allocations are outside these frame counts.
+
 ## Spectral storage (#806) [patch]
 
 Cargo drops path-only dev dependencies during packaging (#895). The

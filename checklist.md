@@ -1,5 +1,9 @@
 # 0.5.1
 
+- [x] [patch] #894 stream logical Leto fields through Serde and retain
+  binary frame storage in Mnemosyne. Check signed zero and NaN payloads.
+- [ ] [patch] Verify the registry-only field and spectral allocation probes.
+
 - [x] [patch] #895 move allocation coverage to the consuming validation package.
 
 - [x] [patch] Bound odd inverse storage by the logical spectrum length.
