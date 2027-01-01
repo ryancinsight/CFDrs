@@ -1,3 +1,7 @@
+## [patch] SI value validation (#875)
+
+At 5ec8b14d an invalid Kelvin value passes the public constructor and 101325 Pa converts to 0.9999997297500001 atm. The 0.4.2 candidate uses the Aequitas scale definition and checks the converted value before and after narrowing. The public regression covers absolute zero, adjacent inputs, nonfinite values, binary16 ties, finite-only saturation and JSON. Pressure reference semantics remain under #786.
+
 
 ## Incremental release baseline
 
