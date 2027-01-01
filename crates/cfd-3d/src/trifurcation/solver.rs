@@ -169,8 +169,11 @@ impl<T: cfd_mesh::domain::core::Scalar + RealField + FloatElement + Copy> Trifur
             geom_f64.d_parent / 8.0_f64
         };
         let mut mesher = SdfMesher::<f64>::new(target_h);
-        // Disable boundary snapping to prevent degenerate tetrahedra (slivers)
-        mesher.snap_iterations = 0;
+        // Keep interior BCC seeds unsnapped (snap_radius = 0.0 avoids hollowing
+        // narrow branches or creating pre-Delaunay slivers) while enabling
+        // gaia-mesh 0.17.2's orientation-guarded post-carve boundary relaxation.
+        mesher.snap_iterations = 1;
+        mesher.snap_radius = 0.0;
         let mesh = mesher.build_volume(&geom_f64);
 
         let stats_vertex_count = mesh.vertex_count();
