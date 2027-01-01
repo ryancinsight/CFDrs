@@ -42,8 +42,10 @@ impl<T: FloatElement + Copy> Temperature<T> {
         Ok(Self { kelvin: value })
     }
 
-    /// Preserve the Aequitas affine boundary. Compare before narrowing
-    /// because a finite-only format can saturate instead of overflowing.
+    /// Preserve the binary64 Aequitas affine boundary before narrowing.
+    /// Rounding the offset to the input format first can cancel a positive
+    /// temperature: binary32 stores -273.15 as -273.149993896484375.
+    /// Check the result before finite-only storage can saturate.
     #[inline]
     fn from_affine<U: AffineUnit<dimensions::ThermodynamicTemperature>>(value: T) -> Result<Self> {
         let kelvin = ThermodynamicTemperature::from_affine_unit::<U>(value.to_f64()).into_base();

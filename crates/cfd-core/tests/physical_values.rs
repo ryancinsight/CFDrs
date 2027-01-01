@@ -31,6 +31,20 @@ fn validated_si_values() {
     let half_bar = Pressure::from_bar(F16::from_f32(0.5)).expect("valid SI fixture");
     // 50000 is a tie between 49984 and 50016. The former has even significand.
     assert_eq!(half_bar.pascals(), F16::from_f32(49984.0));
+    // 50656 / 101325 is within half a binary16 spacing of 0.5.
+    assert_eq!(
+        Pressure::from_pascals(F16::from_f32(50656.0))
+            .expect("finite pressure")
+            .atmospheres(),
+        F16::from_f32(0.5)
+    );
+    // The exact binary32 input is 1/163840 K above absolute zero.
+    assert_eq!(
+        Temperature::from_celsius(-273.15_f32)
+            .expect("positive kelvin")
+            .kelvin(),
+        1.0_f32 / 163840.0
+    );
     assert!(Pressure::from_bar(F16::from_f32(1.0)).is_err());
     assert!(Pressure::from_bar(F4::from_f32(1.0)).is_err());
     assert!(Temperature::from_celsius(F4::from_f32(0.0)).is_err());
