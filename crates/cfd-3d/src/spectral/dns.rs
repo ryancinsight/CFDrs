@@ -15,8 +15,8 @@
 //! free of wraparound contamination.
 
 use super::velocity_arrays::{join_components, split_components};
-use crate::atlas_array::{fft_3d_array, ifft_3d_array, set, value};
 use apollo_fft::{Complex64, Shape3D};
+use apollo_fft::{fft_3d_array, ifft_3d_array};
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid_dynamics::VelocityField;
 use leto::Array3;
@@ -123,7 +123,7 @@ impl PeriodicPseudospectralDns3D {
     /// Compute the nonlinear advection term `u · ∇u` in physical space.
     pub fn nonlinear_advection(&self, velocity: &VelocityField<f64>) -> Result<VelocityField<f64>> {
         let spectra = self.velocity_spectrum(velocity)?;
-        self.nonlinear_advection_from_spectrum(&spectra)
+        Ok(self.nonlinear_advection_from_spectrum(&spectra))
     }
 
     /// Advance one explicit semi-implicit Euler step.
@@ -132,8 +132,8 @@ impl PeriodicPseudospectralDns3D {
     /// divergence-free subspace before the viscous update.
     pub fn advance_euler(&self, velocity: &VelocityField<f64>) -> Result<VelocityField<f64>> {
         let spectra = self.velocity_spectrum(velocity)?;
-        let nonlinear_hat = self.nonlinear_advection_hat(&spectra)?;
-        self.advance_from_spectra(&spectra, &nonlinear_hat, None)
+        let nonlinear_hat = self.nonlinear_advection_hat(&spectra);
+        Ok(self.advance_from_spectra(&spectra, &nonlinear_hat, None))
     }
 
     /// Advance one step with an externally supplied physical-space forcing field.
@@ -143,9 +143,9 @@ impl PeriodicPseudospectralDns3D {
         forcing: &VelocityField<f64>,
     ) -> Result<VelocityField<f64>> {
         let spectra = self.velocity_spectrum(velocity)?;
-        let nonlinear_hat = self.nonlinear_advection_hat(&spectra)?;
+        let nonlinear_hat = self.nonlinear_advection_hat(&spectra);
         let forcing_hat = self.velocity_spectrum(forcing)?;
-        self.advance_from_spectra(&spectra, &nonlinear_hat, Some(&forcing_hat))
+        Ok(self.advance_from_spectra(&spectra, &nonlinear_hat, Some(&forcing_hat)))
     }
 
     fn velocity_spectrum(&self, velocity: &VelocityField<f64>) -> Result<[Array3<Complex64>; 3]> {
@@ -165,9 +165,9 @@ impl PeriodicPseudospectralDns3D {
         }
 
         let (u, v, w) = split_components(velocity);
-        let mut u_hat = fft_3d_array(&u)?;
-        let mut v_hat = fft_3d_array(&v)?;
-        let mut w_hat = fft_3d_array(&w)?;
+        let mut u_hat = fft_3d_array(&u);
+        let mut v_hat = fft_3d_array(&v);
+        let mut w_hat = fft_3d_array(&w);
         self.apply_dealiasing_filter(&mut u_hat);
         self.apply_dealiasing_filter(&mut v_hat);
         self.apply_dealiasing_filter(&mut w_hat);
@@ -177,23 +177,23 @@ impl PeriodicPseudospectralDns3D {
     fn nonlinear_advection_from_spectrum(
         &self,
         spectra: &[Array3<Complex64>; 3],
-    ) -> Result<VelocityField<f64>> {
+    ) -> VelocityField<f64> {
         let [u_hat, v_hat, w_hat] = spectra;
         let (u, v, w) = (
-            ifft_3d_array(u_hat)?,
-            ifft_3d_array(v_hat)?,
-            ifft_3d_array(w_hat)?,
+            ifft_3d_array::<f64>(u_hat),
+            ifft_3d_array::<f64>(v_hat),
+            ifft_3d_array::<f64>(w_hat),
         );
 
-        let du_dx = self.spectral_derivative(u_hat, 0)?;
-        let du_dy = self.spectral_derivative(u_hat, 1)?;
-        let du_dz = self.spectral_derivative(u_hat, 2)?;
-        let dv_dx = self.spectral_derivative(v_hat, 0)?;
-        let dv_dy = self.spectral_derivative(v_hat, 1)?;
-        let dv_dz = self.spectral_derivative(v_hat, 2)?;
-        let dw_dx = self.spectral_derivative(w_hat, 0)?;
-        let dw_dy = self.spectral_derivative(w_hat, 1)?;
-        let dw_dz = self.spectral_derivative(w_hat, 2)?;
+        let du_dx = self.spectral_derivative(u_hat, 0);
+        let du_dy = self.spectral_derivative(u_hat, 1);
+        let du_dz = self.spectral_derivative(u_hat, 2);
+        let dv_dx = self.spectral_derivative(v_hat, 0);
+        let dv_dy = self.spectral_derivative(v_hat, 1);
+        let dv_dz = self.spectral_derivative(v_hat, 2);
+        let dw_dx = self.spectral_derivative(w_hat, 0);
+        let dw_dy = self.spectral_derivative(w_hat, 1);
+        let dw_dz = self.spectral_derivative(w_hat, 2);
 
         let (nx, ny, nz) = self.config.dimensions;
         let mut adv_x = Array3::<f64>::zeros([nx, ny, nz]);
@@ -204,55 +204,35 @@ impl PeriodicPseudospectralDns3D {
             for j in 0..self.config.dimensions.1 {
                 for i in 0..self.config.dimensions.0 {
                     let index = [i, j, k];
-                    let velocity_x = value(&u, index);
-                    let velocity_y = value(&v, index);
-                    let velocity_z = value(&w, index);
-                    set(
-                        &mut adv_x,
-                        index,
-                        velocity_x * value(&du_dx, index)
-                            + velocity_y * value(&du_dy, index)
-                            + velocity_z * value(&du_dz, index),
-                    );
-                    set(
-                        &mut adv_y,
-                        index,
-                        velocity_x * value(&dv_dx, index)
-                            + velocity_y * value(&dv_dy, index)
-                            + velocity_z * value(&dv_dz, index),
-                    );
-                    set(
-                        &mut adv_z,
-                        index,
-                        velocity_x * value(&dw_dx, index)
-                            + velocity_y * value(&dw_dy, index)
-                            + velocity_z * value(&dw_dz, index),
-                    );
+                    let velocity_x = u[index];
+                    let velocity_y = v[index];
+                    let velocity_z = w[index];
+                    adv_x[index] = velocity_x * du_dx[index]
+                        + velocity_y * du_dy[index]
+                        + velocity_z * du_dz[index];
+                    adv_y[index] = velocity_x * dv_dx[index]
+                        + velocity_y * dv_dy[index]
+                        + velocity_z * dv_dz[index];
+                    adv_z[index] = velocity_x * dw_dx[index]
+                        + velocity_y * dw_dy[index]
+                        + velocity_z * dw_dz[index];
                 }
             }
         }
 
-        Ok(join_components(
-            self.config.dimensions,
-            &adv_x,
-            &adv_y,
-            &adv_z,
-        ))
+        join_components(self.config.dimensions, &adv_x, &adv_y, &adv_z)
     }
 
-    fn nonlinear_advection_hat(
-        &self,
-        spectra: &[Array3<Complex64>; 3],
-    ) -> Result<[Array3<Complex64>; 3]> {
-        let adv = self.nonlinear_advection_from_spectrum(spectra)?;
+    fn nonlinear_advection_hat(&self, spectra: &[Array3<Complex64>; 3]) -> [Array3<Complex64>; 3] {
+        let adv = self.nonlinear_advection_from_spectrum(spectra);
         let (adv_x, adv_y, adv_z) = split_components(&adv);
-        let mut adv_hat_x = fft_3d_array(&adv_x)?;
-        let mut adv_hat_y = fft_3d_array(&adv_y)?;
-        let mut adv_hat_z = fft_3d_array(&adv_z)?;
+        let mut adv_hat_x = fft_3d_array(&adv_x);
+        let mut adv_hat_y = fft_3d_array(&adv_y);
+        let mut adv_hat_z = fft_3d_array(&adv_z);
         self.apply_dealiasing_filter(&mut adv_hat_x);
         self.apply_dealiasing_filter(&mut adv_hat_y);
         self.apply_dealiasing_filter(&mut adv_hat_z);
-        Ok([adv_hat_x, adv_hat_y, adv_hat_z])
+        [adv_hat_x, adv_hat_y, adv_hat_z]
     }
 
     fn advance_from_spectra(
@@ -260,7 +240,7 @@ impl PeriodicPseudospectralDns3D {
         spectra: &[Array3<Complex64>; 3],
         nonlinear_hat: &[Array3<Complex64>; 3],
         forcing_hat: Option<&[Array3<Complex64>; 3]>,
-    ) -> Result<VelocityField<f64>> {
+    ) -> VelocityField<f64> {
         let (nx, ny, nz) = self.config.dimensions;
         let mut next_u_hat = Array3::<Complex64>::zeros([nx, ny, nz]);
         let mut next_v_hat = Array3::<Complex64>::zeros([nx, ny, nz]);
@@ -280,14 +260,14 @@ impl PeriodicPseudospectralDns3D {
                     let nu = self.config.kinematic_viscosity;
 
                     let index = [i, j, k];
-                    let mut rhs_x = -value(adv_hat_x, index);
-                    let mut rhs_y = -value(adv_hat_y, index);
-                    let mut rhs_z = -value(adv_hat_z, index);
+                    let mut rhs_x = -adv_hat_x[index];
+                    let mut rhs_y = -adv_hat_y[index];
+                    let mut rhs_z = -adv_hat_z[index];
 
                     if let Some([forcing_hat_x, forcing_hat_y, forcing_hat_z]) = forcing_hat {
-                        rhs_x += value(forcing_hat_x, index);
-                        rhs_y += value(forcing_hat_y, index);
-                        rhs_z += value(forcing_hat_z, index);
+                        rhs_x += forcing_hat_x[index];
+                        rhs_y += forcing_hat_y[index];
+                        rhs_z += forcing_hat_z[index];
                     }
 
                     if k2 > 0.0 {
@@ -303,21 +283,9 @@ impl PeriodicPseudospectralDns3D {
                     }
 
                     let viscous_denominator = 1.0 + nu * k2 * dt;
-                    set(
-                        &mut next_u_hat,
-                        index,
-                        (value(u_hat, index) + rhs_x * dt) / viscous_denominator,
-                    );
-                    set(
-                        &mut next_v_hat,
-                        index,
-                        (value(v_hat, index) + rhs_y * dt) / viscous_denominator,
-                    );
-                    set(
-                        &mut next_w_hat,
-                        index,
-                        (value(w_hat, index) + rhs_z * dt) / viscous_denominator,
-                    );
+                    next_u_hat[index] = (u_hat[index] + rhs_x * dt) / viscous_denominator;
+                    next_v_hat[index] = (v_hat[index] + rhs_y * dt) / viscous_denominator;
+                    next_w_hat[index] = (w_hat[index] + rhs_z * dt) / viscous_denominator;
                 }
             }
         }
@@ -326,22 +294,13 @@ impl PeriodicPseudospectralDns3D {
         self.apply_dealiasing_filter(&mut next_v_hat);
         self.apply_dealiasing_filter(&mut next_w_hat);
 
-        let next_u = ifft_3d_array(&next_u_hat)?;
-        let next_v = ifft_3d_array(&next_v_hat)?;
-        let next_w = ifft_3d_array(&next_w_hat)?;
-        Ok(join_components(
-            self.config.dimensions,
-            &next_u,
-            &next_v,
-            &next_w,
-        ))
+        let next_u = ifft_3d_array(&next_u_hat);
+        let next_v = ifft_3d_array(&next_v_hat);
+        let next_w = ifft_3d_array(&next_w_hat);
+        join_components(self.config.dimensions, &next_u, &next_v, &next_w)
     }
 
-    fn spectral_derivative(
-        &self,
-        spectrum: &Array3<Complex64>,
-        axis: usize,
-    ) -> Result<Array3<f64>> {
+    fn spectral_derivative(&self, spectrum: &Array3<Complex64>, axis: usize) -> Array3<f64> {
         let mut derivative_hat = spectrum.clone();
         let (nx, ny, nz) = self.config.dimensions;
         for k in 0..nz {
@@ -353,9 +312,8 @@ impl PeriodicPseudospectralDns3D {
                         _ => self.wavenumbers_z[k],
                     };
                     let index = [i, j, k];
-                    let differentiated =
-                        value(&derivative_hat, index) * Complex64::new(0.0, wave_number);
-                    set(&mut derivative_hat, index, differentiated);
+                    let differentiated = derivative_hat[index] * Complex64::new(0.0, wave_number);
+                    derivative_hat[index] = differentiated;
                 }
             }
         }
@@ -370,7 +328,7 @@ impl PeriodicPseudospectralDns3D {
                 let keep_y = self.mode_is_kept(j, ny, self.cutoff_y);
                 for i in 0..nx {
                     if !(self.mode_is_kept(i, nx, self.cutoff_x) && keep_y && keep_z) {
-                        set(spectrum, [i, j, k], Complex64::new(0.0, 0.0));
+                        spectrum[[i, j, k]] = Complex64::new(0.0, 0.0);
                     }
                 }
             }
@@ -410,7 +368,6 @@ impl PeriodicPseudospectralDns3D {
 #[cfg(test)]
 mod tests {
     use super::{PeriodicPseudospectralDns3D, PeriodicPseudospectralDnsConfig};
-    use crate::atlas_array::value;
     use crate::spectral::{BandLimitedRandomPhaseForcing3D, BandLimitedRandomPhaseForcingConfig};
     use apollo_fft::Complex64;
     use cfd_core::physics::fluid_dynamics::VelocityField;
@@ -474,7 +431,7 @@ mod tests {
                     let kept = kx.abs() as usize <= cutoff
                         && ky.abs() as usize <= cutoff
                         && kz.abs() as usize <= cutoff;
-                    let value = value(&spectrum, [i, j, k]);
+                    let value = spectrum[[i, j, k]];
                     if kept {
                         assert!((value.re - 1.0).abs() < 1e-12);
                     } else {

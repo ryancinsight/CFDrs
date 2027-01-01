@@ -6,7 +6,6 @@
 //! stores its samples x-fastest: sample `(i, j, k)` sits at
 //! `k·nx·ny + j·nx + i`.
 
-use crate::atlas_array::value;
 use cfd_core::physics::fluid_dynamics::VelocityField;
 use eunomia::NumericElement;
 use leto::Array3;
@@ -39,11 +38,7 @@ pub(crate) fn join_components<T: NumericElement>(
         for j in 0..ny {
             for i in 0..nx {
                 let index = [i, j, k];
-                components.push(Vector3::new(
-                    value(u, index),
-                    value(v, index),
-                    value(w, index),
-                ));
+                components.push(Vector3::new(u[index], v[index], w[index]));
             }
         }
     }

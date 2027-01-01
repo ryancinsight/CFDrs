@@ -1,3 +1,19 @@
+## Spectral storage (#806) [patch]
+
+On 3b750f51 the four-sample shifted impulse requested 128, 128 and 192 bytes
+for forward, inverse and probe analysis after warm-up. Direct Apollo took
+64 and 32 bytes. Probe analysis needs the forward result plus three real
+arrays for the centered input, frequencies and energy. The isolated
+`spectral_storage` test compares these deltas against the same linked
+provider, checks the transformed values and tests strided inverse input.
+
+The dense output is uniquely owned. Each normalization writes only the bin
+it reads. No reordering or reciprocal substitution is required. Gather a
+strided spectrum through Leto before the inverse to preserve Apollo's dense
+split transform. Both marker and direct sampling use the same periodic
+coordinate conversion. A weighted origin impulse tests all grid entries.
+The public Array1 and Array3 owners still follow the pinned Leto release.
+
 ## Migration rules
 
 Use exclusive test directories to avoid the [parallel fixture race](https://github.com/ryancinsight/kwavers/issues/2362).

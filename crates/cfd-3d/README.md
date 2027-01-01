@@ -17,6 +17,12 @@
 
 Meshes come from `gaia-mesh` (re-exported through the workspace as `cfd-mesh`).
 
+Fourier transforms borrow dense inputs and normalize Apollo outputs in
+place. Inverse transforms gather strided input in logical order. The
+stored forward spectrum uses the 1/N convention. Run
+`cargo test -p cfd-3d --test spectral_storage` to check allocation and
+normalization contracts on a warmed CPU plan.
+
 ## Documentation
 
 - [CFDrs book](https://ryancinsight.github.io/CFDrs/)

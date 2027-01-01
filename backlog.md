@@ -1,5 +1,9 @@
 # CFDrs backlog
 
+- [patch] #806 remove the 3D spectral array helpers. Qualify the remaining
+  cfd-1d, cfd-2d and cfd-io adapters separately. Track upstream owned
+  allocation policy in [Atlas #1050](https://github.com/ryancinsight/atlas/issues/1050).
+
 - [patch] Check migration rule updates against [Atlas #953](https://github.com/ryancinsight/atlas/issues/953) before changing allowlists.
 
 - [patch] Qualify the [0.4.2 SI value corrections](checklist.md) against the registry cohort before release. Track broader physical type migration separately in #786.

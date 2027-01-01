@@ -1,4 +1,10 @@
-# 0.4.2
+# 0.5.0
+
+- [x] [patch] #806 reuse dense Apollo outputs and share Leto indexing and
+  velocity conversion across DNS and marker coupling.
+- [ ] [patch] Verify hosted tests and the registry cohort before release.
+
+## Previous target 0.4.2
 
 - [x] [patch] Compare the private xtask legacy report against the Atlas policy trial. No package change.
 
