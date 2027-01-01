@@ -1,3 +1,9 @@
+## [patch] Captured hydraulic work and report isolation (#755, #887)
+
+At 49a889bb a venturi report at 2⁻¹⁶ m³/s records 1.5307546097881866 J/mL. Captured power divided by volume processed in one second gives 0.00010221311487479684 J/mL. The erroneous multiplier equals residence time in seconds times 10⁶. The 0.4.3 calculation cancels flow and time before evaluating work per volume and uses the Aequitas conversion only when writing the report.
+
+The public test uses five power-of-two flows to avoid extra rounding in the reference. Two yield zero capture and three yield positive capture. The earlier figure test also failed when the sibling report path was a regular file. Both SVG tests now own temporary output directories. The full cfd-optim run passes 150 tests with the sibling file unchanged. The existing Cargo configuration warning remains under #876.
+
 ## [patch] SI value validation (#875)
 
 At 5ec8b14d an invalid Kelvin value passes the public constructor and 101325 Pa converts to 0.9999997297500001 atm. The 0.4.2 candidate uses the Aequitas scale definition and checks the converted value before and after narrowing. The public regression covers absolute zero, adjacent inputs, nonfinite values, binary16 ties, finite-only saturation and JSON. Pressure reference semantics remain under #786.

@@ -745,11 +745,11 @@ pub struct SdtMetrics {
     #[serde(default)]
     pub acoustic_capture_efficiency: f64,
 
-    /// Specific cavitation energy per mL of blood processed [mJ/mL].
+    /// Specific cavitation energy per processed volume (J/mL).
     ///
-    /// `specific_cavitation_energy_j_ml =
-    ///     acoustic_capture_efficiency × mechanical_power_w
-    ///     × mean_residence_time_s / (flow_rate_ml_min / 60_000) × 1000`
+    /// For positive flow, captured power divided by flow equals
+    /// `acoustic_capture_efficiency × total_pressure_drop_pa` in J/m³.
+    /// Divide by 10⁶ mL/m³ for this field. Residence time cancels.
     #[serde(default)]
     pub specific_cavitation_energy_j_ml: f64,
 

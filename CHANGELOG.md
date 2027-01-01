@@ -26,6 +26,13 @@
 # Changelog
 
 
+## [0.4.3] - Unreleased
+
+### Fixed
+
+- [patch] Report specific cavitation energy in J/mL from captured power per processed volume. The serialized field name is unchanged. Regenerate reports made with the old residence-time formula before comparing results ([#755](https://github.com/ryancinsight/CFDrs/issues/755)).
+- [patch] Isolate the process figure tests in temporary directories so they cannot overwrite sibling reports ([#887](https://github.com/ryancinsight/CFDrs/issues/887)).
+
 ## [0.4.2] - Unreleased
 
 ### Fixed

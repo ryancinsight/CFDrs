@@ -188,17 +188,19 @@ pub(super) fn write_creation_optimization_process_figure(
 #[cfg(test)]
 mod tests {
     use super::write_creation_optimization_process_figure;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::reporting::test_support::trace;
+    use tracing::info_span;
 
     #[test]
     fn creation_optimization_process_figure_is_generated_not_placeholder() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock before unix epoch")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("m12_process_{nanos}.svg"));
-        write_creation_optimization_process_figure(&path)
-            .expect("process figure generation must succeed");
+        let _guard = trace();
+        let dir = info_span!("arrange").in_scope(|| tempfile::tempdir().expect("private output"));
+        let path = dir.path().join("process.svg");
+        info_span!("act").in_scope(|| {
+            write_creation_optimization_process_figure(&path)
+                .expect("process figure generation must succeed");
+        });
+        let _assert = info_span!("assert").entered();
         let svg = std::fs::read_to_string(path).expect("must read generated process svg");
         assert!(svg.contains("Primitive candidate"));
         assert!(svg.contains("Cached cfd-1d"));
@@ -214,13 +216,22 @@ mod tests {
 
     #[test]
     fn write_canonical_process_figure_to_report_dir() {
-        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let out =
-            manifest.join("../../../report/figures/milestone12_creation_optimization_process.svg");
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent).unwrap_or_default();
-        }
-        write_creation_optimization_process_figure(&out)
-            .expect("canonical process figure must be written");
+        let _guard = trace();
+        let dir = info_span!("arrange").in_scope(|| tempfile::tempdir().expect("private output"));
+        let figures = dir.path().join("report/figures");
+        let out = figures.join("milestone12_creation_optimization_process.svg");
+        info_span!("act").in_scope(|| {
+            // A missing parent must be reported, never silently ignored.
+            assert!(write_creation_optimization_process_figure(&out).is_err());
+            std::fs::create_dir_all(&figures).expect("create report directory");
+            write_creation_optimization_process_figure(&out)
+                .expect("canonical process figure must be written");
+        });
+        info_span!("assert").in_scope(|| {
+            let svg = std::fs::read_to_string(&out).expect("read canonical process figure");
+            assert!(svg.contains("Primitive candidate") && svg.ends_with("</svg>"));
+            dir.close().expect("retire only this test's report tree");
+            assert!(!out.exists());
+        });
     }
 }

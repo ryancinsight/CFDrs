@@ -17,6 +17,8 @@ mod narrative;
 mod ranking;
 mod report_math;
 mod report_metrics;
+#[cfg(test)]
+mod test_support;
 mod therapy_utility;
 mod validation_runner;
 mod validation_traceability;

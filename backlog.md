@@ -1,5 +1,6 @@
 # CFDrs backlog
 
+- [patch] Verify the [0.4.3 report corrections](checklist.md) on hosted targets. Continue the Aequitas report migration (#790) and qualify the unpublished cfd-optim package (#873).
 - [patch] Qualify the [0.4.2 SI value corrections](checklist.md) against the registry cohort before release. Track broader physical type migration separately in #786.
 
 [Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
