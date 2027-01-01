@@ -1,5 +1,9 @@
 # 0.5.1
 
+- [x] [patch] #893 check DNS and marker grids before field work, including
+  external Apollo descriptors and direct configurations.
+- [x] [patch] #897 validate DNS mode bounds and the transverse wave update.
+
 - [x] [patch] #894 stream logical Leto fields through Serde and retain
   binary frame storage in Mnemosyne. Check signed zero and NaN payloads.
 - [ ] [patch] Verify the registry-only field and spectral allocation probes.

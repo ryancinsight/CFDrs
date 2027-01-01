@@ -15,7 +15,8 @@
 //! free of wraparound contamination.
 
 use super::velocity_arrays::{join_components, split_components};
-use apollo_fft::{Complex64, Shape3D};
+mod admission;
+use apollo_fft::Complex64;
 use apollo_fft::{fft_3d_array, ifft_3d_array};
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid_dynamics::VelocityField;
@@ -42,36 +43,14 @@ impl PeriodicPseudospectralDnsConfig {
         kinematic_viscosity: f64,
         time_step: f64,
     ) -> Result<Self> {
-        let (nx, ny, nz) = dimensions;
-        let (lx, ly, lz) = lengths;
-
-        if nx == 0 || ny == 0 || nz == 0 {
-            return Err(Error::InvalidConfiguration(
-                "PeriodicPseudospectralDnsConfig: dimensions must be greater than zero".into(),
-            ));
-        }
-        if lx <= 0.0 || ly <= 0.0 || lz <= 0.0 {
-            return Err(Error::InvalidConfiguration(
-                "PeriodicPseudospectralDnsConfig: domain lengths must be positive".into(),
-            ));
-        }
-        if !kinematic_viscosity.is_finite() || kinematic_viscosity < 0.0 {
-            return Err(Error::InvalidConfiguration(
-                "PeriodicPseudospectralDnsConfig: kinematic viscosity must be finite and non-negative".into(),
-            ));
-        }
-        if !time_step.is_finite() || time_step <= 0.0 {
-            return Err(Error::InvalidConfiguration(
-                "PeriodicPseudospectralDnsConfig: time step must be finite and positive".into(),
-            ));
-        }
-
-        Ok(Self {
+        let config = Self {
             dimensions,
             lengths,
             kinematic_viscosity,
             time_step,
-        })
+        };
+        config.validate()?;
+        Ok(config)
     }
 }
 
@@ -79,6 +58,7 @@ impl PeriodicPseudospectralDnsConfig {
 #[derive(Debug, Clone)]
 pub struct PeriodicPseudospectralDns3D {
     config: PeriodicPseudospectralDnsConfig,
+    cells: usize,
     wavenumbers_x: Vec<f64>,
     wavenumbers_y: Vec<f64>,
     wavenumbers_z: Vec<f64>,
@@ -92,18 +72,9 @@ impl PeriodicPseudospectralDns3D {
     pub fn new(config: PeriodicPseudospectralDnsConfig) -> Result<Self> {
         let (nx, ny, nz) = config.dimensions;
         let (lx, ly, lz) = config.lengths;
-        // Validate the dimensions form a legal Apollo FFT shape (fail fast).
-        // Apollo's 3D plan no longer exposes real<->complex transforms, so the
-        // full-spectrum fft_3d_array/ifft_3d_array helpers are used per call;
-        // they plan internally and produce the full (nx, ny, nz) layout this
-        // solver indexes.
-        let _ = Shape3D::new(nx, ny, nz).map_err(|error| {
-            Error::InvalidConfiguration(format!(
-                "PeriodicPseudospectralDns3D: invalid Apollo FFT shape: {error}"
-            ))
-        })?;
-
+        let cells = config.validate()?;
         Ok(Self {
+            cells,
             wavenumbers_x: Self::wavenumber_axis(nx, lx),
             wavenumbers_y: Self::wavenumber_axis(ny, ly),
             wavenumbers_z: Self::wavenumber_axis(nz, lz),
@@ -122,7 +93,8 @@ impl PeriodicPseudospectralDns3D {
 
     /// Compute the nonlinear advection term `u · ∇u` in physical space.
     pub fn nonlinear_advection(&self, velocity: &VelocityField<f64>) -> Result<VelocityField<f64>> {
-        let spectra = self.velocity_spectrum(velocity)?;
+        self.validate_field(velocity)?;
+        let spectra = self.velocity_spectrum(velocity);
         Ok(self.nonlinear_advection_from_spectrum(&spectra))
     }
 
@@ -131,7 +103,8 @@ impl PeriodicPseudospectralDns3D {
     /// The nonlinear term is evaluated pseudospectrally and projected back to a
     /// divergence-free subspace before the viscous update.
     pub fn advance_euler(&self, velocity: &VelocityField<f64>) -> Result<VelocityField<f64>> {
-        let spectra = self.velocity_spectrum(velocity)?;
+        self.validate_field(velocity)?;
+        let spectra = self.velocity_spectrum(velocity);
         let nonlinear_hat = self.nonlinear_advection_hat(&spectra);
         Ok(self.advance_from_spectra(&spectra, &nonlinear_hat, None))
     }
@@ -142,13 +115,15 @@ impl PeriodicPseudospectralDns3D {
         velocity: &VelocityField<f64>,
         forcing: &VelocityField<f64>,
     ) -> Result<VelocityField<f64>> {
-        let spectra = self.velocity_spectrum(velocity)?;
+        self.validate_field(velocity)?;
+        self.validate_field(forcing)?;
+        let spectra = self.velocity_spectrum(velocity);
         let nonlinear_hat = self.nonlinear_advection_hat(&spectra);
-        let forcing_hat = self.velocity_spectrum(forcing)?;
+        let forcing_hat = self.velocity_spectrum(forcing);
         Ok(self.advance_from_spectra(&spectra, &nonlinear_hat, Some(&forcing_hat)))
     }
 
-    fn velocity_spectrum(&self, velocity: &VelocityField<f64>) -> Result<[Array3<Complex64>; 3]> {
+    fn validate_field(&self, velocity: &VelocityField<f64>) -> Result<()> {
         let (nx, ny, nz) = self.config.dimensions;
         if velocity.dimensions != self.config.dimensions {
             return Err(Error::InvalidConfiguration(format!(
@@ -156,14 +131,18 @@ impl PeriodicPseudospectralDns3D {
                 velocity.dimensions.0, velocity.dimensions.1, velocity.dimensions.2
             )));
         }
-        if velocity.components.len() != nx * ny * nz {
+        if velocity.components.len() != self.cells {
             return Err(Error::InvalidConfiguration(format!(
                 "PeriodicPseudospectralDns3D: expected {} samples, found {}",
-                nx * ny * nz,
+                self.cells,
                 velocity.components.len()
             )));
         }
 
+        Ok(())
+    }
+
+    fn velocity_spectrum(&self, velocity: &VelocityField<f64>) -> [Array3<Complex64>; 3] {
         let (u, v, w) = split_components(velocity);
         let mut u_hat = fft_3d_array(&u);
         let mut v_hat = fft_3d_array(&v);
@@ -171,7 +150,7 @@ impl PeriodicPseudospectralDns3D {
         self.apply_dealiasing_filter(&mut u_hat);
         self.apply_dealiasing_filter(&mut v_hat);
         self.apply_dealiasing_filter(&mut w_hat);
-        Ok([u_hat, v_hat, w_hat])
+        [u_hat, v_hat, w_hat]
     }
 
     fn nonlinear_advection_from_spectrum(
@@ -336,10 +315,10 @@ impl PeriodicPseudospectralDns3D {
     }
 
     fn mode_is_kept(&self, index: usize, size: usize, cutoff: usize) -> bool {
-        self.signed_mode(index, size).unsigned_abs() <= cutoff
+        Self::signed_mode(index, size).unsigned_abs() <= cutoff
     }
 
-    fn signed_mode(&self, index: usize, size: usize) -> isize {
+    fn signed_mode(index: usize, size: usize) -> isize {
         let half = size / 2;
         if index <= half {
             index as isize
@@ -349,19 +328,15 @@ impl PeriodicPseudospectralDns3D {
     }
 
     fn wavenumber_axis(size: usize, length: f64) -> Vec<f64> {
-        let factor = 2.0 * std::f64::consts::PI / length;
-        (0..size)
-            .map(|index| Self::signed_mode_static(index, size) as f64 * factor)
-            .collect()
-    }
-
-    fn signed_mode_static(index: usize, size: usize) -> isize {
-        let half = size / 2;
-        if index <= half {
-            index as isize
+        // A singleton has only DC, including when 2π/L would overflow.
+        let factor = if size == 1 {
+            0.
         } else {
-            index as isize - size as isize
-        }
+            std::f64::consts::TAU / length
+        };
+        (0..size)
+            .map(|index| Self::signed_mode(index, size) as f64 * factor)
+            .collect()
     }
 }
 

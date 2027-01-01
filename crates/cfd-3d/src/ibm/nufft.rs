@@ -1,6 +1,7 @@
 //! NUFFT-backed coupling helpers for immersed-boundary marker and probe transfer.
 
 mod validated;
+use crate::spectral::admission::cells;
 use crate::spectral::velocity_arrays::{join_components, split_components};
 use aequitas::systems::si::quantities::Length;
 use apollo_fft::Complex64;
@@ -36,11 +37,7 @@ impl NufftMarkerCoupler3D {
     ) -> Result<Self> {
         let (nx, ny, nz) = dimensions;
         let (lx, ly, lz) = lengths;
-        if nx == 0 || ny == 0 || nz == 0 {
-            return Err(Error::InvalidConfiguration(
-                "grid dimensions must be strictly positive".to_string(),
-            ));
-        }
+        cells(dimensions)?;
         if !lx.is_finite()
             || !ly.is_finite()
             || !lz.is_finite()
@@ -84,7 +81,7 @@ impl NufftMarkerCoupler3D {
         self.validate_scalar_field(field)?;
 
         let field_hat = fft_3d_array(field);
-        let normalized_hat = self.normalize_spectrum(field_hat);
+        let normalized_hat = Self::normalize_spectrum(field_hat);
         let probe_positions = self.positions_to_tuples(positions.iter());
         let samples = nufft_type2_3d(&probe_positions, &normalized_hat, self.grid)?;
 
@@ -108,9 +105,9 @@ impl NufftMarkerCoupler3D {
         self.validate_velocity_field(field)?;
 
         let (ux, uy, uz) = split_components(field);
-        let ux_hat = self.normalize_spectrum(fft_3d_array(&ux));
-        let uy_hat = self.normalize_spectrum(fft_3d_array(&uy));
-        let uz_hat = self.normalize_spectrum(fft_3d_array(&uz));
+        let ux_hat = Self::normalize_spectrum(fft_3d_array(&ux));
+        let uy_hat = Self::normalize_spectrum(fft_3d_array(&uy));
+        let uz_hat = Self::normalize_spectrum(fft_3d_array(&uz));
 
         let probe_positions = self.positions_to_tuples(positions);
         let sampled_x = nufft_type2_3d(&probe_positions, &ux_hat, self.grid)?;
@@ -139,6 +136,7 @@ impl NufftMarkerCoupler3D {
         &self,
         markers: &[LagrangianPoint<f64>],
     ) -> Result<VelocityField<f64>> {
+        self.checked_cells()?;
         let positions = self.positions_to_tuples(markers.iter().map(|marker| &marker.position));
         let forces_x: Vec<_> = markers
             .iter()
@@ -169,10 +167,17 @@ impl NufftMarkerCoupler3D {
         ))
     }
 
+    // The infallible constructor accepts external Apollo descriptors.
+    // Check actual storage at every fallible operation before touching data.
+    fn checked_cells(&self) -> Result<usize> {
+        cells((self.grid.nx(), self.grid.ny(), self.grid.nz()))
+    }
+
     fn validate_scalar_field(&self, field: &Array3<f64>) -> Result<()> {
+        let expected = self.checked_cells()?;
         if field.shape() != [self.grid.nx(), self.grid.ny(), self.grid.nz()] {
             return Err(Error::DimensionMismatch {
-                expected: self.grid.nx() * self.grid.ny() * self.grid.nz(),
+                expected,
                 actual: field.size(),
             });
         }
@@ -180,14 +185,10 @@ impl NufftMarkerCoupler3D {
     }
 
     fn validate_velocity_field(&self, field: &VelocityField<f64>) -> Result<()> {
-        let expected = self.grid.nx() * self.grid.ny() * self.grid.nz();
-        if field.dimensions != (self.grid.nx(), self.grid.ny(), self.grid.nz()) {
-            return Err(Error::DimensionMismatch {
-                expected,
-                actual: field.components.len(),
-            });
-        }
-        if field.components.len() != expected {
+        let expected = self.checked_cells()?;
+        if field.dimensions != (self.grid.nx(), self.grid.ny(), self.grid.nz())
+            || field.components.len() != expected
+        {
             return Err(Error::DimensionMismatch {
                 expected,
                 actual: field.components.len(),
@@ -213,8 +214,8 @@ impl NufftMarkerCoupler3D {
             .collect()
     }
 
-    fn normalize_spectrum(&self, mut spectrum: Array3<Complex64>) -> Array3<Complex64> {
-        let scale = (self.grid.nx() * self.grid.ny() * self.grid.nz()) as f64;
+    fn normalize_spectrum(mut spectrum: Array3<Complex64>) -> Array3<Complex64> {
+        let scale = spectrum.size() as f64;
         for bin in spectrum.iter_mut() {
             *bin /= scale;
         }

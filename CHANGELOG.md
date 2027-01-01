@@ -28,6 +28,13 @@
 
 ## [0.5.1] - Unreleased
 
+### Fixed
+
+- [patch] #893 reject unrepresentable periodic grids before sampling,
+  spreading or DNS axis allocation. Validate forcing before transforming.
+- [patch] #897 recheck public DNS configurations and reject nonfinite mode
+  arithmetic. Singleton axes now use exact DC even at tiny positive lengths.
+
 ### Changed
 
 - [patch] #894 serialize logical Leto fields without staging vectors. Bound
