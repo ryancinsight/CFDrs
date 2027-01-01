@@ -30,6 +30,9 @@
 
 ### Changed
 
+- [patch] #894 serialize logical Leto fields without staging vectors. Bound
+  binary payload writes before growth and reuse Mnemosyne frame storage.
+
 - [patch] #806 normalize owned Apollo results in place, borrow dense inverse
   split inputs and share the Leto velocity layout between DNS and marker coupling.
   Consume logical-size scratch for odd and strided spectra.

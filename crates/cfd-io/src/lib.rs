@@ -6,8 +6,6 @@
 #![deny(missing_docs)]
 // I/O and file format allows
 
-mod leto_arrays;
-
 pub mod binary;
 pub mod checkpoint;
 pub mod csv;

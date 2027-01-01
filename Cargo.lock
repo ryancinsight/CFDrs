@@ -617,6 +617,7 @@ dependencies = [
  "horae-civil-time",
  "horae-time",
  "leto",
+ "mnemosyne-memory 0.17.0",
  "proptest",
  "ritk-vtk",
  "serde",

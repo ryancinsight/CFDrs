@@ -2,7 +2,7 @@
 
 use crate::checkpoint::Checkpoint;
 use crate::error::{Error, Result};
-use crate::leto_arrays::all_row_major;
+
 use eunomia::{FloatElement, RealField};
 use leto::Array2;
 
@@ -56,7 +56,7 @@ impl CheckpointValidator {
             }
 
             // Temperature should be positive (in Kelvin)
-            if !all_row_major(temp, |value| value > T::ZERO) {
+            if !temp.iter().all(|&value| value > T::ZERO) {
                 return Err(Error::InvalidInput(
                     "Temperature contains non-positive values".to_string(),
                 ));
@@ -71,7 +71,7 @@ impl CheckpointValidator {
             }
 
             // Turbulent kinetic energy should be non-negative
-            if !all_row_major(k, |value| value >= T::ZERO) {
+            if !k.iter().all(|&value| value >= T::ZERO) {
                 return Err(Error::InvalidInput(
                     "Turbulence k contains negative values".to_string(),
                 ));
@@ -86,7 +86,7 @@ impl CheckpointValidator {
             }
 
             // Dissipation rate should be positive
-            if !all_row_major(eps, |value| value > T::ZERO) {
+            if !eps.iter().all(|&value| value > T::ZERO) {
                 return Err(Error::InvalidInput(
                     "Turbulence epsilon contains non-positive values".to_string(),
                 ));
@@ -98,7 +98,7 @@ impl CheckpointValidator {
 
     /// Check if all values in a matrix are finite
     fn is_field_finite<T: RealField>(field: &Array2<T>) -> bool {
-        all_row_major(field, |value| value.is_finite())
+        field.iter().all(|&value| value.is_finite())
     }
 
     /// Check mass conservation (divergence-free condition)
