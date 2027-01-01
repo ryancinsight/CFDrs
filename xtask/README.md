@@ -668,6 +668,10 @@ Subcommands for `CFDrs/docs/book/` mdbook automation. Sources:
 `src/{prebook,figures,migration_audit}.rs`. Run via
 `cargo run -p xtask -- <subcommand>` or `cargo xtask <subcommand>`.
 
+### `cargo xtask legacy-migration-audit`
+
+Check source allowlists and reject resolved Burn and tch families across workspace features and targets. The graph check requires a current lock.
+
 ### `cargo xtask prebook`
 
 Run `cargo xtask prebook` to regenerate `docs/book/figures/MANIFEST.json`

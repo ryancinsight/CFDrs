@@ -45,6 +45,7 @@ mod figures;
 mod fixture;
 mod migration_audit;
 mod prebook;
+mod tensor_graph;
 
 #[derive(Parser)]
 #[command(name = "xtask")]

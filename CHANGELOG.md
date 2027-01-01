@@ -32,6 +32,8 @@
 
 ## Developer tooling
 
+- [patch] Check all resolved tensor dependencies in `legacy-migration-audit`, including optional and target-specific edges ([Atlas #1038](https://github.com/ryancinsight/atlas/issues/1038)).
+
 - [patch] Adopt the shared Atlas migration matcher in the unpublished xtask.
 
 ## [0.4.2] - Unreleased

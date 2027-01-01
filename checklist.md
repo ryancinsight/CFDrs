@@ -1,5 +1,7 @@
 # 0.4.2
 
+- [x] [patch] Confirm `legacy-migration-audit` rejects the optional transitive tensor dependency and passes on the clean locked workspace.
+
 - [x] [patch] Check the seven committed figures and reject file drift without rewriting the manifest (#883).
 
 - [x] [patch] Compare the private xtask legacy report against the Atlas policy trial. No package change.
