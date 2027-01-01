@@ -1,5 +1,7 @@
 # 0.4.2
 
+- [x] [patch] Check the seven committed figures and reject file drift without rewriting the manifest (#883).
+
 - [x] [patch] Compare the private xtask legacy report against the Atlas policy trial. No package change.
 
 - [x] [patch] Verify the cfd-core public SI value contract with and without default features (#875).
