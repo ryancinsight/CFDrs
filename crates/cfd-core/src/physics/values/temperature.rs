@@ -3,15 +3,28 @@
 use crate::error::Result;
 use aequitas::systems::si::quantities::ThermodynamicTemperature;
 use aequitas::systems::si::units::{DegreeCelsius, DegreeFahrenheit, Rankine};
+use aequitas::{systems::si::dimensions, unit::AffineUnit};
 use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Temperature value with unit conversions
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Temperature<T: FloatElement + Copy> {
     /// Value in Kelvin (SI unit)
+    #[serde(deserialize_with = "deserialize_kelvin")]
     kelvin: T,
+}
+
+fn deserialize_kelvin<'de, T, D>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    T: FloatElement + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Temperature::from_kelvin(T::deserialize(deserializer)?)
+        .map(|value| value.kelvin)
+        .map_err(serde::de::Error::custom)
 }
 
 impl<T: FloatElement + Copy> Temperature<T> {
@@ -21,12 +34,27 @@ impl<T: FloatElement + Copy> Temperature<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_kelvin(value: T) -> Result<Self> {
-        if value < <T as NumericElement>::ZERO {
+        if !value.is_finite() || value < <T as NumericElement>::ZERO {
             return Err(crate::error::Error::InvalidConfiguration(
-                "Temperature in Kelvin cannot be negative".into(),
+                "Temperature in Kelvin must be finite and nonnegative".into(),
             ));
         }
         Ok(Self { kelvin: value })
+    }
+
+    /// Preserve the binary64 Aequitas affine boundary before narrowing.
+    /// Rounding the offset to the input format first can cancel a positive
+    /// temperature: binary32 stores -273.15 as -273.149993896484375.
+    /// Check the result before finite-only storage can saturate.
+    #[inline]
+    fn from_affine<U: AffineUnit<dimensions::ThermodynamicTemperature>>(value: T) -> Result<Self> {
+        let kelvin = ThermodynamicTemperature::from_affine_unit::<U>(value.to_f64()).into_base();
+        if !(0.0..=T::MAX_VALUE.to_f64()).contains(&kelvin) {
+            return Err(crate::error::Error::InvalidConfiguration(
+                "Temperature outside the representable Kelvin range".into(),
+            ));
+        }
+        Self::from_kelvin(T::from_f64(kelvin))
     }
 
     /// Create temperature in Celsius
@@ -35,18 +63,7 @@ impl<T: FloatElement + Copy> Temperature<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_celsius(value: T) -> Result<Self> {
-        let kelvin = <T as FloatElement>::from_f64(
-            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(
-                <T as NumericElement>::to_f64(value),
-            )
-            .into_base(),
-        );
-        if kelvin < <T as NumericElement>::ZERO {
-            return Err(crate::error::Error::InvalidConfiguration(
-                "Temperature below absolute zero".into(),
-            ));
-        }
-        Ok(Self { kelvin })
+        Self::from_affine::<DegreeCelsius>(value)
     }
 
     /// Create temperature in Fahrenheit
@@ -55,19 +72,7 @@ impl<T: FloatElement + Copy> Temperature<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_fahrenheit(value: T) -> Result<Self> {
-        let kelvin = <T as FloatElement>::from_f64(
-            ThermodynamicTemperature::from_affine_unit::<DegreeFahrenheit>(
-                <T as NumericElement>::to_f64(value),
-            )
-            .into_base(),
-        );
-
-        if kelvin < <T as NumericElement>::ZERO {
-            return Err(crate::error::Error::InvalidConfiguration(
-                "Temperature below absolute zero".into(),
-            ));
-        }
-        Ok(Self { kelvin })
+        Self::from_affine::<DegreeFahrenheit>(value)
     }
 
     /// Get temperature in Kelvin

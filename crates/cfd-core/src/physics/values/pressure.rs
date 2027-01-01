@@ -1,21 +1,32 @@
 //! Pressure value object
 
 use crate::error::Result;
+use aequitas::systems::si::{
+    dimensions,
+    units::{Bar, MillimeterOfMercury, PoundPerSquareInch, StandardAtmosphere},
+};
+use aequitas::unit::LinearUnit;
 use eunomia::{FloatElement, NumericElement};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-// Pressure conversion constants
-const PA_TO_BAR: f64 = 1e-5;
-const PA_TO_PSI: f64 = 0.000_145_038;
-const PA_TO_ATM: f64 = 9.86923e-6;
-const PA_TO_MMHG: f64 = 0.007_500_62;
-
 /// Pressure value with unit conversions
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Pressure<T: FloatElement + Copy> {
     /// Value in Pascals (SI unit)
+    #[serde(deserialize_with = "deserialize_pascals")]
     pascals: T,
+}
+
+fn deserialize_pascals<'de, T, D>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    T: FloatElement + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Pressure::from_pascals(T::deserialize(deserializer)?)
+        .map(|value| value.pascals)
+        .map_err(serde::de::Error::custom)
 }
 
 impl<T: FloatElement + Copy> Pressure<T> {
@@ -33,7 +44,33 @@ impl<T: FloatElement + Copy> Pressure<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_pascals(value: T) -> Result<Self> {
+        if !value.is_finite() {
+            return Err(crate::error::Error::InvalidConfiguration(
+                "Pressure in pascals must be finite".into(),
+            ));
+        }
         Ok(Self { pascals: value })
+    }
+
+    /// Bar and atmosphere exceed binary16's largest finite value even when
+    /// the result fits. Use the associated accumulator for the scale and
+    /// product (identity for binary32/64), rounding once to storage.
+    #[inline]
+    fn from_unit<U: LinearUnit<dimensions::Pressure>>(value: T) -> Result<Self> {
+        let pa = value.to_accumulator() * T::Accumulator::from_f64(U::SCALE);
+        // MAX_VALUE is infinity for IEEE types and the finite endpoint
+        // for saturating types. Reject saturation before narrowing.
+        if !pa.is_finite() || pa.abs() > T::MAX_VALUE.to_accumulator() {
+            return Err(crate::error::Error::InvalidConfiguration(
+                "Pressure exceeds the representable range".into(),
+            ));
+        }
+        Self::from_pascals(T::from_accumulator(pa))
+    }
+
+    #[inline]
+    fn in_unit<U: LinearUnit<dimensions::Pressure>>(&self) -> T {
+        T::from_accumulator(self.pascals.to_accumulator() / T::Accumulator::from_f64(U::SCALE))
     }
 
     /// Create pressure in bar
@@ -42,16 +79,7 @@ impl<T: FloatElement + Copy> Pressure<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_bar(value: T) -> Result<Self> {
-        let pa_to_bar = <T as FloatElement>::from_f64(PA_TO_BAR);
-        if pa_to_bar > <T as NumericElement>::ZERO {
-            Ok(Self {
-                pascals: value / pa_to_bar,
-            })
-        } else {
-            Err(crate::error::Error::InvalidConfiguration(
-                "Invalid conversion factor".into(),
-            ))
-        }
+        Self::from_unit::<Bar>(value)
     }
 
     /// Create pressure in PSI
@@ -60,16 +88,7 @@ impl<T: FloatElement + Copy> Pressure<T> {
     ///
     /// Returns an error if the input value is not finite or is outside valid range.
     pub fn from_psi(value: T) -> Result<Self> {
-        let pa_to_psi = <T as FloatElement>::from_f64(PA_TO_PSI);
-        if pa_to_psi > <T as NumericElement>::ZERO {
-            Ok(Self {
-                pascals: value / pa_to_psi,
-            })
-        } else {
-            Err(crate::error::Error::InvalidConfiguration(
-                "Invalid conversion factor".into(),
-            ))
-        }
+        Self::from_unit::<PoundPerSquareInch>(value)
     }
 
     /// Get pressure in Pascals
@@ -79,22 +98,22 @@ impl<T: FloatElement + Copy> Pressure<T> {
 
     /// Get pressure in bar
     pub fn bar(&self) -> T {
-        self.pascals * <T as FloatElement>::from_f64(PA_TO_BAR)
+        self.in_unit::<Bar>()
     }
 
     /// Get pressure in PSI
     pub fn psi(&self) -> T {
-        self.pascals * <T as FloatElement>::from_f64(PA_TO_PSI)
+        self.in_unit::<PoundPerSquareInch>()
     }
 
     /// Get pressure in atmospheres
     pub fn atmospheres(&self) -> T {
-        self.pascals * <T as FloatElement>::from_f64(PA_TO_ATM)
+        self.in_unit::<StandardAtmosphere>()
     }
 
     /// Get pressure in mmHg
     pub fn mmhg(&self) -> T {
-        self.pascals * <T as FloatElement>::from_f64(PA_TO_MMHG)
+        self.in_unit::<MillimeterOfMercury>()
     }
 
     /// Check if pressure is gauge (relative to atmospheric)

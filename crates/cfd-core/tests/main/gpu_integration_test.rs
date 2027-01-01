@@ -1,8 +1,11 @@
 #![allow(missing_docs)]
-#![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "test/validation output"
+#![cfg_attr(
+    feature = "gpu",
+    expect(
+        clippy::print_stdout,
+        clippy::print_stderr,
+        reason = "test/validation output"
+    )
 )]
 //! Integration tests for GPU compute functionality
 

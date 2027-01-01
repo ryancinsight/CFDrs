@@ -81,7 +81,7 @@ cfd-math = { version = "0.5.0", path = "crates/cfd-math" }
 cfd-io = { version = "0.5.0", path = "crates/cfd-io" }
 gaia-cartesian = "0.7.1"
 # Use the published sources shared by the RITK and Athena adapters.
-cfd-mesh = { version = "0.17.0", package = "gaia-mesh" }
+cfd-mesh = { version = "0.17.2", package = "gaia-mesh" }
 apollo-fft = { version = "0.35.1" }
 apollo-nufft = { version = "0.16.0" }
 leto = { version = "0.58.0", default-features = false, features = ["std"] }
@@ -93,13 +93,13 @@ consus-hdf5 = { version = "0.7.4" }
 consus-io = { version = "0.5.4" }
 # ritk: RITK imaging toolkit; owns the VTK data model and I/O. Consumed by
 # cfd-io behind the `vtk` feature for VTK creation.
-ritk-vtk = { version = "0.11.0" }
+ritk-vtk = { version = "0.12.0" }
 # hermes: SIMD abstraction workspace. Provides generic runtime-dispatched
 # SIMD operations (dot, elementwise, reductions) over f32/f64/i32.
 hermes-simd = { version = "0.13.1" }
 # moirai: unified concurrency runtime replacing tokio + rayon. Moirai's parallel,
 # Mnemosyne, and Melinoe surfaces are enabled for the CFDrs workspace.
-moirai = { version = "0.12.1", package = "moirai-runtime", default-features = false, features = ["parallel", "mnemosyne-memory", "melinoe"] }
+moirai = { version = "0.15.0", package = "moirai-runtime", default-features = false, features = ["parallel", "mnemosyne", "melinoe"] }
 # themis: typed NUMA/topology placement law (consumed by the compute layer for
 # first-touch buffer locality; the melinoe feature enables branded placement).
 themis = { version = "0.11.6", package = "themis-topology" }

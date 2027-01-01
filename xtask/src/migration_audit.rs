@@ -3,32 +3,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const LEGACY_MANIFEST_DEPS: &[&str] = &[
-    "nalgebra",
-    "nalgebra-sparse",
-    "ndarray",
-    "burn",
-    "burn-ndarray",
-    "tokio",
-    "rayon",
-    "approx",
-    "num-traits",
-    "rustfft",
-];
-
-const LEGACY_SOURCE_TOKENS: &[&str] = &[
-    "nalgebra::",
-    "ndarray::",
-    "burn::",
-    "burn_ndarray",
-    "tokio::",
-    "rayon::",
-    "approx::",
-    "num_traits::",
-    "rustfft::",
-];
-
-const ATLAS_MANIFEST_DEPS: &[&str] = &["moirai", "leto", "hephaestus", "coeus"];
+#[cfg(test)]
+mod fixture;
+mod legacy;
+use legacy::{
+    has_any_manifest_dep, legacy_source_reference_count, ATLAS_MANIFEST_DEPS, LEGACY_MANIFEST_DEPS,
+};
 
 const ALLOWLIST_REL_PATH: &str = "xtask/legacy_surface.allowlist";
 
@@ -170,10 +150,7 @@ pub(crate) fn scan_legacy_migration_surface(root: &Path) -> Result<LegacyMigrati
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
             let text = fs::read_to_string(path)
                 .with_context(|| format!("failed reading {}", path.display()))?;
-            let count = LEGACY_SOURCE_TOKENS
-                .iter()
-                .map(|token| text.matches(token).count())
-                .sum::<usize>();
+            let count = legacy_source_reference_count::<false>(&text);
             if count > 0 {
                 source_references.push(SourceReference {
                     path: relative(root, path),
@@ -244,23 +221,6 @@ fn load_allowlist(path: &Path) -> Result<BTreeSet<String>> {
     Ok(entries)
 }
 
-fn has_any_manifest_dep(text: &str, deps: &[&str]) -> bool {
-    text.lines().any(|line| {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
-            return false;
-        }
-
-        let Some((raw_key, _)) = trimmed.split_once('=') else {
-            return false;
-        };
-
-        let key = raw_key.trim();
-        deps.iter()
-            .any(|dep| key == *dep || key == format!("{dep}.workspace"))
-    })
-}
-
 fn visit_files(root: &Path, visit: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
     if should_skip(root) {
         return Ok(());
@@ -311,8 +271,8 @@ fn normalized(path: &Path) -> String {
     reason = "test fixtures panic on setup/teardown failure"
 )]
 mod tests {
+    use super::fixture::temp_root;
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn audit_flags_approx_num_traits_rustfft_manifest_surface() {
@@ -358,13 +318,5 @@ mod tests {
         );
 
         fs::remove_dir_all(root).unwrap();
-    }
-
-    fn temp_root() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("cfdrs-migration-audit-{nanos}"))
     }
 }

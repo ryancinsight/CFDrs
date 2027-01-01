@@ -26,7 +26,23 @@
 # Changelog
 
 
-## Unreleased
+## Developer tooling
+
+- [patch] Adopt the shared Atlas migration matcher in the unpublished xtask.
+
+## [0.4.2] - Unreleased
+
+### Fixed
+
+- [patch] Scope GPU test lint expectations to GPU builds so strict CPU-only Clippy runs succeed (#877).
+
+- [patch] Reject nonfinite pressures, invalid temperatures and conversion overflow in cfd-core. Validate SI fields during deserialization and use Aequitas pressure scales for bar, psi, atm and mmHg (#875).
+
+## Workspace history through 0.4.1 (2026-12-29)
+
+The following migration notes were already present in [the 0.4.1 source snapshot](https://github.com/ryancinsight/CFDrs/tree/214151c40616b2eca070f01ce2aa026fcf2b12a3).
+The 0.4.1 registry tags cover cfd-core, cfd-math, cfd-io, cfd-schematics and cfd-1d.
+The history also includes workspace crates awaiting their first publication.
 
 ### Breaking
 
@@ -580,9 +596,7 @@
 - Removed stale legacy-migration audit exemptions for the fully Eunomia/Leto
   `cfd-1d` and `cfd-3d` scalar seams.
 
-All notable changes to this project will be documented in this file.
-
-## [Unreleased]
+### Earlier workspace migration notes
 
 ### Breaking
 
