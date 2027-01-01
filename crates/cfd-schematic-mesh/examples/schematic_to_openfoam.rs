@@ -54,7 +54,7 @@ use cfd_mesh::application::channel::substrate::SubstrateBuilder;
 use cfd_mesh::application::channel::sweep::SweepMesher;
 use cfd_mesh::application::csg::boolean::{BooleanOp, csg_boolean, csg_boolean_nary};
 use cfd_mesh::domain::core::index::RegionId;
-use cfd_mesh::domain::core::scalar::{Point3r, Real};
+use cfd_mesh::domain::core::scalar::Point3r;
 use cfd_mesh::domain::mesh::IndexedMesh;
 use cfd_mesh::domain::topology::halfedge::PatchType;
 use cfd_mesh::infrastructure::io::openfoam::write_openfoam_polymesh;
@@ -280,7 +280,7 @@ fn mesh_output_from_blueprint(
 ) -> Result<PipelineOutput, Box<dyn std::error::Error>> {
     let schematic3d = scheme_io::from_blueprint(
         system,
-        config.chip_height.in_unit::<Millimeter>() as Real,
+        config.chip_height.in_unit::<Millimeter>(),
         config.circular_segments,
     )?;
 
@@ -439,7 +439,7 @@ fn sweep_channel(
     mesher: &SweepMesher,
     profile: &cfd_mesh::application::channel::profile::ChannelProfile,
     path: &ChannelPath,
-    scales: Option<&[Real]>,
+    scales: Option<&[f64]>,
 ) -> IndexedMesh {
     let mut mesh = IndexedMesh::new();
     let faces = if let Some(scales) = scales {
@@ -455,7 +455,7 @@ fn sweep_channel(
     mesh
 }
 
-fn profile_radius_mm(profile: &cfd_mesh::application::channel::profile::ChannelProfile) -> Real {
+fn profile_radius_mm(profile: &cfd_mesh::application::channel::profile::ChannelProfile) -> f64 {
     use aequitas::systems::si::units::Millimeter;
     use cfd_mesh::application::channel::profile::ChannelProfile;
     match profile {
@@ -473,7 +473,7 @@ fn profile_radius_mm(profile: &cfd_mesh::application::channel::profile::ChannelP
     }
 }
 
-fn extend_path_ends(path: &ChannelPath, extension_mm: Real) -> ChannelPath {
+fn extend_path_ends(path: &ChannelPath, extension_mm: f64) -> ChannelPath {
     let pts = path.points();
     if pts.len() < 2 || extension_mm <= 0.0 {
         return path.clone();

@@ -84,11 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let substrate_height = 5.0_f64; // mm
     let segments = 32;
 
-    let schematic3d = scheme_io::from_blueprint(
-        &interchange,
-        substrate_height as cfd_mesh::domain::core::scalar::Real,
-        segments,
-    )?;
+    let schematic3d = scheme_io::from_blueprint(&interchange, substrate_height, segments)?;
 
     println!(
         "🔧 {} channels parsed (substrate: {}×{}×{} mm)",
