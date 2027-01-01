@@ -1633,6 +1633,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- [patch] Scope GPU test lint expectations to GPU builds so strict CPU-only Clippy runs succeed (#877).
+
 - [patch] Reject nonfinite pressures, invalid temperatures and conversion overflow in cfd-core. Validate SI fields during deserialization and use Aequitas pressure scales for bar, psi, atm and mmHg (#875).
 
 ## [0.3.0] - 2026-07-17 - Typed GPU Capability Boundary
