@@ -22,6 +22,7 @@ horae-civil-time.workspace = true
 bincode = { version = "2.0", features = ["serde"] }
 csv.workspace = true
 leto.workspace = true
+mnemosyne = { package = "mnemosyne-memory", version = "0.17.0", default-features = false }
 eunomia.workspace = true
 tracing.workspace = true
 zstd = "0.13"

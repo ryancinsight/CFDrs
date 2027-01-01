@@ -19,8 +19,10 @@
 //! contribution can be eliminated by zero-padding to $M \geq 3N/2$ modes
 //! before transforming to physical space.
 
-use crate::atlas_array::values;
-use apollo_fft::{PlanCacheProvider, PlanScratch, RealFftData, fft_1d_array, ifft_1d_array};
+use apollo_fft::{
+    PlanCacheProvider, PlanScratch, RealFftData, fft_1d_array, ifft_1d_array,
+    ifft_1d_array_into_spectrum_scratch,
+};
 use cfd_core::error::Result;
 use core::ops::Neg;
 use eunomia::{Complex, FloatElement, NumericElement};
@@ -100,15 +102,13 @@ where
         ensure_length(u.size(), self.n, "FourierTransform::forward")?;
 
         let scale = scalar_from_usize::<T>(self.n);
-        let spectrum = fft_1d_array::<T>(u);
-        let normalized = values(&spectrum)
-            .into_iter()
-            .map(|value| Complex::new(value.re / scale, value.im / scale))
-            .collect::<Vec<_>>();
-
-        Array1::from_vec([self.n], normalized).map_err(|error| {
-            invalid_configuration(format!("FourierTransform::forward output shape: {error}"))
-        })
+        // Apollo returns a fresh dense array. Each bin depends only on
+        // its own components, so normalization can reuse that allocation.
+        let mut spectrum = fft_1d_array::<T>(u);
+        for bin in spectrum.iter_mut() {
+            *bin = Complex::new(bin.re / scale, bin.im / scale);
+        }
+        Ok(spectrum)
     }
 
     /// Inverse Fast Fourier Transform (IFFT)
@@ -116,20 +116,21 @@ where
         ensure_length(u_hat.size(), self.n, "FourierTransform::inverse")?;
 
         let scale = scalar_from_usize::<T>(self.n);
-        let spectrum =
-            Array1::from_vec([self.n], u_hat.iter().copied().collect()).map_err(|error| {
-                invalid_configuration(format!("FourierTransform::inverse input shape: {error}"))
-            })?;
-
-        let spatial = ifft_1d_array::<T>(&spectrum);
-        let recovered = values(&spatial)
-            .into_iter()
-            .map(|value| value * scale)
-            .collect::<Vec<_>>();
-
-        Array1::from_vec([self.n], recovered).map_err(|error| {
-            invalid_configuration(format!("FourierTransform::inverse output shape: {error}"))
-        })
+        // The real split reads a dense slice without copying. Otherwise the
+        // owned inverse may clone the full allocation behind a logical subrange.
+        // Gather exactly n bins and let Apollo consume them as mutable scratch.
+        let mut spatial = if T::real_split_applies(self.n) && u_hat.as_slice().is_some() {
+            ifft_1d_array::<T>(u_hat)
+        } else {
+            let mut spectrum = u_hat.to_contiguous();
+            let mut output = Array1::<T>::zeros([self.n]);
+            ifft_1d_array_into_spectrum_scratch::<T>(&mut spectrum, &mut output);
+            output
+        };
+        for sample in spatial.iter_mut() {
+            *sample *= scale;
+        }
+        Ok(spatial)
     }
 
     /// Get wavenumbers

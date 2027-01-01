@@ -58,6 +58,7 @@
 //! - After inverse transform, max round-trip error must be < N·2.2e-16.
 //! - Periodic pseudospectral DNS and seeded forcing use Apollo FFTs with a 2/3 de-aliasing filter.
 
+pub(crate) mod admission;
 pub mod basis;
 pub mod chebyshev;
 pub mod diagnostics;
@@ -66,7 +67,7 @@ pub mod forcing;
 pub mod fourier;
 pub mod poisson;
 pub mod solver;
-mod velocity_arrays;
+pub(crate) mod velocity_arrays;
 
 pub use basis::{BasisFunction, SpectralBasis};
 pub use chebyshev::ChebyshevPolynomial;

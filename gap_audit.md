@@ -1,3 +1,51 @@
+## Spectral grid admission (#893, #897) [patch]
+
+At 37890ca9 the marker constructor accepted 2^64 cells on a 64-bit host.
+An external grid with 2^60 cells reported a field mismatch before detecting
+impossible storage. Direct DNS construction accepted a zero physical length.
+The public regression suite now checks layout limits without requesting
+large fields, including the last valid vector count, the adjacent invalid
+count and a one-step viscous denominator boundary. A four-sample transverse
+mode decays by exactly one half. These checks bound representability,
+not available RAM or arbitrary input amplitudes.
+
+## Field serialization (#894) [patch]
+
+At 0ec4b60c six 2×3 fields copied 288 bytes, a reversed vector copied
+24 and a strided matrix copied 48. The warm writer requests zero bytes
+in all three cases on the same probe. The length prefix requires a
+complete payload before commit. A second pass could invoke a stateful
+serializer twice, so encode once into bounded Mnemosyne storage.
+A short stream grows storage only for received bytes. Owned decoded
+fields retain their public Leto storage type. The standard buffered I/O
+adapters and codec-internal allocations are outside these frame counts.
+
+## Spectral storage (#806) [patch]
+
+Cargo drops path-only dev dependencies during packaging (#895). The
+allocation test lives with its tracking allocator in cfd-validation,
+which already consumes cfd-3d. This removes the reverse edge.
+
+At a96e783d, inverse transforms of three bins requested 80 bytes for
+compact input, 65,568 for an offset into 4,096 complex values and 128
+for stride two. Apollo #867 tracks the upstream clone. The mutable
+spectrum route uses 80 bytes in each case. Unit DC produces three
+ones independent of padding. The even dense split still borrows input.
+
+On 3b750f51 the four-sample shifted impulse requested 128, 128 and 192 bytes
+for forward, inverse and probe analysis after warm-up. Direct Apollo took
+64 and 32 bytes. Probe analysis needs the forward result plus three real
+arrays for the centered input, frequencies and energy. The isolated
+`spectral_storage` test compares these deltas against the same linked
+provider, checks the transformed values and tests strided inverse input.
+
+The dense output is uniquely owned. Each normalization writes only the bin
+it reads. No reordering or reciprocal substitution is required. Gather a
+strided spectrum through Leto before the inverse to preserve Apollo's dense
+split transform. Both marker and direct sampling use the same periodic
+coordinate conversion. A weighted origin impulse tests all grid entries.
+The public Array1 and Array3 owners still follow the pinned Leto release.
+
 ## Migration rules
 
 Use exclusive test directories to avoid the [parallel fixture race](https://github.com/ryancinsight/kwavers/issues/2362).

@@ -81,7 +81,6 @@
 // 3D CFD simulation allows - strategic configuration for numerical computing
 
 mod atlas_anderson;
-mod atlas_array;
 mod linalg;
 mod scalar;
 

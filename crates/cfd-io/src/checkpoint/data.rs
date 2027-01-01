@@ -1,8 +1,8 @@
 //! Checkpoint data structures
 
+use crate::binary::sequence::Values;
 use crate::checkpoint::metadata::CheckpointMetadata;
 use crate::error::{Error, Result};
-use crate::leto_arrays::{row_major_values, try_for_each_row_major};
 use eunomia::RealField;
 use leto::Array2;
 use serde::de::Error as DeError;
@@ -88,17 +88,18 @@ impl<T: RealField> Checkpoint<T> {
 #[derive(Serialize, Deserialize)]
 struct MatrixPayload<T> {
     shape: [usize; 2],
-    values: Vec<T>,
+    values: T,
 }
 
-impl<T: RealField> MatrixPayload<T> {
-    fn from_array(array: &Array2<T>) -> Self {
+impl<'a, T: RealField> MatrixPayload<Values<'a, T, 2>> {
+    fn from_array(array: &'a Array2<T>) -> Self {
         Self {
             shape: array.shape(),
-            values: row_major_values(array),
+            values: Values(array.view()),
         }
     }
-
+}
+impl<T: RealField> MatrixPayload<Vec<T>> {
     fn into_array(self) -> Result<Array2<T>> {
         Array2::from_shape_vec(self.shape, self.values).map_err(|error| {
             Error::InvalidInput(format!("invalid Leto checkpoint field payload: {error}"))
@@ -107,8 +108,8 @@ impl<T: RealField> MatrixPayload<T> {
 }
 
 #[derive(Serialize, Deserialize)]
-struct CheckpointPayload<T> {
-    metadata: CheckpointMetadata,
+struct CheckpointPayload<M, T> {
+    metadata: M,
     u_velocity: MatrixPayload<T>,
     v_velocity: MatrixPayload<T>,
     pressure: MatrixPayload<T>,
@@ -126,7 +127,7 @@ where
         S: Serializer,
     {
         CheckpointPayload {
-            metadata: self.metadata.clone(),
+            metadata: &self.metadata,
             u_velocity: MatrixPayload::from_array(&self.u_velocity),
             v_velocity: MatrixPayload::from_array(&self.v_velocity),
             pressure: MatrixPayload::from_array(&self.pressure),
@@ -149,7 +150,7 @@ where
     where
         D: Deserializer<'de>,
     {
-        let payload = CheckpointPayload::<T>::deserialize(deserializer)?;
+        let payload = CheckpointPayload::<CheckpointMetadata, Vec<T>>::deserialize(deserializer)?;
         Ok(Self {
             metadata: payload.metadata,
             u_velocity: payload.u_velocity.into_array().map_err(D::Error::custom)?,
@@ -210,13 +211,11 @@ impl Checkpoint<f64> {
             hasher1: &mut DefaultHasher,
             hasher2: &mut DefaultHasher,
         ) {
-            try_for_each_row_major(matrix, |value| {
+            for value in matrix.iter() {
                 let bits = value.to_bits();
                 hasher1.write_u64(bits);
                 hasher2.write_u64(bits);
-                Ok::<(), core::convert::Infallible>(())
-            })
-            .expect("invariant: infallible checksum traversal cannot fail");
+            }
         }
 
         hash_matrix(&self.u_velocity, &mut hasher1, &mut hasher2);

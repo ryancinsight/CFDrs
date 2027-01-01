@@ -17,8 +17,8 @@
 //! forcing satisfies `k · f_⊥ = 0` and is divergence-free.
 
 use super::velocity_arrays::join_components;
-use crate::atlas_array::{ifft_3d_array, set};
 use apollo_fft::Complex64;
+use apollo_fft::ifft_3d_array;
 use cfd_core::error::{Error, Result};
 use cfd_core::physics::fluid_dynamics::VelocityField;
 use leto::Array3;
@@ -147,16 +147,16 @@ impl BandLimitedRandomPhaseForcing3D {
                     }
 
                     let index = [i, j, k];
-                    set(&mut force_x, index, coeff.x);
-                    set(&mut force_y, index, coeff.y);
-                    set(&mut force_z, index, coeff.z);
+                    force_x[index] = coeff.x;
+                    force_y[index] = coeff.y;
+                    force_z[index] = coeff.z;
 
                     let (mi, mj, mk) = self.mirror_index(i, j, k);
                     if (mi, mj, mk) != (i, j, k) {
                         let mirror_index = [mi, mj, mk];
-                        set(&mut force_x, mirror_index, coeff.x.conj());
-                        set(&mut force_y, mirror_index, coeff.y.conj());
-                        set(&mut force_z, mirror_index, coeff.z.conj());
+                        force_x[mirror_index] = coeff.x.conj();
+                        force_y[mirror_index] = coeff.y.conj();
+                        force_z[mirror_index] = coeff.z.conj();
                     }
                 }
             }
@@ -168,9 +168,9 @@ impl BandLimitedRandomPhaseForcing3D {
     /// Sample the forcing in physical space.
     pub fn sample_physical_forcing(&self) -> Result<VelocityField<f64>> {
         let spectra = self.sample_spectral_forcing()?;
-        let force_x = ifft_3d_array(&spectra[0])?;
-        let force_y = ifft_3d_array(&spectra[1])?;
-        let force_z = ifft_3d_array(&spectra[2])?;
+        let force_x = ifft_3d_array(&spectra[0]);
+        let force_y = ifft_3d_array(&spectra[1]);
+        let force_z = ifft_3d_array(&spectra[2]);
         Ok(join_components(
             self.config.dimensions,
             &force_x,
@@ -348,7 +348,6 @@ impl TimeResampledBandLimitedForcing3D {
 
 #[cfg(test)]
 mod tests {
-    use crate::atlas_array::value;
 
     use super::{
         BandLimitedRandomPhaseForcing3D, BandLimitedRandomPhaseForcingConfig,
@@ -392,9 +391,9 @@ mod tests {
                         .sqrt()
                         .floor() as usize;
                     let index = [i, j, k];
-                    let coeff_x = value(&spectra[0], index);
-                    let coeff_y = value(&spectra[1], index);
-                    let coeff_z = value(&spectra[2], index);
+                    let coeff_x = spectra[0][index];
+                    let coeff_y = spectra[1][index];
+                    let coeff_z = spectra[2][index];
 
                     if shell < lower || shell > upper || shell == 0 {
                         assert!(coeff_x.norm() < 1e-12);

@@ -26,6 +26,27 @@
 # Changelog
 
 
+## [0.5.1] - Unreleased
+
+### Fixed
+
+- [patch] #893 reject unrepresentable periodic grids before sampling,
+  spreading or DNS axis allocation. Validate forcing before transforming.
+- [patch] #897 recheck public DNS configurations and reject nonfinite mode
+  arithmetic. Singleton axes now use exact DC even at tiny positive lengths.
+
+### Changed
+
+- [patch] #894 serialize logical Leto fields without staging vectors. Bound
+  binary payload writes before growth and reuse Mnemosyne frame storage.
+
+- [patch] #806 normalize owned Apollo results in place, borrow dense inverse
+  split inputs and share the Leto velocity layout between DNS and marker coupling.
+  Consume logical-size scratch for odd and strided spectra.
+- [patch] #895 ship the spectral allocation test with cfd-validation.
+
+## [0.5.0]
+
 ## Developer tooling
 
 - [patch] Adopt the shared Atlas migration matcher in the unpublished xtask.
