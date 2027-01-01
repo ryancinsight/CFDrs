@@ -1,5 +1,7 @@
 # CFDrs backlog
 
+- [patch] Verify the locked `legacy-migration-audit` gate in hosted CI before closing [Atlas #1038](https://github.com/ryancinsight/atlas/issues/1038).
+
 - [patch] Check migration rule updates against [Atlas #953](https://github.com/ryancinsight/atlas/issues/953) before changing allowlists.
 
 - [patch] Qualify the [0.4.2 SI value corrections](checklist.md) against the registry cohort before release. Track broader physical type migration separately in #786.

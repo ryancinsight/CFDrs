@@ -90,6 +90,7 @@ pub(crate) fn print_legacy_migration_audit(root: &Path) -> Result<()> {
         );
     }
 
+    crate::tensor_graph::verify(root)?;
     Ok(())
 }
 
