@@ -559,7 +559,6 @@ dependencies = [
  "cfd-math",
  "cfd-schematic-mesh",
  "cfd-schematics",
- "cfd-validation",
  "criterion",
  "eunomia",
  "gaia-mesh",
@@ -570,7 +569,6 @@ dependencies = [
  "serde",
  "thiserror 1.0.69",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -738,6 +736,7 @@ version = "0.5.1"
 dependencies = [
  "aequitas",
  "anyhow",
+ "apollo-fft",
  "athena-leto",
  "cfd-1d",
  "cfd-2d",
@@ -762,6 +761,7 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

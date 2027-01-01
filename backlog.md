@@ -1,5 +1,6 @@
 # CFDrs backlog
 
+- [patch] #895 verify the packaged spectral probe from cfd-validation.
 - [patch] #894 stream checkpoint fields and strided binary values through Leto.
 - [patch] #806 remove the 3D spectral array helpers. Qualify the remaining
   cfd-1d, cfd-2d and cfd-io adapters separately. Track upstream owned

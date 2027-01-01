@@ -1,5 +1,7 @@
 # 0.5.1
 
+- [x] [patch] #895 move allocation coverage to the consuming validation package.
+
 - [x] [patch] Bound odd inverse storage by the logical spectrum length.
 
 - [x] [patch] #806 reuse dense Apollo outputs and share Leto indexing and

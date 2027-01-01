@@ -33,6 +33,7 @@
 - [patch] #806 normalize owned Apollo results in place, borrow dense inverse
   split inputs and share the Leto velocity layout between DNS and marker coupling.
   Consume logical-size scratch for odd and strided spectra.
+- [patch] #895 ship the spectral allocation test with cfd-validation.
 
 ## [0.5.0]
 

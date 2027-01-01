@@ -1,5 +1,9 @@
 ## Spectral storage (#806) [patch]
 
+Cargo drops path-only dev dependencies during packaging (#895). The
+allocation test lives with its tracking allocator in cfd-validation,
+which already consumes cfd-3d. This removes the reverse edge.
+
 At a96e783d, inverse transforms of three bins requested 80 bytes for
 compact input, 65,568 for an offset into 4,096 complex values and 128
 for stride two. Apollo #867 tracks the upstream clone. The mutable
